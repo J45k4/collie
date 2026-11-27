@@ -128,6 +128,7 @@ view menu_screen(){
             text("menu-title",text:"Your workspace",size:22,font:"medium",color:"#edf2ed");
             if cu_n("authenticated"){text("menu-login",text:m_cat("ChatGPT login saved · ",cu_s("model")),size:13,color:"#8e9d9f");}
             else{text("menu-login",text:"Connect ChatGPT to start a conversation.",size:13,color:"#8e9d9f");}
+            use cu_action("menu-apps","App Gallery","apps",0);
             use cu_action("menu-new","New conversation","new_session",0);
             use cu_action("menu-conversations","Conversations","conversations",0);
             use cu_action("menu-permissions","Permissions","permissions",0);

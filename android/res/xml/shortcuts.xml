@@ -1,0 +1,15 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="safe_boot"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/safe_boot_short"
+        android:shortcutLongLabel="@string/safe_boot_long">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="org.flexscript.collie"
+            android:targetClass="org.flexscript.collie.MainActivity">
+            <extra android:name="safe_mode" android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -127,6 +127,20 @@ final class PlatformTask implements AutoCloseable {
                     Thread.sleep(command.getInt("milliseconds"));
                     action = "next";
                     break;
+                case "self_ui": {
+                    JSONObject signal = command.getJSONObject("signal");
+                    try {
+                        String act = signal.optString("action", "");
+                        JSONObject res = act.startsWith("app_")
+                            ? host.miniApps.runSignal(signal)
+                            : host.selfUi.runCompileSignal(signal);
+                        event.put("text", res.toString()).put("error", "");
+                    } catch (Exception err) {
+                        event.put("text", "").put("error", MainActivity.safe(err));
+                    }
+                    action = "self_ui_completed";
+                    break;
+                }
                 default:
                     throw new IOException("Unknown platform effect.");
                 }

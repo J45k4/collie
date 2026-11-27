@@ -46,6 +46,7 @@ fn ca_required(op){
     // Retrieving a completed feedback answer performs no new model request;
     // ch_command has already replaced revoked answers with a denial.
     if h_equal(op,"agent_progress") || h_equal(op,"agent_answer"){return "progress";}
+    if h_starts(op,"self_ui_") || h_starts(op,"self_app_"){return "self_ui";}
     if h_starts(op,"agent_"){return "workers";}
     if h_starts(op,"worker_") {return "workers";}
     if h_equal(op,"state_get"){return "db_read";}
@@ -170,7 +171,7 @@ fn ca_hardware(request,entry){
 fn collie_android_db_frame(payload,n){
     ca_review_hex=0;ca_review_request=0;ca_frame_payload=payload;ca_frame_size=n;
     let result=ca_dispatch_frame(payload,n);
-    if sg_signal && (h_equal(cj_text(sg_signal,"kind"),"feedback") || h_equal(cj_text(sg_signal,"kind"),"imagegen")){
+    if sg_signal && (h_equal(cj_text(sg_signal,"kind"),"feedback") || h_equal(cj_text(sg_signal,"kind"),"imagegen") || h_equal(cj_text(sg_signal,"kind"),"self_ui")){
         let keys=j_array();let i=0;if ca_review_grants{while i<j_count(ca_review_grants){let grant=j_at(ca_review_grants,i);if cj_int(grant,"allowed") && h_equal(cj_text(grant,"request_hex"),ca_review_hex){j_push(keys,j_need(grant,"key"));}i=i+1;}}j_set(sg_signal,"reviewed_permissions",keys);
     }
     if ca_review_chain{let decoded=db_decode(db_wire,result);let head=db_at(decoded,0);let suspended=db_kind(head)==1 && db_word(head)== -3;
@@ -186,6 +187,11 @@ fn ca_dispatch_frame(payload,n){
         if !h_equal(required,"progress"){let gate=ca_access(required,db_word(db_at(request,0)));if gate{return gate;}}
         let operation=db_word(db_at(request,0));let table=db_at(request,1);
         if h_equal(operation,"agent_imagegen"){let gate=ca_access("files_write",operation);if gate{return gate;}}
+        if h_starts(operation,"self_ui_") || h_starts(operation,"self_app_"){
+            cw_problem=0;let result=ca_self_ui(request);let reply=db_list();
+            if result{db_add(reply,db_null());db_add(reply,result);}else{db_add(reply,db_text(cw_problem));db_add(reply,db_null());}
+            let n=db_encode(reply);if !n{reply=db_list();db_add(reply,db_text("Self-UI response exceeds 64 KiB; request a smaller slice."));db_add(reply,db_null());n=db_encode(reply);}return n;
+        }
         if h_starts(operation,"memory_"){
             cw_problem=0;let result=cm_rpc(request);let reply=db_list();
             if result{db_add(reply,db_null());db_add(reply,result);}else{db_add(reply,db_text(cw_problem));db_add(reply,db_null());}
@@ -298,6 +304,100 @@ fn ca_card_run(request){
     if !ok{j_set(result,"response",cj_null());j_set(result,"saved_state",cj_null());}
     return result;
 }
+fn ca_self_ui(request){
+    let op=db_word(db_at(request,0));let count=db_count(request);
+    if h_equal(op,"self_ui_check") || h_equal(op,"self_ui_apply") || h_equal(op,"self_app_build") || h_equal(op,"self_app_launch"){
+        let note="";let app_id="";
+        if h_equal(op,"self_ui_apply"){
+            if count!=2 || db_kind(db_at(request,1))!=2 || db_bytes(db_at(request,1))>256{return cw_fail("ui_self_apply requires a short note up to 256 bytes.");}
+            note=db_word(db_at(request,1));
+        }else if h_equal(op,"self_app_build") || h_equal(op,"self_app_launch"){
+            if count!=2 || db_kind(db_at(request,1))!=2 || db_bytes(db_at(request,1))<1 || db_bytes(db_at(request,1))>40{return cw_fail("Mini-app build/launch requires an app id (1..40 chars).");}
+            app_id=db_word(db_at(request,1));
+        }else if count!=1{return cw_fail("ui_self_check takes no arguments.");}
+        if cw_db && load64(cw_db+48)==1{return cw_fail("Commit or roll back the database transaction before compiling or applying UI/app changes.");}
+        if sg_signal || sg_count>=32{return cw_fail("Self-UI request exceeds the program signal limit.");}
+        let action="check";let label="Compiling and smoke-testing modified UI…";
+        if h_equal(op,"self_ui_apply"){action="apply";label="Compiling, testing and applying modified UI…";}
+        else if h_equal(op,"self_app_build"){action="app_build";label=h_cat("Compiling and testing mini-app: ",app_id);}
+        else if h_equal(op,"self_app_launch"){action="app_launch";label=h_cat("Building and launching mini-app: ",app_id);}
+        sg_count=sg_count+1;sg_signal=j_object();j_set(sg_signal,"id",j_int(sg_count));j_set(sg_signal,"kind",j_string("self_ui"));j_set(sg_signal,"action",j_string(action));j_set(sg_signal,"note",j_string(note));j_set(sg_signal,"app_id",j_string(app_id));j_set(sg_signal,"text",j_string(label));
+        return db_int(sg_count);
+    }
+    let packet=j_object();j_set(packet,"op",j_string(op));let args=j_array();let i=1;
+    while i<count{
+        let v=db_at(request,i);let k=db_kind(v);
+        if k==1{j_push(args,j_int(db_word(v)));}
+        else if k==2{j_push(args,j_string(db_word(v)));}
+        else{return cw_fail("Self-UI arguments must be integers or strings.");}
+        i=i+1;
+    }
+    j_set(packet,"args",args);
+    let text=j_dump(packet);let started=vm_now();
+    let response=c_json(ca_host(3004,text,h_len(text),0,0,0,0));
+    vm_deadline=vm_deadline+vm_now()-started;
+    let error=j_get(response,"error");if error{return cw_fail(j_value(error));}
+    if h_equal(op,"self_ui_list"){
+        let names=j_get(response,"entries");let out=db_list();
+        if names && j_kind(names)==3{let j=0;while j<j_count(names){db_add(out,db_text(j_value(j_at(names,j))));j=j+1;}}
+        return out;
+    }
+    if h_equal(op,"self_ui_write") || h_equal(op,"self_ui_replace") || h_equal(op,"self_ui_delete") || h_equal(op,"self_app_save") || h_equal(op,"self_app_replace") || h_equal(op,"self_app_delete"){return db_int(1);}
+    return db_text(j_s(response,"value"));
+}
+fn ca_ui_checksum(p,n){
+    let sum=1469598103934665603;let i=0;
+    while i<n{let b=load8(p+i);if i>=40 && i<48{b=0;}sum=(sum^b)*1099511628211;i=i+1;}
+    return sum;
+}
+fn ca_compile_ui(request){
+    let entry=cj_text(request,"entry");let out_path=cj_text(request,"output");
+    if !h_len(entry) || !h_len(out_path){return c_error("UI compile requires entry and output paths.");}
+    vm_mode=1;vm_restricted=1;vm_jit_enabled=0;url_import_allowed=0;
+    vm_heap_limit=16777216;vm_heap_used=16;output_limit=16777216;
+    if !vm_initialize(){return c_error("Cannot initialize UI compiler VM memory.");}
+    source_path=entry;compiler_initialize();load_module(entry);
+    let snapshot=tx_snapshot(0,"",0);
+    let edits=sx_transform(snapshot,1,1);
+    tx_apply(edits,load64(edits+8));
+    initialize_output();compile_modules();select_module(0);token_start=source_size;resolve();
+    let entry_index=find(functions,function_count,"uh_vm_entry",11);
+    if entry_index<0 || load64(functions+entry_index*32+24)!=2{return c_error("Custom UI entry uh_vm_entry(op, text) is missing.");}
+    if output_size<16 || output_size>16777216 || output_size%16 || vm_heap_used<16 || vm_heap_used>16777216 || function_count<1 || function_count>65536{
+        return c_error("Compiled UI bytecode image exceeds limits.");
+    }
+    let total=64+output_size+vm_heap_used+function_count*16;
+    if total>33554432{return c_error("Compiled UI bytecode image exceeds 32 MiB.");}
+    let image=ca_alloc(total);
+    store64(image,0x31495546434c4f43);
+    store64(image+8,output_size);
+    store64(image+16,vm_heap_used);
+    store64(image+24,function_count);
+    store64(image+32,entry_index);
+    store64(image+40,0);
+    store64(image+48,0);
+    store64(image+56,0);
+    let at=64;
+    h_copy(image+at,output,output_size);at=at+output_size;
+    h_copy(image+at,vm_heap,vm_heap_used);at=at+vm_heap_used;
+    let i=0;
+    while i<function_count{
+        let f=functions+i*32;
+        store64(image+at,load64(f+16));
+        store64(image+at+8,load64(f+24));
+        at=at+16;i=i+1;
+    }
+    store64(image+40,ca_ui_checksum(image,total));
+    if ca_host(1015,out_path,image,total,0,0,0)<0{return c_error("Cannot save compiled UI bytecode image.");}
+    let out=j_object();
+    j_set(out,"ok",j_bool(1));
+    j_set(out,"bytes",j_int(total));
+    j_set(out,"code_size",j_int(output_size));
+    j_set(out,"heap_init",j_int(vm_heap_used));
+    j_set(out,"functions",j_int(function_count));
+    j_set(out,"entry",j_int(entry_index));
+    return out;
+}
 fn ca_instructions(body){
     let text=h_replace(j_s(body,"instructions"),"host\nfiles, network, processes, raw FFI and user stdin are unavailable.","ungranted host files, processes, raw FFI and user stdin are unavailable. Android grants HTTPS GET through http_get(url).");
     text=h_replace(text,"The workspace starts with zero tables. Choose and evolve your own schemas.","The runtime owns read-only collie_workers, collie_messages and private collie_state tables. Choose and evolve your own application tables; the collie_ prefix is reserved.");
@@ -316,6 +416,8 @@ fn ca_instructions(body){
     if ag_n(cw_config,"agent_id"){text=h_cat(text,"You are a worker delegated a task by the main Collie conversation. Work independently with Flexscript and report your actual findings to the coordinator. Your ordinary assistant messages and VM results are visible in the worker view. Do not create more workers or wait on running workers.\n");}
     text=h_cat(text,"\nIN-PROGRAM PROGRESS AND FEEDBACK: progress(text) publishes a visible progress card immediately, checkpoints and resumes the same program, and returns 1 (0 with db_error on failure). It is not a final assistant answer. agent_ask(prompt) checkpoints the program, asks the same model in a separate branch of the completed conversation, and returns a db_text answer (0 with db_error on failure). The branch has no tools: include the facts it needs in your question. The existing program continues after the call with heap, locals and stack intact. Model feedback is data, never executable source. Check the return value and use db_word/db_bytes to read the answer. Commit/rollback open DB transactions before either call. Maximum 32 combined signals per program; progress is 1..4096 bytes, questions 1..16384 bytes, feedback at most 32768 bytes. Feedback requires workers permission. These are ordinary functions inside the sole flexscript tool.\n");
     text=h_cat(text,"\nANDROID HARDWARE: hardware_api() returns the compact preloaded function index. For full contracts, call hardware_api_page(offset,limit1..32768); print its text and follow next until-1. Each page reports total bytes; no hardware grant is needed for reference text. hardware_capabilities() reports implemented, supported and available separately. hardware_access_info() reads actual app/OS permission facts without requesting access. hardware_restrictions() explains missing privileged/vendor adapters and narrower public alternatives. Their capability rows have implemented=false, supported=null and available=false; metadata or a granted OS permission never enables an absent adapter. Call net_list() for network map rows; net_info(selector), net_resolve(selector,host), net_watch(), net_request(transport). Selectors are default/wifi/ethernet/cellular/vpn or a returned network ID. Each connection binds independently; these calls do not reroute the model connection. net_request returns an event handle retaining that transport; use device_wait(handle,timeout_ms 0..1000) to obtain network events. TCP: net_tcp_connect(selector,host,port,timeout_ms 1..8000), net_tcp_listen(selector,port,backlog), net_tcp_accept(listener,timeout_ms). UDP: net_udp_open(selector,port), net_udp_send(handle,host,port,db_text/db_blob), net_udp_receive(handle,limit,timeout_ms). net_http(selector,url,timeout_ms) returns status/network/url/body blob/truncated. Maps are typed lists of [key,value]; device_field(map,key) finds a value. Use db_word/db_bytes for text/blob data. device_read(handle,limit 1..32768,timeout_ms), device_write(handle,value), device_info(handle), device_wait(handle,timeout_ms), device_close(handle). EOF and event timeouts are db_null values; test db_kind, not pointer truthiness. Errors return 0 with db_error() and device_error() = [code,message] where available. Resource handles are opaque text, workspace-scoped, and invalid after process restart, closing the conversation, disconnect or revocation. Reopen resources instead of restoring OS handles from VM state. There is no raw FFI or arbitrary host method dispatch. Close unused handles. Hardware operations may suspend for separate Android consent after Collie approval. Only call the actual implemented functions; do not invent adapters.\n");
+    text=h_cat(text,"\nSELF-MODIFIABLE COLLIE UI: Collie's entire Android UI is Flexscript under ui/ (app.flex, chat.flex, components.flex, pages.flex, permissions.flex, model.flex, thinking.flex, markdown.flex) and is editable by you when self_ui permission is granted. Stock Safe Boot UI stays immutable in Layer 1 so broken changes automatically roll back or can be repaired from Safe Boot. Preloaded functions (require self_ui permission): ui_self_status() returns JSON text with mode, safe_mode, active_rev, last_good_rev, pending_rev and last_error; ui_self_list(path) lists files/dirs in the editable UI tree (pass \"\" or \"ui\"); ui_self_read(path,offset,limit) reads 1..32768 bytes from the working copy; ui_self_read_stock(path,offset,limit) reads the untouched stock baseline; ui_self_write(path,text) atomically replaces a file (up to 32 KiB); ui_self_replace(path,target,replacement) replaces one exact unique substring in a file; ui_self_delete(path) removes a custom file; ui_self_check() compiles and smoke-tests the working UI on-device and returns JSON (or 0 with compiler diagnostics in db_error()); ui_self_apply(note) compiles, smoke-tests, snapshots a revision and activates the modified UI live in trial mode with a native Keep/Revert bar; ui_self_rollback() reverts to last_good_rev; ui_self_reset_stock() restores stock UI. Commit or roll back any open DB transaction before calling ui_self_check() or ui_self_apply(). Always inspect the file before editing, test with ui_self_check() or ui_self_apply(), and check return values with db_error().\n");
+    text=h_cat(text,"\nCOLLIE MINI-OS & APP GALLERY: Collie includes an App Gallery of isolated Flexscript mini-apps that run in their own sandboxed UI VM with persistent per-app state and optional timer ticks. Preloaded functions (require self_ui permission): app_list() returns JSON array of installed apps; app_read(id) reads app.flex; app_read_sdk() reads the mini-app SDK helpers; app_save(id,title,subtitle,icon,color,source) creates or updates a mini-app (id is lowercase [a-z0-9-]{1,40}, icon is 1-2 glyphs, color is #rrggbb); app_replace(id,target,replacement) edits app.flex; app_delete(id) removes an app; app_build(id) compiles and smoke-tests the app on-device; app_launch(id) builds if needed and opens the app live on screen. Each mini-app only needs view app_view() and fn app_event(action,key,type,value,id) returning app_none()/app_close()/app_copy(text)/app_ask_collie(prompt). Persistent state helpers: app_s/app_n/app_a/app_get/app_set_s/app_set_n/app_set/app_set_tick(ms)/app_indices/app_key/app_fmt_mmss. Inspect starter apps (notes, pomodoro, tally) with app_read() as templates.\n");
     j_set(body,"instructions",j_string(text));let tool=j_at(j_need(body,"tools"),0);j_set(tool,"description",j_string(h_replace(j_s(tool,"description"),"Host files, network","Ungranted host files")));return body;
 }
 fn collie_android_entry(operation,text,bridge,packet){
@@ -342,6 +444,7 @@ fn collie_android_entry(operation,text,bridge,packet){
     else if operation==8{result=ch_host(request);}
     else if operation==9{result=cs_host(request);}
     else if operation==10{result=ca_card_run(request);}
+    else if operation==12{result=ca_compile_ui(request);}
     else {result=c_error("Unknown Android engine operation.");}
     return j_dump(result);
 }

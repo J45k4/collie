@@ -174,12 +174,71 @@ static long open_flags(long f) {
     return (f & ~0x3c000L) | ((f & 0x4000) ? 0x10000 : 0) | ((f & 0x8000) ? 0x20000 : 0) |
            ((f & 0x10000) ? 0x4000 : 0) | ((f & 0x20000) ? 0x8000 : 0);
 }
+static long host_open_confined(const char *p) {
+    long rn = length(root);
+    if (!rn || !p || length(p) <= rn || length(p) > 4095)
+        return -13;
+    for (long i = 0; i < rn; i++)
+        if (p[i] != root[i])
+            return -13;
+    if (!equal(root, "/") && p[rn] != '/')
+        return -13;
+    const char *rel = equal(root, "/") ? p + 1 : p + rn + 1;
+    char parts[64][256];
+    int depth = 0;
+    while (*rel) {
+        while (*rel == '/')
+            rel++;
+        if (!*rel)
+            break;
+        long k = 0;
+        while (rel[k] && rel[k] != '/') {
+            if (k >= 255)
+                return -22;
+            k++;
+        }
+        if (k == 1 && rel[0] == '.') {
+            rel += k;
+            continue;
+        }
+        if (k == 2 && rel[0] == '.' && rel[1] == '.') {
+            if (depth <= 0)
+                return -13;
+            depth--;
+            rel += k;
+            continue;
+        }
+        if (depth >= 64)
+            return -22;
+        copy(parts[depth], rel, k);
+        parts[depth][k] = 0;
+        depth++;
+        rel += k;
+    }
+    if (depth <= 0)
+        return -13;
+    long fd = track(raw(56, -100, (long)root, 0x4000 | 0x8000, 0, 0, 0));
+    if (fd < 0)
+        return fd;
+    for (int i = 0; i < depth - 1; i++) {
+        long next = track(raw(56, fd, (long)parts[i], 0x4000 | 0x8000, 0, 0, 0));
+        close_fd(fd);
+        if (next < 0)
+            return next;
+        fd = next;
+    }
+    long file = track(raw(56, fd, (long)parts[depth - 1], 0x8000 | 0x800, 0, 0, 0));
+    close_fd(fd);
+    return file;
+}
 static long host_open(const char *p, long flags, long mode) {
     int v = virtual_file(p);
     if (v >= 0) {
         positions[v] = 0;
         return 4096 + v;
     }
+    if (operation == 12 && (flags & 3) == 0)
+        return host_open_confined(p);
     if (!trusted_path(p))
         return -13;
     return track(raw(56, -100, (long)p, open_flags(flags) | 0x8000, mode, 0, 0));
@@ -636,6 +695,22 @@ static long callback(long n, long *a) {
         if (!result) result = raw(38, -100, (long)temp, -100, (long)path, 0, 0);
         return result;
     }
+    if (n == 1015) {
+        const char *path = (char *)a[0];
+        if (!trusted_path(path)) return -13;
+        if (a[2] < 64 || a[2] > 33554432) return -7;
+        char temp[4096]; long len = length(path);
+        if (len > 4088) return -22;
+        copy(temp, path, len); copy(temp + len, ".tmp", 5);
+        long fd = host_open(temp, 0xa0241, 0600);
+        if (fd < 0) return fd;
+        long at = 0, result = 0;
+        while (at < a[2]) { tick(); long r = raw(64, fd, a[1] + at, a[2] - at, 0, 0, 0); if (r == -4) continue; if (r <= 0) { result = -5; break; } at += r; }
+        if (!result) result = raw(82, fd, 0, 0, 0, 0, 0);
+        close_fd(fd);
+        if (!result) result = raw(38, -100, (long)temp, -100, (long)path, 0, 0);
+        return result;
+    }
     if (n >= 2000 && n <= 2004)
         return files(n, a);
     if (n == 3000)
@@ -644,6 +719,8 @@ static long callback(long n, long *a) {
         return java_bytes("vmViewImage", a[0], a[1]);
     if (n == 3003)
         return java_bytes("vmHardware", a[0], a[1]);
+    if (n == 3004)
+        return java_bytes("vmSelfUi", a[0], a[1]);
     if (n == 3002) {
         long data = java_bytes("vmImageBytes", a[0], a[1]);
         if (java_result_n < 0 || java_result_n > 524288) return -5;
@@ -813,6 +890,16 @@ static long failure(char *out, long cap) {
         copy(message + n, problem, m);
         n += m;
         k += quote(out + k, (B *)message, n);
+    } else if (operation == 12 && output_n[1]) {
+        char message[CAPTURE + 1024];
+        long n = output_n[1];
+        copy(message, output[1], n);
+        if (n && message[n - 1] != '\n')
+            message[n++] = '\n';
+        long m = length(problem);
+        copy(message + n, problem, m);
+        n += m;
+        k += quote(out + k, (B *)message, n);
     } else
         k += quote(out + k, (B *)problem, length(problem));
     out[k++] = '}';
@@ -841,7 +928,7 @@ long collie_call(long op, const char *input, long size, char *out, long cap, con
     sources[0] = sources[1] = "";
     positions[0] = positions[1] = 0;
     copy(root, session, length(session) + 1);
-    deadline = now() + 15000;
+    deadline = now() + (op == 12 ? 30000 : 15000);
     long result = 0;
     if (!ca_checkpoint(checkpoint)) {
         char *text = (char *)allocate(size + 1);

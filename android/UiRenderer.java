@@ -37,6 +37,7 @@ final class UiRenderer extends FrameLayout {
     }
     private File workspace;
     void workspace(File value) { workspace=value; }
+    void reset() { removeAllViews(); nodes.clear(); }
     View widget(String key) { Node n=nodes.get(key); return n==null?null:n.view; }
     private final Activity activity;
     private final Events events;

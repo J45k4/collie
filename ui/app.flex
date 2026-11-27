@@ -1,5 +1,6 @@
 // Entire Collie application UI: declarative screens, navigation and event policy.
 import "workspace-events.flex";
+import "apps.flex";
 fn cu_notice(text){cu_set("notice_return",cu_s("page"));cu_set("notice",text);cu_set("page","notice");return 0;}
 view notice_screen(){
     column("notice-overlay",height:-1,background:cu_overlay_bg()){
@@ -31,6 +32,7 @@ view mobile_app_view(){
     stack("mobile-shell",height:-1,background:"#10151a"){
         use chat_screen();
         if h_equal(cu_s("page"),"conversations"){use conversations_screen();}
+        if h_equal(cu_s("page"),"apps"){use apps_screen();}
         if h_equal(cu_s("page"),"workers"){use workers_screen();}
         if h_equal(cu_s("page"),"permissions"){use permission_screen();}
         if h_equal(cu_s("page"),"preview"){use preview_screen();}
@@ -49,6 +51,7 @@ view app_view(){
                 stack("desktop-main",weight:1,height:-1){
                     use desktop_workspace();
                     if h_equal(cu_s("page"),"conversations"){use conversations_screen();}
+                    if h_equal(cu_s("page"),"apps"){use apps_screen();}
                     if h_equal(cu_s("page"),"workers"){use workers_screen();}
                     if h_equal(cu_s("page"),"permissions"){use permission_screen();}
                     if h_equal(cu_s("page"),"preview"){use preview_screen();}
@@ -186,6 +189,28 @@ fn cu_event(event){
     }
     if h_equal(action,"query"){if !value || j_kind(value)!=2{return c_error("Search event requires text.");}cu_set("query",j_value(value));cu_int("session_offset",0);return command;}
     if h_equal(action,"clear_search"){cu_set("query","");cu_int("session_offset",0);return command;}
+    if h_equal(action,"apps"){cu_set("page","apps");cu_set("apps_query","");return cu_command("load_apps");}
+    if h_equal(action,"apps_query"){if !value || j_kind(value)!=2{return c_error("App search requires text.");}cu_set("apps_query",j_value(value));return command;}
+    if h_equal(action,"clear_apps_search"){cu_set("apps_query","");return command;}
+    if h_equal(action,"launch_app"){
+        if !h_starts(key,"app-open-"){return c_error("Invalid app launch binding.");}
+        command=cu_command("launch_app");j_set(command,"id",j_string(key+9));return command;
+    }
+    if h_equal(action,"edit_app"){
+        if !h_starts(key,"app-edit-"){return c_error("Invalid app edit binding.");}
+        cu_set("page","chat");
+        cu_set("draft",m_cat("Edit my mini-app '",m_cat(key+9,"': ")));
+        command=cu_command("focus");j_set(command,"key",j_string("composer-draft"));return command;
+    }
+    if h_equal(action,"delete_app"){
+        if !h_starts(key,"app-delete-"){return c_error("Invalid app delete binding.");}
+        command=cu_command("delete_app");j_set(command,"id",j_string(key+11));return command;
+    }
+    if h_equal(action,"new_app"){
+        cu_set("page","chat");
+        cu_set("draft","Build a new Flexscript mini-app for my App Gallery: ");
+        command=cu_command("focus");j_set(command,"key",j_string("composer-draft"));return command;
+    }
     if h_equal(action,"sessions_next"){cu_int("session_offset",cu_n("session_offset")+50);return command;}
     if h_equal(action,"sessions_previous"){let n=cu_n("session_offset")-50;if n<0{n=0;}cu_int("session_offset",n);return command;}
     if h_equal(action,"open_session"){
@@ -278,6 +303,7 @@ fn cu_ui_host(request){
     if cu_desktop() && h_equal(cu_s("page"),"chat") && data && (cj_get(data,"workspace_file") || cj_get(data,"workspace_saved") || cj_get(data,"workspace")){j_set(command,"focus_key",j_string(cws_focus_key(cws_focused())));}
     if h_equal(action,"restore"){
         if h_equal(cu_s("page"),"conversations"){cu_int("sessions_loading",1);command=cu_command("load_sessions");}
+        else if h_equal(cu_s("page"),"apps"){command=cu_command("load_apps");}
         else if h_equal(cu_s("page"),"workers") && cu_n("worker"){command=cu_command("load_worker");j_set(command,"id",j_int(cu_n("worker")));}
     }
     if h_equal(action,"append") || cj_get(request,"append_cards"){

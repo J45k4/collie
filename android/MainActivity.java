@@ -31,11 +31,31 @@ public class MainActivity extends Activity {
     private static native long nativeCall(
         long op, ByteBuffer input, long size, ByteBuffer output, ByteBuffer session);
     private static native long nativeUiCall(ByteBuffer input,long size,ByteBuffer output);
+    private static native long nativeUiVmCall(
+        ByteBuffer image, long imageSize, long op, ByteBuffer input, long size, ByteBuffer output);
     private static native void nativeCancel();
     private static native void nativeBegin();
     // Called synchronously by the trusted native broker, never by raw guest FFI.
+    private static volatile SelfUiManager SELF_UI;
+    private static volatile MiniAppManager MINI_APPS;
     private static byte[] vmHttpGet(byte[] url) { return VmInternet.get(url); }
     private static byte[] vmHardware(byte[] request) { return VmHardware.call(request); }
+    private static byte[] vmSelfUi(byte[] request) {
+        try {
+            String raw = new String(request, StandardCharsets.UTF_8);
+            if (raw.contains("\"self_app_\"")) {
+                MiniAppManager apps = MINI_APPS;
+                return apps == null ? "{\"error\":\"Mini-app manager unavailable.\"}".getBytes(StandardCharsets.UTF_8) : apps.handleBridge(request);
+            }
+            JSONObject obj = new JSONObject(raw);
+            if (obj.optString("op", "").startsWith("self_app_")) {
+                MiniAppManager apps = MINI_APPS;
+                return apps == null ? "{\"error\":\"Mini-app manager unavailable.\"}".getBytes(StandardCharsets.UTF_8) : apps.handleBridge(request);
+            }
+        } catch (Exception ignored) {}
+        SelfUiManager m = SELF_UI;
+        return m == null ? "{\"error\":\"Self-UI manager unavailable.\"}".getBytes(StandardCharsets.UTF_8) : m.handleBridge(request);
+    }
     private static byte[] vmViewImage(byte[] bytes) { return VmViews.capture(bytes); }
     private static byte[] vmImageBytes(byte[] id) {
         try {
@@ -53,7 +73,14 @@ public class MainActivity extends Activity {
     private volatile HttpsURLConnection connection;
     private volatile Thread nativeThread, turnThread;
     private CollieUi ui;
+    SelfUiManager selfUi;
+    MiniAppManager miniApps;
     private FrameLayout navigation;
+    private LinearLayout selfUiBanner;
+    private TextView selfUiBannerText;
+    private LinearLayout selfUiBannerActions;
+    private Runnable trialCountdown;
+    private int trialSecondsLeft;
     private WorkerManager workers;
     private String lastWorkers = "";
     private android.window.OnBackInvokedCallback uiBack;
@@ -117,7 +144,19 @@ public class MainActivity extends Activity {
             throw new IOException(result.getString("error"));
         return result;
     }
-    JSONObject uiCall(JSONObject request) throws Exception {
+    JSONObject uiVmCall(ByteBuffer image, int imageSize, int op, JSONObject request) throws Exception {
+        byte[] input=request.toString().getBytes(StandardCharsets.UTF_8), bytes;
+        synchronized(UI_ENGINE) {
+            UI_OUTPUT.clear();
+            long size=nativeUiVmCall(image,imageSize,op,buffer(input,true),input.length,UI_OUTPUT);
+            if(size<0 || size>LIMIT) throw new IOException("Custom UI VM failed ("+size+").");
+            bytes=new byte[(int)size];UI_OUTPUT.get(bytes);
+        }
+        JSONObject result=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
+        if(result.has("error")) throw new IOException(result.getString("error"));
+        return result;
+    }
+    private JSONObject stockUiCall(JSONObject request) throws Exception {
         byte[] input=request.toString().getBytes(StandardCharsets.UTF_8), bytes;
         synchronized(UI_ENGINE) {
             UI_OUTPUT.clear();long size=nativeUiCall(buffer(input,true),input.length,UI_OUTPUT);
@@ -127,6 +166,17 @@ public class MainActivity extends Activity {
         JSONObject result=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
         if(result.has("error")) throw new IOException(result.getString("error"));
         return result;
+    }
+    JSONObject uiCall(JSONObject request) throws Exception {
+        if (selfUi != null && selfUi.usingCustomUi()) {
+            try {
+                return uiVmCall(selfUi.activeImage(), selfUi.activeImageSize(), 11, request);
+            } catch (Exception error) {
+                android.util.Log.e("Collie", "Custom UI VM failed; entering Safe Boot", error);
+                selfUi.enterSafeBoot("Custom UI VM failed: " + safe(error));
+            }
+        }
+        return stockUiCall(request);
     }
     JSONObject workerConfig(File workspace, long id) throws JSONException {
         return new JSONObject()
@@ -192,12 +242,38 @@ public class MainActivity extends Activity {
             nativeBegin();
             VmInternet.begin();
         }
+        selfUi = new SelfUiManager(this, () -> runOnUiThread(this::onSelfUiRuntimeChanged));
+        SELF_UI = selfUi;
+        boolean forceSafe = getIntent() != null && getIntent().getBooleanExtra("safe_mode", false);
+        selfUi.beginBoot(forceSafe);
+        miniApps = new MiniAppManager(this);
+        MINI_APPS = miniApps;
+        miniApps.init(selfUi.stockDir);
         ui = new CollieUi(this);
         navigation = new FrameLayout(this);
-        navigation.addView(ui.page, new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        selfUiBanner = new LinearLayout(this);
+        selfUiBanner.setOrientation(LinearLayout.VERTICAL);
+        selfUiBanner.setPadding(dp(14), dp(10), dp(14), dp(10));
+        selfUiBanner.setVisibility(View.GONE);
+        selfUiBannerText = new TextView(this);
+        selfUiBannerText.setTextSize(13);
+        selfUiBannerText.setTextColor(0xFFEDF2ED);
+        selfUiBanner.addView(selfUiBannerText);
+        selfUiBannerActions = new LinearLayout(this);
+        selfUiBannerActions.setOrientation(LinearLayout.HORIZONTAL);
+        selfUiBannerActions.setPadding(0, dp(8), 0, 0);
+        selfUiBanner.addView(selfUiBannerActions);
+        shell.addView(selfUiBanner, new LinearLayout.LayoutParams(-1, -2));
+        FrameLayout stage = new FrameLayout(this);
+        stage.addView(ui.page, new FrameLayout.LayoutParams(-1, -1));
+        stage.addView(miniApps.buildHostView(), new FrameLayout.LayoutParams(-1, -1));
+        shell.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1f));
+        navigation.addView(shell, new FrameLayout.LayoutParams(-1,-1));
         setContentView(navigation);
         if (android.os.Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
-        ui.page.setOnApplyWindowInsetsListener((view,insets) -> {
+        shell.setOnApplyWindowInsetsListener((view,insets) -> {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());
                 view.setPadding(bars.left,bars.top,bars.right,
@@ -206,6 +282,8 @@ public class MainActivity extends Activity {
                                    insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
             return insets;
         });
+        updateSelfUiBanner();
+        ui.page.postDelayed(() -> { if (!destroyed && selfUi != null) selfUi.markHealthy(); }, 3000);
         model = getPreferences(0).getString("model", "gpt-6.1-sol");
         modelNetwork=getPreferences(0).getString("model_network","default");
         try{modelRoute=new HardwareNetwork.ModelRoute(this,modelNetwork);}catch(Exception error){modelNetwork="default";try{modelRoute=new HardwareNetwork.ModelRoute(this,modelNetwork);}catch(Exception ignored){}}
@@ -218,7 +296,7 @@ public class MainActivity extends Activity {
             catch(JSONException ignored) {}
         }
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            uiBack=ui::back;
+            uiBack = () -> { if (miniApps != null && miniApps.isRunning()) miniApps.back(); else ui.back(); };
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,uiBack);
         }
         HardwareWifi.recoverAsync(this);
@@ -235,17 +313,99 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart(){super.onStart();hardwareVisible=true;}
     @Override
-    protected void onResume(){super.onResume();hardwareResumed=true;}
+    protected void onResume(){super.onResume();hardwareResumed=true;if(miniApps!=null)miniApps.onResume();}
     @Override
-    protected void onPause(){hardwareResumed=false;HardwareHce.hidden();super.onPause();}
+    protected void onPause(){hardwareResumed=false;if(miniApps!=null)miniApps.onPause();HardwareHce.hidden();super.onPause();}
     @Override
     protected void onStop(){hardwareVisible=false;VmHardware.appHidden();super.onStop();}
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && intent.getBooleanExtra("safe_mode", false) && selfUi != null) {
+            selfUi.enterSafeBoot("Safe Boot requested manually.");
+        }
         onTestIntent(intent);
         permissionRationale(intent);
+    }
+    private void onSelfUiRuntimeChanged() {
+        if (destroyed || ui == null) return;
+        updateSelfUiBanner();
+        ui.reloadRuntime();
+        updateUiFacts();
+    }
+    private Button bannerButton(String label, String description, int bg, int fg, Runnable action) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setContentDescription(description);
+        b.setAllCaps(false);
+        b.setTextSize(12);
+        b.setTextColor(fg);
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(bg);
+        shape.setCornerRadius(dp(8));
+        b.setBackground(shape);
+        b.setPadding(dp(12), dp(6), dp(12), dp(6));
+        b.setMinimumHeight(dp(36));
+        b.setMinimumWidth(0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.rightMargin = dp(8);
+        b.setLayoutParams(lp);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+    private void stopTrialTimer() {
+        if (trialCountdown != null && selfUiBanner != null) {
+            selfUiBanner.removeCallbacks(trialCountdown);
+            trialCountdown = null;
+        }
+    }
+    private void updateSelfUiBanner() {
+        if (selfUiBanner == null || selfUi == null) return;
+        stopTrialTimer();
+        selfUiBannerActions.removeAllViews();
+        if (selfUi.isSafeMode()) {
+            selfUiBanner.setBackgroundColor(0xFF4A2520);
+            String reason = selfUi.lastError();
+            if (reason == null || reason.isEmpty()) reason = "Stock UI active for recovery.";
+            selfUiBannerText.setText("SAFE BOOT (Stock UI) · " + reason);
+            if (!selfUi.activeRevision().isEmpty()) {
+                selfUiBannerActions.addView(bannerButton("Retry", "Retry custom UI", 0xFF2D3942, 0xFFEDF2ED, () -> selfUi.retryCustom()));
+            }
+            if (!selfUi.lastGoodRevision().isEmpty() && !selfUi.lastGoodRevision().equals(selfUi.activeRevision())) {
+                selfUiBannerActions.addView(bannerButton("Rollback", "Rollback to last good UI", 0xFFC5E3AE, 0xFF10151A, () -> {
+                    try { selfUi.rollback(); } catch (Exception err) { ui.notice(safe(err)); }
+                }));
+            }
+            selfUiBannerActions.addView(bannerButton("Reset Stock", "Reset UI to stock", 0xFF2D3942, 0xFFF1AAA6, () -> {
+                try { selfUi.resetToStock(); } catch (Exception err) { ui.notice(safe(err)); }
+            }));
+            selfUiBanner.setVisibility(View.VISIBLE);
+            return;
+        }
+        if (selfUi.isTrialActive()) {
+            selfUiBanner.setBackgroundColor(0xFF22352A);
+            trialSecondsLeft = 30;
+            selfUiBannerText.setText("Testing modified UI (" + selfUi.activeRevision() + ") · Reverting in " + trialSecondsLeft + "s");
+            selfUiBannerActions.addView(bannerButton("Keep", "Keep modified UI", 0xFFC5E3AE, 0xFF10151A, () -> selfUi.keepTrial()));
+            selfUiBannerActions.addView(bannerButton("Revert", "Revert modified UI", 0xFF2D3942, 0xFFF1AAA6, () -> selfUi.revertTrial()));
+            selfUiBanner.setVisibility(View.VISIBLE);
+            trialCountdown = new Runnable() {
+                @Override public void run() {
+                    if (destroyed || selfUi == null || !selfUi.isTrialActive()) return;
+                    trialSecondsLeft--;
+                    if (trialSecondsLeft <= 0) {
+                        selfUi.revertTrial();
+                        return;
+                    }
+                    selfUiBannerText.setText("Testing modified UI (" + selfUi.activeRevision() + ") · Reverting in " + trialSecondsLeft + "s");
+                    selfUiBanner.postDelayed(this, 1000);
+                }
+            };
+            selfUiBanner.postDelayed(trialCountdown, 1000);
+            return;
+        }
+        selfUiBanner.setVisibility(View.GONE);
     }
     private void permissionRationale(Intent intent) {
         if(intent!=null && ("android.intent.action.VIEW_PERMISSION_USAGE".equals(intent.getAction()) || "androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE".equals(intent.getAction()))) ui.healthRationale();
@@ -854,7 +1014,10 @@ public class MainActivity extends Activity {
         ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE))
             .hideSoftInputFromWindow(navigation.getWindowToken(),0);
     }
-    @Override public void onBackPressed() { ui.back(); }
+    @Override public void onBackPressed() {
+        if (miniApps != null && miniApps.isRunning()) { miniApps.back(); return; }
+        ui.back();
+    }
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("ui_navigation",ui.navigation().toString());
@@ -878,8 +1041,38 @@ public class MainActivity extends Activity {
         lastWorkers=signature; ui.workers(rows,error);
     }
     private void updateUiFacts() {
-        try { ui.update(new JSONObject().put("policy",permissions).put("authenticated",hasAuthentication()).put("model",model).put("model_network",modelNetwork)); }
-        catch(JSONException error) { throw new IllegalArgumentException(error); }
+        try {
+            JSONObject facts = new JSONObject()
+                .put("policy",permissions)
+                .put("authenticated",hasAuthentication())
+                .put("model",model)
+                .put("model_network",modelNetwork);
+            if (selfUi != null) {
+                facts.put("custom", selfUi.loadCustomState())
+                     .put("self_ui_mode", selfUi.modeName());
+            }
+            if (miniApps != null) {
+                facts.put("apps", miniApps.listApps());
+            }
+            ui.update(facts);
+        } catch(JSONException error) { throw new IllegalArgumentException(error); }
+    }
+    void refreshAppsGallery() {
+        if (destroyed || ui == null || miniApps == null) return;
+        ui.update(CollieUi.object("apps", miniApps.listApps()));
+    }
+    void openChatDraft(String text) {
+        if (destroyed || ui == null) return;
+        runOnUiThread(() -> {
+            try {
+                ui.update(new JSONObject().put("page", "chat").put("draft", text));
+                ui.page.post(() -> ui.page.focus("composer-draft"));
+            } catch (JSONException ignored) {}
+        });
+    }
+    void showNotice(String text) {
+        if (destroyed || ui == null) return;
+        ui.notice(text);
     }
     // Android services execute effects chosen by the shared UI reducer.
     void uiEffect(JSONObject command) {
@@ -895,6 +1088,11 @@ public class MainActivity extends Activity {
             case "new_session": newSession(); return;
             case "open_session": loadSession(command.getString("id")); return;
             case "load_sessions": hideKeyboard(); loadConversationEntries(); return;
+            case "load_apps": hideKeyboard(); refreshAppsGallery(); return;
+            case "launch_app": hideKeyboard(); if (miniApps != null) miniApps.launchAsync(command.getString("id")); return;
+            case "delete_app":
+                if (miniApps != null) { miniApps.deleteApp(command.getString("id")); refreshAppsGallery(); }
+                return;
             case "load_worker": {
                 long id=command.getLong("id"); File owner=session; WorkerManager manager=workers;
                 if(manager!=null) manager.messages(id, rows -> {
@@ -941,6 +1139,18 @@ public class MainActivity extends Activity {
             case "gallery": hideKeyboard(); pickPhoto(); return;
             case "camera": hideKeyboard(); takePhoto(); return;
             case "files": hideKeyboard(); pickFile(); return;
+            case "save_custom_state":
+                if (selfUi != null) { selfUi.saveCustomState(command.optJSONObject("custom")); updateUiFacts(); }
+                return;
+            case "system_bars": {
+                if (command.has("status_bar")) getWindow().setStatusBarColor(android.graphics.Color.parseColor(command.getString("status_bar")));
+                if (command.has("nav_bar")) getWindow().setNavigationBarColor(android.graphics.Color.parseColor(command.getString("nav_bar")));
+                if (command.has("light") && android.os.Build.VERSION.SDK_INT >= 30 && getWindow().getInsetsController() != null) {
+                    int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    getWindow().getInsetsController().setSystemBarsAppearance(command.optBoolean("light") ? mask : 0, mask);
+                }
+                return;
+            }
             default: throw new IOException("Unknown platform UI effect.");
             }
         } catch(Exception error) { ui.notice(safe(error)); }
@@ -1116,6 +1326,9 @@ public class MainActivity extends Activity {
                 } else
                     turn(test.getString("prompt"), test.optJSONArray("responses"));
                 report.put("ok", true).put("messages", messages).put("session", sessionId);
+                if (selfUi != null) {
+                    try { report.put("self_ui", selfUi.statusJson()); } catch (Exception ignored) {}
+                }
                 try {
                     report.put("workers", workers.data("list", 0).getJSONArray("workers"));
                 } catch (Exception ignored) {
@@ -1159,6 +1372,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        stopTrialTimer();
+        if (SELF_UI == selfUi) SELF_UI = null;
+        if (MINI_APPS == miniApps) MINI_APPS = null;
+        if (miniApps != null) miniApps.onPause();
         hardwareConsent.close();
         if (activeTask != null)
             activeTask.close();

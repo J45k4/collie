@@ -1,5 +1,5 @@
 import "thinking.flex";
-fn cu_chat_hidden(){let page=cu_s("page");return h_equal(page,"settings") || (cu_desktop() && h_equal(page,"model") && h_equal(cu_s("model_return"),"settings")) || h_equal(page,"conversations") || h_equal(page,"workers") || h_equal(page,"permissions") || h_equal(page,"preview");}
+fn cu_chat_hidden(){let page=cu_s("page");return h_equal(page,"settings") || (cu_desktop() && h_equal(page,"model") && h_equal(cu_s("model_return"),"settings")) || h_equal(page,"conversations") || h_equal(page,"workers") || h_equal(page,"permissions") || h_equal(page,"preview") || h_equal(page,"apps");}
 fn cu_welcome(){let cards=cu_a("cards");let i=0;while i<j_count(cards){let card=j_at(cards,i);if !h_equal(cj_text(card,"kind"),"info") || !h_starts(cj_text(card,"text"),"App-private workspace ready."){return 0;}i=i+1;}return !h_len(cu_s("stream"));}
 view welcome_screen(){
     column("welcome",padding:20,gap:16,align:"center"){
@@ -17,6 +17,7 @@ view chat_screen(){
         row("chat-header",padding_x:18,padding_y:12,gap:8){
             image("chat-mark",source:"resource:mipmap/ic_launcher",width:42,height:42);
             column("chat-identity",weight:1,gap:3){text("chat-title",text:"Collie",size:23,font:"medium",color:"#edf2ed");text("chat-model",text:cu_s("model"),size:12,color:"#8e9d9f");}
+            button("chat-apps",text:"⊞",description:"App Gallery",action:"apps",align:"center",width:44,height:44,size:21,color:"#c5e3ae");
             button("chat-conversations",text:"☰",description:"Conversations",action:"conversations",align:"center",width:44,height:44,size:22,color:"#c5e3ae");
             button("chat-new",text:"＋",description:"New conversation",action:"new_session",align:"center",width:44,height:44,size:24,color:"#c5e3ae");
             button("chat-menu",text:"⋮",description:"Menu",action:"menu",align:"center",width:40,height:44,size:24,color:"#c5e3ae");

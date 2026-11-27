@@ -19,7 +19,7 @@ fn cp_deferred_allowed(saved,key,signal){
 // Keep old boolean grants readable. New conversations ask only on first use.
 fn cp_mode(saved,key){
     if !saved || j_kind(saved)==0{return "ask";}
-    if j_kind(saved)!=4{return "deny";}let value=cj_get(saved,key);if !value && (cp_hardware_key(key) || h_equal(cp_profile(saved),"workspace")){return cp_effective(saved,key,"ask");}
+    if j_kind(saved)!=4{return "deny";}let value=cj_get(saved,key);if !value && (cp_hardware_key(key) || h_equal(key,"self_ui") || h_equal(cp_profile(saved),"workspace")){return cp_effective(saved,key,"ask");}
     if value && j_kind(value)==5{if j_value(value){return cp_effective(saved,key,"allow");}return "deny";}
     if value && j_kind(value)==2 && h_equal(j_value(value),"ask"){return cp_effective(saved,key,"ask");}
     return "deny";
@@ -74,6 +74,7 @@ fn cp_permissions(saved){
     cp_permission(rows,"db_write","Write database","Create tables, change schemas, and add, update or delete saved rows.");
     cp_permission(rows,"history","Read past messages","Search and read saved conversations, previous programs and results. Conversations with this permission off are excluded from recall.");
     cp_permission(rows,"workers","Model tools and workers","Start helper agents, ask the model for feedback, and generate images inside a running program. Workers share this workspace and inherit its permissions.");
+    cp_permission(rows,"self_ui","Modify UI & Mini-Apps","Inspect, edit, compile and test Collie's Flexscript UI and App Gallery mini-apps. Stock Safe Boot UI stays immutable for recovery.");
     cp_hardware_permissions(rows);
     let policy=j_object();let i=0;while i<j_count(rows){let key=j_s(j_at(rows,i),"key");j_set(policy,key,cp_value(cp_mode(saved,key)));i=i+1;}
     j_set(policy,"approval_reviewer",j_string(cp_reviewer(saved)));

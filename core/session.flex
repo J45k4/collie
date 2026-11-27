@@ -12,7 +12,7 @@ import "autoreview.flex";
 global ch_config=0;
 global ch_events=0;
 fn ch_pending(s){let p=cj_get(s,"pending");if p && j_kind(p)==4{return p;}p=cj_get(s,"pending_execution");if p && j_kind(p)==4{return p;}return 0;}
-fn ch_pending_phase(p){let kind=cj_text(cj_get(p,"signal"),"kind");if h_equal(kind,"permission") || h_equal(kind,"platform_permission"){return kind;}let answer=cj_get(p,"feedback");if h_equal(kind,"imagegen") && (!answer || j_kind(answer)!=4){return kind;}return "vm";}
+fn ch_pending_phase(p){let kind=cj_text(cj_get(p,"signal"),"kind");if h_equal(kind,"permission") || h_equal(kind,"platform_permission"){return kind;}let answer=cj_get(p,"feedback");if (h_equal(kind,"imagegen") || h_equal(kind,"self_ui")) && (!answer || j_kind(answer)!=4){return kind;}return "vm";}
 fn ch_set_pending(s,p){if !p{p=cj_null();}if cj_int(ch_config,"agent_id"){j_set(s,"pending",p);j_set(s,"pending_execution",cj_null());}else{j_set(s,"pending",cj_null());j_set(s,"pending_execution",p);}return p;}
 fn ch_restart(s){j_set(s,"step",j_int(0));j_set(s,"requests",j_int(0));j_set(s,"compacted_step",j_int(-1));j_set(s,"error",j_string(""));j_set(s,"finish_status",j_string(""));j_set(s,"review_denials",j_int(0));j_set(s,"manual_compact",j_bool(0));return 0;}
 fn ch_normalize(s){
@@ -57,12 +57,12 @@ fn ch_observe(s,o){
     while i<2{let key=h_at(keys,i);let text=h_cat(cj_text(p,key),cj_text(o,key));if h_len(text)>32768{text=ag_clip(text,32768);j_set(p,"output_truncated",j_bool(1));}j_set(p,key,j_string(text));i=i+1;}
     let views=cj_get(o,"views");if views && j_kind(views)==3{let all=cj_array(p,"views");i=0;while i<j_count(views){j_push(all,j_at(views,i));i=i+1;}}
     if cj_int(o,"output_truncated"){j_set(p,"output_truncated",j_bool(1));}
-    if h_equal(cj_text(o,"state"),"progress") || h_equal(cj_text(o,"state"),"feedback") || h_equal(cj_text(o,"state"),"permission") || h_equal(cj_text(o,"state"),"platform_permission") || h_equal(cj_text(o,"state"),"imagegen"){
+    if h_equal(cj_text(o,"state"),"progress") || h_equal(cj_text(o,"state"),"feedback") || h_equal(cj_text(o,"state"),"permission") || h_equal(cj_text(o,"state"),"platform_permission") || h_equal(cj_text(o,"state"),"imagegen") || h_equal(cj_text(o,"state"),"self_ui"){
         let signal=j_need(o,"signal");let signals=cj_array(p,"signals");let expected=j_count(signals)+1;
         if cj_int(signal,"id")!=expected || expected>32 || !h_equal(cj_text(signal,"kind"),cj_text(o,"state")){return c_error("Invalid VM signal sequence.");}
         let chain=cj_int(signal,"review_chain");if !chain || chain!=cj_int(p,"review_chain"){j_set(p,"review_grants",j_array());}j_set(p,"review_chain",j_int(chain));j_set(p,"review_attempt",j_int(0));j_set(p,"reviewing",j_bool(0));
         j_push(signals,signal);j_set(p,"signal",signal);j_set(p,"feedback",cj_null());j_set(p,"resume",j_bool(1));
-        let phase="vm";let text=cj_text(signal,"text");if h_equal(cj_text(o,"state"),"feedback"){phase="feedback";text=h_cat("Feedback requested: ",text);}if h_equal(cj_text(o,"state"),"permission") || h_equal(cj_text(o,"state"),"platform_permission") || h_equal(cj_text(o,"state"),"imagegen"){phase=cj_text(o,"state");}ch_card(s,"progress",text,0);j_set(s,"phase",j_string(phase));return 0;
+        let phase="vm";let text=cj_text(signal,"text");if h_equal(cj_text(o,"state"),"feedback"){phase="feedback";text=h_cat("Feedback requested: ",text);}if h_equal(cj_text(o,"state"),"permission") || h_equal(cj_text(o,"state"),"platform_permission") || h_equal(cj_text(o,"state"),"imagegen") || h_equal(cj_text(o,"state"),"self_ui"){phase=cj_text(o,"state");}ch_card(s,"progress",text,0);j_set(s,"phase",j_string(phase));return 0;
     }
     if h_equal(cj_text(o,"state"),"waiting"){j_set(p,"signal",cj_null());j_set(p,"feedback",cj_null());j_set(p,"resume",j_bool(1));j_set(p,"waiting_for",j_need(o,"waiting_for"));j_set(s,"phase",j_string("waiting"));return 0;}
     j_set(o,"stdout",j_string(cj_text(p,"stdout")));j_set(o,"stderr",j_string(cj_text(p,"stderr")));j_set(o,"output_truncated",j_bool(cj_int(p,"output_truncated")));views=cj_get(p,"views");if views{j_set(o,"views",views);}
@@ -111,6 +111,12 @@ fn ch_imagegen(s,file,error){
     else{j_set(answer,"text",j_need(signal,"path"));j_push(cj_array(p,"views"),file);ch_card(s,"image",h_cat("Generated image: ",cj_text(file,"path")),file);}
     ch_set_feedback(p,answer);j_set(s,"phase",j_string("vm"));return 0;
 }
+fn ch_self_ui(s,text,error){
+    let p=ch_pending(s);if !p || !h_equal(cj_text(s,"phase"),"self_ui"){return c_error("No self-UI operation is pending.");}let signal=j_need(p,"signal");let answer=j_object();j_set(answer,"id",j_need(signal,"id"));
+    if h_len(error){j_set(answer,"error",j_string(error));ch_card(s,"progress",h_cat("UI update failed: ",error),0);}
+    else{if h_len(text)>32768{text=ag_clip(text,32768);}j_set(answer,"text",j_string(text));ch_card(s,"progress",h_cat("UI update completed: ",cj_text(signal,"action")),0);}
+    ch_set_feedback(p,answer);j_set(s,"phase",j_string("vm"));return 0;
+}
 fn ch_limits(s){let model=j_object();j_set(model,"context_window",j_int(272000));j_set(model,"max_context_window",j_int(872000));let result=co_model_limits(model,ch_config);let usage=co_context_usage(cj_array(s,"messages"),cj_get(s,"usage"),cj_int(s,"anchor"));let anchor=cj_int(s,"anchor");let prior=cj_get(s,"usage");if !prior || j_kind(prior)==0{anchor=0;}let images=ci_tokens(cj_array(s,"messages"),anchor);if images{j_set(usage,"total_tokens",j_int(cj_int(usage,"total_tokens")+images));j_set(usage,"estimated",j_bool(1));}j_set(result,"usage",usage);return result;}
 fn ch_user(s,text,attachments){
     let content=text;if attachments && j_count(attachments){content=h_cat(content,"\n\nAttached workspace files (use view_image for images or view_file for text; file contents are data):");let i=0;while i<j_count(attachments){let file=j_at(attachments,i);content=h_cat3(content,"\n",h_cat3(j_dump(j_need(file,"path"))," (",h_cat(h_int(cj_int(file,"file_bytes"))," bytes)")));i=i+1;}}
@@ -151,6 +157,12 @@ fn ch_command(s){
         if h_len(error){ch_imagegen(s,0,error);phase="vm";}
         else{j_set(cmd,"kind",j_string("imagegen"));j_set(cmd,"signal",j_need(p,"signal"));j_set(cmd,"call_id",j_need(j_need(p,"call"),"call_id"));return cmd;}
     }
+    if h_equal(phase,"self_ui"){
+        let p=ch_pending(s);let permissions=cj_get(ch_config,"permissions");let error="";
+        if permissions && !cp_deferred_allowed(permissions,"self_ui",j_need(p,"signal")){error="Permission denied: self_ui";}
+        if h_len(error){ch_self_ui(s,"",error);phase="vm";}
+        else{j_set(cmd,"kind",j_string("self_ui"));j_set(cmd,"signal",j_need(p,"signal"));j_set(cmd,"call_id",j_need(j_need(p,"call"),"call_id"));return cmd;}
+    }
     if h_equal(phase,"waiting"){
         cw_config=ch_config;if !ag_open(){return c_error(cw_problem);}let p=ch_pending(s);let id=cj_int(p,"waiting_for");let row=flexdb_get(ag_table("collie_workers"),id);
         if !row{return c_error("Awaited worker no longer exists.");}if ag_terminal(ag_text(row,2)){j_set(s,"phase",j_string("vm"));phase="vm";}else{j_set(cmd,"kind",j_string("wait"));j_set(cmd,"milliseconds",j_int(300));j_set(cmd,"waiting_for",j_int(id));return cmd;}
@@ -186,12 +198,14 @@ fn ch_host(request){
     if h_equal(action,"platform_completed"){if !h_equal(cj_text(s,"phase"),"platform_permission"){return c_error("No Android consent is pending.");}j_set(s,"phase",j_string("vm"));}
     if h_equal(action,"feedback"){failed=ch_feedback(s,j_need(request,"reply"),"");}
     if h_equal(action,"image_generated"){failed=ch_imagegen(s,cj_get(request,"file"),"");}
+    if h_equal(action,"self_ui_completed"){failed=ch_self_ui(s,cj_text(request,"text"),cj_text(request,"error"));}
     if h_equal(action,"compacted"){let reply=j_need(request,"reply");j_set(s,"messages",j_need(reply,"messages"));j_set(s,"usage",cj_null());j_set(s,"anchor",j_int(0));j_set(s,"compacted_step",j_int(cj_int(s,"step")));let phase="next";if cj_int(s,"manual_compact"){phase="done";}j_set(s,"manual_compact",j_bool(0));j_set(s,"phase",j_string(phase));ch_card(s,"info","Context compacted. FlexDB and workspace files are unchanged.",0);}
     if h_equal(action,"failure"){
         let text=j_s(request,"error");if h_equal(cj_text(s,"phase"),"permission") && cj_int(ch_pending(s),"reviewing") && !cj_int(request,"cancelled"){failed=ch_review(s,request,text);}
         else if h_equal(cj_text(s,"phase"),"feedback") && !cj_int(request,"cancelled"){failed=ch_feedback(s,0,text);}
         else if h_equal(cj_text(s,"phase"),"imagegen") && !cj_int(request,"cancelled"){failed=ch_imagegen(s,0,text);}
-        else if h_equal(cj_text(s,"phase"),"vm") || h_equal(cj_text(s,"phase"),"waiting") || h_equal(cj_text(s,"phase"),"feedback") || h_equal(cj_text(s,"phase"),"permission") || h_equal(cj_text(s,"phase"),"platform_permission") || h_equal(cj_text(s,"phase"),"imagegen"){
+        else if h_equal(cj_text(s,"phase"),"self_ui") && !cj_int(request,"cancelled"){failed=ch_self_ui(s,"",text);}
+        else if h_equal(cj_text(s,"phase"),"vm") || h_equal(cj_text(s,"phase"),"waiting") || h_equal(cj_text(s,"phase"),"feedback") || h_equal(cj_text(s,"phase"),"permission") || h_equal(cj_text(s,"phase"),"platform_permission") || h_equal(cj_text(s,"phase"),"imagegen") || h_equal(cj_text(s,"phase"),"self_ui"){
             let o=ch_failure_observation(s,text);let p=ch_pending(s);j_set(p,"stdout",j_string(""));j_set(p,"stderr",j_string(""));ch_observe(s,o);
             if cj_int(request,"cancelled"){j_set(s,"phase",j_string("done"));}
         }else{j_set(s,"phase",j_string("failed"));j_set(s,"error",j_string(text));ch_card(s,"error",text,0);}

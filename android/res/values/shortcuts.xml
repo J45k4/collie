@@ -1,0 +1,4 @@
+<resources>
+    <string name="safe_boot_short">Safe Boot</string>
+    <string name="safe_boot_long">Safe Boot (Stock UI)</string>
+</resources>

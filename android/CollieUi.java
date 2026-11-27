@@ -26,17 +26,38 @@ final class CollieUi {
     void workspace(File value) { workspace=value; page.workspace(value); }
     private void call(String action,JSONObject extras) {
         if (workspace==null || host.platformClosed()) return;
+        boolean wasCustom=host.selfUi!=null && host.selfUi.usingCustomUi();
         try {
             JSONObject request=new JSONObject(extras.toString()).put("action",action).put("state",state).put("reset",!initialized);
             JSONObject reply=host.uiCall(request);
+            boolean nowCustom=host.selfUi!=null && host.selfUi.usingCustomUi();
+            if (wasCustom && !nowCustom) {
+                page.reset();
+                initialized=false;
+                request=new JSONObject(extras.toString()).put("action",action).put("state",state).put("reset",true);
+                reply=host.uiCall(request);
+            }
             state=reply.getJSONObject("state"); page.apply(reply); initialized=true;
             host.uiEffect(reply.getJSONObject("command"));
         } catch (Exception error) {
             android.util.Log.e("Collie", "UI bridge failed", error);
+            if (host.selfUi!=null && host.selfUi.usingCustomUi()) {
+                host.selfUi.enterSafeBoot("Custom UI renderer failed: "+MainActivity.safe(error));
+                return;
+            }
             // Platform failures feed the same shared notice view. Avoid a
             // recursive render if the .flexscript/compiler/renderer itself is unavailable.
             if (initialized && !action.equals("notice")) call("notice",object("text",MainActivity.safe(error)));
         }
+    }
+    void reloadRuntime() {
+        onMain(() -> {
+            page.reset();
+            initialized=false;
+            pending=new JSONObject();
+            appended=new JSONArray();
+            call("update",object("data",new JSONObject()));
+        });
     }
     private void onMain(Runnable action) {
         if (Looper.myLooper()==Looper.getMainLooper()) action.run(); else host.runOnUiThread(action);

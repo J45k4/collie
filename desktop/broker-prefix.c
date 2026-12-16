@@ -1,6 +1,7 @@
 /* Linux adapter for the shared bounded broker. Its raw() arguments use the
  * Android AArch64 syscall numbers; Flexscript's host ABI remains x86-64. */
 #define _GNU_SOURCE
+#define COLLIE_DESKTOP 1
 #include <unistd.h>
 #include <errno.h>
 #include <stdlib.h>

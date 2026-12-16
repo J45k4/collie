@@ -1,7 +1,7 @@
 // The actual Android permissions view, served unchanged in a browser.
 import "../../ui/permissions.flex";
-import "../../.flexscript/libs/ui/web.flex";
-extend "../../.flexscript/libs/ui/syntax.flex";
+import "../../flexscript/libs/ui/web.flex";
+extend "../../flexscript/libs/ui/syntax.flex";
 view app_view(){use permission_screen();}
 fn app_init(path){cu_policy=j_get(cp_permissions(0),"policy");cu_rows();return 0;}
 fn app_tick(){return 0;}

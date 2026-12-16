@@ -1,7 +1,7 @@
 // Two actual public SDK UWB sessions on isolated AVDs; strict effective-interval
 // gate is retained. Virtual measurements are not physical or position-oracle proof.
 import "lib/android-multi-test.flex";
-import "../.flexscript/lib/f64.flex";
+import "../flexscript/lib/f64.flex";
 global up_report=0;global up_measurements=0;global up_missing=0;
 fn up_radio(){let value=h_trim(h_out(ut_ok(ut_args("shell","cmd","uwb","status",0,0),"")));h_assert(h_has(value,"enabled")||h_has(value,"disabled"),"Unknown UWB radio state");return !h_has(value,"disabled");}
 fn up_restore(){let action="disable-uwb";if cj_int(at_extra,"uwb"){action="enable-uwb";}ut_ok(ut_args("shell","cmd","uwb",action,0,0),"");h_assert(up_radio()==cj_int(at_extra,"uwb"),"Original UWB radio not restored");return md_cleanup();}

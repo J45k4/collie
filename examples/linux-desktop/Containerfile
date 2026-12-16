@@ -1,0 +1,15 @@
+FROM docker.io/library/debian:bookworm-slim
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ca-certificates dbus-x11 xvfb xauth jwm tint2 x11-xserver-utils x11-utils \
+    firefox-esr fonts-dejavu-core fonts-liberation fonts-noto-color-emoji \
+    libgstrtspserver-1.0-0 gstreamer1.0-x \
+    gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly libxtst6 \
+    && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 1000 demo
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    espeak-ng pulseaudio pulseaudio-utils gstreamer1.0-pulseaudio gstreamer1.0-tools \
+    && rm -rf /var/lib/apt/lists/*
+# Catch indirect interpreter dependencies when the base packages change.
+RUN ! command -v python && ! command -v python3
+USER demo
+ENV HOME=/home/demo DISPLAY=:77 LANG=C.UTF-8
+WORKDIR /home/demo

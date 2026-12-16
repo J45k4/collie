@@ -1,8 +1,8 @@
 // Actual file/image views, system document/photo pickers and synthetic emulator
 // camera. --live is an explicit opt-in to model I/O using the emulator's login.
 import "lib/android-ui-test.flex";
-import "../.flexscript/scripts/lib/json-check.flex";
-import "../.flexscript/scripts/lib/image-check.flex";
+import "../flexscript/scripts/lib/json-check.flex";
+import "../flexscript/scripts/lib/image-check.flex";
 import "lib/collie-source.flex";
 global vv_png=0;global vv_bytes=0;global vv_filename=0;global vv_directory=0;
 fn vv_saved(){let s=ut_read(h_cat3("files/workspaces/",ut_prefix,"/session.json"));h_assert(s,"Missing owned view session");return s;}

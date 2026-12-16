@@ -1,11 +1,12 @@
 // Actual compiled Collie views; deterministic, backend-neutral input/updates.
 // Work/present-return timings are distinct from compositor presentation feedback.
-import "../../.flexscript/libs/ui/desktop.flex";
-import "../../.flexscript/tests/ui/gpu-timing.flex";
-import "../../.flexscript/tests/ui/gpu-present.flex";
-import "../../.flexscript/tests/ui/egl-config.flex";
+import "../../flexscript/libs/ui/desktop.flex";
+import "../../flexscript/tests/ui/gpu-timing.flex";
+import "../../flexscript/tests/ui/gpu-present.flex";
+import "../../flexscript/tests/ui/egl-config.flex";
 import "../../ui/app.flex";
-extend "../../.flexscript/libs/ui/syntax.flex" with "desktop-source:cu_desktop";
+import "../../desktop/drawables.flex";
+extend "../../flexscript/libs/ui/syntax.flex" with "desktop-source:cu_desktop";
 global bp_state=0;global bp_clock=0;global bp_event=0;global bp_scene=0;global bp_ready=0;
 global bp_feedback=0;global bp_feedback_rows=0;global bp_feedback_out=0;global bp_feedback_count=0;global bp_feedback_limit=0;global bp_feedback_clock=0;
 global bp_interval=0;
@@ -70,7 +71,7 @@ fn main(argc,argv){
     let resources=h_join(h_dir(h_real(load64(argv))),"resources/collie");
     ui_desktop_image("resource:mipmap/ic_launcher",h_join(resources,"android/res/drawable-nodpi/collie_border_collie.png"));
     ui_desktop_image("preview:benchmark-image",h_join(resources,"android/res/drawable-nodpi/collie_border_collie.png"));
-    let icons=j_parse("[\"new-chat\",\"new-project\",\"settings\"]");i=0;while i<3{let name=j_value(j_at(icons,i));ui_desktop_image(h_cat("resource:collie/",name),h_join(h_join(resources,"desktop/icons"),h_cat(name,".png")));i=i+1;}
+    let icons=collie_icons();i=0;while i<j_count(icons){let name=j_value(j_at(icons,i));ui_desktop_image(h_cat("resource:collie/",name),h_join(h_join(resources,"desktop/icons"),h_cat(name,".png")));i=i+1;}
     bp_update(data);ui_desktop_draw();ui_desktop_present();let first_frame=gui_monotonic_ns()-start;
     let image=ud_need("card-2-generated-image");h_assert(load64(image+8)==10 && load64(image+160) && load64(image+208)>0 && load64(image+216)>0,"Inline benchmark preview did not decode/upload");
     let scroll=ud_need("chat-scroll");store64(scroll+136,0);store64(scroll+184,0);store64(scroll+200,1);ui_desktop_draw();

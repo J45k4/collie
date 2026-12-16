@@ -1,6 +1,6 @@
 // Actual user take-photo intent and runtime consent on an owned emulator.
 import "lib/collie-android-test.flex";
-import "../.flexscript/scripts/lib/image-check.flex";
+import "../flexscript/scripts/lib/image-check.flex";
 fn mc_prefs(){return h_out(ut_ok(ut_args("exec-out","run-as","org.flexscript.collie","cat","shared_prefs/MainActivity.xml",0),""));}
 fn mc_cleanup(){let prefs=mc_prefs();if !h_has(prefs,ut_prefix){return 0;}let i=0;while i<6{let xml=at_xml();if !h_has(xml,"package=\"com.android.camera2\"")&&!h_has(xml,"permissioncontroller"){return 0;}ut_ok(ut_args("shell","input","keyevent","4",0,0),"");i=i+1;}h_die("Owned take-photo UI did not close after Back navigation");return 1;}
 fn mc_request(){let r=c_json("{\"hardware_tests\":true,\"hardware_camera_tests\":true,\"hardware_camera_manual_tests\":true}");let result=cj_get(at_case(ut_prefix,r),"hardware");h_assert(result&&cj_int(result,"manual_action_requested"),j_dump(r));return 0;}

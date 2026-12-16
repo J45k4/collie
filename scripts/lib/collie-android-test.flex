@@ -13,7 +13,15 @@ fn at_pass(text){j_push(at_checks,j_string(text));h_print(1,h_cat3("PASS ",text,
 fn at_lines(text){let rows=h_vec();let start=0;let i=0;while load8(text+i){if load8(text+i)==10{h_add(rows,h_slice(text+start,i-start));start=i+1;}i=i+1;}if i>start{h_add(rows,h_slice(text+start,i-start));}return rows;}
 fn at_owned(name){return ut_name(name)&&h_starts(name,h_cat(ut_prefix,"-"));}
 fn at_write(path,text){h_assert(h_starts(path,"files/")||(h_equal(path,"shared_prefs/MainActivity.xml")||h_equal(path,"shared_prefs/document-trees.xml")||h_equal(path,"shared_prefs/screen-capture-tickets.xml")),"Unsafe app fixture destination");let i=0;while load8(path+i){let c=load8(path+i);h_assert((c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||c==47||c==46||c==45||c==95,"Unsafe app fixture path");i=i+1;}h_assert(!h_has(path,".."),"Parent traversal in app fixture path");return ut_ok(ut_args("shell","run-as","org.flexscript.collie","sh","-c",h_cat3("'umask 077; cat > ",path,"'")),text);}
-fn at_verify_package(apk,package){let expected=h_sha(apk);let path=h_trim(h_out(ut_ok(ut_args("shell","pm","path",package,0,0),"")));h_assert(h_starts(path,"package:/data/app/")&&!h_has(path,"\n"),"Expected one installed Collie APK");let process=ut_call(ut_args("exec-out","cat",path+8,0,0,0),"");h_check(process,0,0);let actual=h_sha_bytes(h_out(process),h_size(load64(process+16)));h_assert(h_equal(actual,expected),"Installed Collie APK differs from the named test artifact; install it before testing");return expected;}
+fn at_verify_package(apk,package){
+    let expected=h_sha(apk);let path=h_trim(h_out(ut_ok(ut_args("shell","pm","path",package,0,0),"")));
+    h_assert(h_starts(path,"package:/data/app/") && !h_has(path,"\n"),"Expected one installed Collie APK");
+    // Hash in place. Streaming full APKs through adb can drop the emulator
+    // transport at cleanup, after the test has already restored its state.
+    let digest=h_trim(h_out(ut_ok(ut_args("shell","sha256sum",path+8,0,0,0),"")));
+    h_assert(h_starts(digest,h_cat(expected," ")),"Installed Collie APK differs from the named test artifact; install it before testing");
+    return expected;
+}
 fn at_verify_apk(){return at_verify_package(h_join(ut_out,"collie.apk"),"org.flexscript.collie");}
 fn at_flags(text){let rows=at_lines(text);let result=j_object();let i=0;while i<h_count(rows){let line=h_trim(h_at(rows,i));let at=h_find(line,": granted=");if at>0{let key=h_slice(line,at);let flags=h_find(line,"flags=[");if flags>=0{let end=h_find(line+flags+7,"]");h_assert(end>=0,"Malformed actual Android grant flags");let record=j_object();j_set(record,"granted",j_bool(h_starts(line+at+10,"true")));j_set(record,"flags",j_string(h_slice(line+flags+7,end)));j_set(result,key,record);}}i=i+1;}h_assert(j_count(result)>0,"No Android permission records found");return result;}
 fn at_package(){return h_out(ut_ok(ut_args("shell","dumpsys","package","org.flexscript.collie",0,0),""));}

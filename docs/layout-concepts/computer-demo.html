@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using a computer with Collie</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 var(--font-sans,system-ui,sans-serif);color:var(--foreground,CanvasText);color-scheme:light dark}
+main{max-width:1100px;margin:auto}
+header,footer,.options{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+header{margin-bottom:10px}
+header span{margin-left:auto;font-size:12px;color:var(--muted-foreground,GrayText)}
+button{appearance:none;cursor:pointer;background:transparent;color:inherit;font:inherit;border:0;border-radius:var(--radius,8px);padding:7px 12px}
+button[aria-pressed=true],button:hover{background:var(--secondary,ButtonFace);color:var(--secondary-foreground,ButtonText)}
+button:focus-visible{outline:2px solid var(--ring,Highlight);outline-offset:3px}
+#screen{position:relative;border-radius:var(--radius,10px);overflow:hidden;margin:auto;width:100%;isolation:isolate}
+#screen.phone{max-width:320px}
+img{display:block;width:100%;height:auto;user-select:none;pointer-events:none}
+#pair{width:200%;max-width:none}
+.manual #pair{transform:translateX(-50%)}
+#screen:not(.phone) #pair,.phone .wide,.manual #live,#screen:not(.manual) #user,[hidden]{display:none!important}
+.hit{position:absolute;background:transparent;border:0;padding:0;border-radius:10px;display:block;cursor:pointer}
+.hit:hover,.hit:focus-visible{background:color-mix(in srgb,var(--foreground,CanvasText) 8%,transparent);box-shadow:0 0 0 2px var(--ring,Highlight);outline-offset:2px}
+#take{left:72.4%;top:79.7%;width:14.6%;height:6.4%}
+#end{left:64.6%;top:79.7%;width:7.4%;height:6.4%}
+.manual #take{left:77.2%;top:90.2%;width:22%;height:8%}
+.manual #end{left:65.6%;top:90.2%;width:11%;height:8%}
+.phone #take{left:10%;top:77.2%;width:56%;height:6.2%}
+.phone #end{left:69%;top:77.2%;width:21%;height:6.2%}
+.phone.manual #take{left:6.5%;top:81.7%;width:86%;height:6.9%}
+.phone.manual #end{left:29%;top:89%;width:42%;height:4.7%}
+#finished{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:16px;background:var(--card,Canvas);color:var(--card-foreground,CanvasText)}
+#finished strong{font-size:20px;margin-bottom:6px}
+#finished p{margin:0 0 18px;font-size:14px}
+#restart{background:var(--primary,ButtonFace);color:var(--primary-foreground,ButtonText)}
+footer{margin-top:9px;font-size:13px;justify-content:space-between}
+#hint{color:var(--muted-foreground,GrayText);flex:1;min-width:190px}
+#alternate{border:1px solid var(--border,ButtonBorder);font-weight:550;min-height:36px}
+@media(max-width:480px){body{font-size:13px}header span{font-size:11px}button{padding:7px 9px}}
+</style>
+<main>
+<header>
+<div class="options" aria-label="Device" role="group">
+<button id="desktop" aria-pressed="true">Desktop</button>
+<button id="phone" aria-pressed="false">Phone</button>
+</div>
+<span>Interactive mockup</span>
+</header>
+<div id="screen">
+<img id="live" class="wide" src="computer-live.png" alt="Collie’s cursor is editing a calendar event on Home PC. The computer preview is inside the chat.">
+<img id="user" class="wide" src="computer-takeover.png" alt="The calendar fills the view. Collie is paused and the user has control.">
+<img id="pair" src="computer-phone.png" alt="Phone preview of the calendar in Collie chat.">
+<button id="end" class="hit" aria-label="Stop"></button>
+<button id="take" class="hit" aria-label="Take control"></button>
+<section id="finished" hidden>
+<strong>Session ended</strong>
+<p>Collie has disconnected from Home PC.</p>
+<button id="restart">Replay demo</button>
+</section>
+</div>
+<footer>
+<span id="hint" role="status" aria-live="polite"></span>
+<button id="alternate">Take control</button>
+</footer>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+let phone=matchMedia('(max-width: 480px)').matches, manual=false, ended=false;
+function render(){
+  byId('screen').className=[phone?'phone':'',manual?'manual':''].join(' ');
+  byId('desktop').setAttribute('aria-pressed',String(!phone));
+  byId('phone').setAttribute('aria-pressed',String(phone));
+  const action=manual?'Hand back to Collie':'Take control';
+  byId('take').setAttribute('aria-label',action);
+  byId('pair').alt=manual?'Full-screen phone controls. Collie is paused.':'Phone preview of the calendar in Collie chat.';
+  byId('end').setAttribute('aria-label',manual?'End session':'Stop');
+  for(const id of ['end','take','alternate'])byId(id).hidden=ended;
+  byId('alternate').textContent=action;
+  byId('finished').hidden=!ended;
+  byId('hint').textContent=ended?'This demo uses sample screens only.':manual?'You’re in control. Collie waits until you hand it back.':'Try the green Take control button. No real computer is connected.';
+}
+byId('desktop').onclick=()=>{phone=false;render()};
+byId('phone').onclick=()=>{phone=true;render()};
+byId('take').onclick=byId('alternate').onclick=()=>{manual=!manual;render()};
+byId('end').onclick=()=>{ended=true;render();byId('restart').focus()};
+byId('restart').onclick=()=>{manual=false;ended=false;render();byId('take').focus()};
+render();
+</script>
+</html>

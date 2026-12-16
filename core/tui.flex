@@ -1,7 +1,7 @@
 // Native conversational UI, using the same terminal/editor widgets as llm.flex.
 // Model and guest execution live in a child; only framed display events enter here.
 import "loop.flex";
-import "../.flexscript/libs/tui/tui.flex";
+import "../flexscript/libs/tui/tui.flex";
 
 global cu_config=0;
 global cu_binary=0;
@@ -45,7 +45,7 @@ global cu_before_usage=0;
 global cu_before_anchor=0;
 global cu_workspace_override=0;
 
-fn cu_measure() {cu_bytes=h_len(j_dump(cu_context));cu_message_count=j_count(cu_context);return 0;}
+fn cu_measure() {cu_bytes=collie_bytes(cu_context);cu_message_count=j_count(cu_context);return 0;}
 fn cu_model_info() {
     // A missing/corrupt optional cache must not close a terminal in raw mode.
     let info=co_model_limits(j_object(),cu_config);let request=j_object();j_set(request,"config",cu_config);
@@ -63,7 +63,7 @@ fn cu_limit_number(text) {
 }
 fn cu_context_menu() {
     let info=j_need(cu_config,"model_info");let out=h_buffer();
-    h_text(out,h_cat("Model: ",j_s(cu_config,"model")));
+    h_text(out,h_cat("Model: ",collie_model_label()));
     h_text(out,h_cat("\nContext window: ",h_int(j_n(info,"context_window"))));
     h_text(out,h_cat("\nUsable tokens: ",h_int(cu_window)));
     h_text(out,h_cat("\nAuto-compact tokens: ",h_int(j_n(info,"auto_compact_token_limit"))));
@@ -107,6 +107,9 @@ fn cu_sessions() {
 fn cu_save() {
     cu_measure();
     if !j_count(cu_items) {return 0;}
+    let mark=tu_mark();let result=cu_write_session();tu_reset(mark);return result;
+}
+fn cu_write_session() {
     let data=j_object();j_set(data,"version",j_int(1));j_set(data,"model",j_need(cu_config,"model"));j_set(data,"messages",cu_context);j_set(data,"items",cu_items);
     if cu_last_usage {j_set(data,"usage",cu_last_usage);}
     j_set(data,"compactions",j_int(cu_compactions));
@@ -141,7 +144,7 @@ fn cu_resume(id) {
     if !cu_valid_id(id) {return cu_stage("Invalid session ID.");}
     let file=h_join(cu_history,h_cat(id,".json"));if !h_exists(file) {return cu_stage("Session not found.");}
     cu_save();let before=h_output_limit;h_output_limit=33554432;let child=h_run(h_args(cu_binary,"--read-session",file,0,0,0));h_output_limit=before;if h_status(child) {return cu_stage("Cannot resume: invalid or unsupported session.");}
-    let data=c_json(h_out(child));cu_session=id;cu_context=j_need(data,"messages");cu_items=j_need(data,"items");j_set(cu_config,"model",j_need(data,"model"));
+    let data=c_json(h_out(child));cu_session=id;cu_context=j_need(data,"messages");cu_items=j_need(data,"items");
     cu_workspace();
     let limits=j_get(data,"limits");if limits {let keys=h_args("model_context_window","model_auto_compact_token_limit",0,0,0,0);let i=0;while i<2 {let key=h_at(keys,i);let value=j_get(limits,key);if !value {value=j_node(0,0);}j_set(cu_config,key,value);i=i+1;}}
     cu_last_usage=j_get(data,"usage");cu_measure();cu_model_info();
@@ -157,7 +160,7 @@ fn cu_cancel() {
     cu_stage("Turn cancelled.");cu_save();return 0;
 }
 fn cu_turn_config() {
-    let config=c_json(j_dump(cu_config));j_set(config,"messages",c_json(j_dump(cu_context)));j_set(config,"usage",j_node(0,0));if cu_last_usage {j_set(config,"usage",cu_last_usage);}j_set(config,"compactions",j_int(cu_compactions));j_set(config,"events",j_bool(1));j_set(config,"stream",j_bool(0));return config;
+    let config=c_json(j_dump(cu_config));j_set(config,"messages",cu_context);j_set(config,"usage",j_node(0,0));if cu_last_usage {j_set(config,"usage",cu_last_usage);}j_set(config,"compactions",j_int(cu_compactions));j_set(config,"events",j_bool(1));j_set(config,"stream",j_bool(0));return config;
 }
 fn cu_compact() {
     if cu_worker {return cu_stage("Esc stops the current turn before compacting.");}if !j_count(cu_context) {return cu_stage("No conversation to compact.");}
@@ -169,7 +172,7 @@ fn cu_submit() {
     if load8(text)==47 {return cu_command(te_submit());}
     if cu_worker {return cu_stage("A turn is running. Esc stops it; your draft is kept.");}
     if h_len(text)>16384 {return cu_stage("Prompt exceeds 16 KiB.");}
-    if j_count(cu_items)>4000 || h_len(j_dump(cu_items))>7340032 {return cu_stage("Local transcript is full. Use /new.");}
+    if j_count(cu_items)>4000 || collie_bytes(cu_items)>7340032 {return cu_stage("Local transcript is full. Use /new.");}
     cu_manual=0;cu_pending_recorded=0;cu_before_usage=cu_last_usage;cu_before_anchor=j_count(cu_context);
     text=te_submit();cu_prompt=text;cu_item("user",text);cu_reply=0;cu_complete=0;cu_error=0;cu_scroll=0;cu_scope=0;
     let config=cu_turn_config();j_set(config,"prompt",j_string(text));
@@ -188,7 +191,13 @@ fn cu_event(e) {
     else if h_equal(kind,"source_delta") && cu_reply {h_text(cu_source,j_s(e,"text"));j_set(cu_reply,"source",j_string(h_data(cu_source)));}
     else if h_equal(kind,"reply") && cu_reply {let reply=j_need(e,"data");j_set(cu_reply,"content",j_need(reply,"message"));j_set(cu_reply,"source",j_need(reply,"source"));let error=j_get(reply,"protocol_error");if error {j_set(cu_reply,"error",error);}let usage=co_usage(j_get(reply,"usage"));if usage {cu_last_usage=usage;}}
     else if h_equal(kind,"context") {let data=j_need(e,"data");cu_bytes=j_n(data,"bytes");cu_message_count=j_n(data,"messages");let usage=co_usage(j_get(data,"usage"));if usage {cu_last_usage=usage;}}
-    else if h_equal(kind,"checkpoint") {let data=j_need(e,"data");cu_context=j_need(data,"messages");cu_last_usage=co_usage(j_get(data,"usage"));cu_pending_recorded=c_flag(data,"pending_prompt");cu_compactions=j_n(data,"compactions");cu_before_usage=cu_last_usage;cu_before_anchor=j_count(cu_context);}
+    else if h_equal(kind,"checkpoint") {
+        let data=j_need(e,"data");let added=j_get(data,"append");
+        if added {let i=0;while i<j_count(added) {j_push(cu_context,j_at(added,i));i=i+1;}}
+        else {cu_context=j_need(data,"messages");}
+        cu_last_usage=co_usage(j_get(data,"usage"));cu_pending_recorded=c_flag(data,"pending_prompt");
+        cu_compactions=j_n(data,"compactions");cu_before_usage=cu_last_usage;cu_before_anchor=j_count(cu_context);
+    }
     else if h_equal(kind,"compacted") {cu_stage(j_s(e,"text"));}
     else if h_equal(kind,"observation") && cu_reply {j_set(cu_reply,"observation",j_need(e,"data"));cu_stage(cu_observation_label(j_need(e,"data")));}
     else if h_equal(kind,"status") {cu_stage(j_s(e,"text"));}
@@ -200,7 +209,7 @@ fn cu_pump() {
     if !cu_worker {return 0;}let p=cu_worker;let scratch=cu_scratch;let status=scratch+8192;
     if syscall(61,load64(p),status,1,0,0,0)==load64(p) {let v=load64(status)&65535;let code=(v>>8)&255;if v&127 {code=-(v&127);}store64(p+8,code);}
     let input=load64(p+32);if input>=0 {let left=load64(p+64)-load64(p+72);if left>4096 {left=4096;}let n=syscall(1,input,load64(p+56)+load64(p+72),left,0,0,0);if n>0 {store64(p+72,load64(p+72)+n);}if load64(p+72)==load64(p+64) || (n<0 && n!=-11 && n!=-4) {h_close(input);store64(p+32,-1);}}
-    let i=0;while i<2 {let fd=load64(p+40+i*8);if fd>=0 {let reading=1;while reading {let n=syscall(0,fd,scratch,8192,0,0,0);if n>0 {let buffer=load64(p+16+i*8);if h_size(buffer)+n>33554432 {cu_cancel();return cu_stage("Worker output exceeded its limit.");}h_append(buffer,scratch,n);}else {if n==0 || n==-5 {h_close(fd);store64(p+40+i*8,-1);}reading=0;}}}i=i+1;}
+    let i=0;while i<2 {let fd=load64(p+40+i*8);if fd>=0 {let reading=1;while reading {let n=syscall(0,fd,scratch,8192,0,0,0);if n>0 {store64(p+80,net_now());let buffer=load64(p+16+i*8);if h_size(buffer)+n>33554432 {cu_cancel();return cu_stage("Worker output exceeded its limit.");}h_append(buffer,scratch,n);}else {if n==0 || n==-5 {h_close(fd);store64(p+40+i*8,-1);}reading=0;}}}i=i+1;}
     let buffer=load64(p+16);let s=h_data(buffer);let at=0;let start=0;
     while at<h_size(buffer) {if load8(s+at)==10 {cu_event(c_json(h_slice(s+start,at-start)));start=at+1;}at=at+1;}
     if start {h_copy(s,s+start,h_size(buffer)-start);store64(buffer+8,h_size(buffer)-start);store8(s+h_size(buffer),0);}
@@ -211,6 +220,7 @@ fn cu_pump() {
             if !cu_manual {let anchor=j_count(cu_context);if !cu_pending_recorded {cu_last_usage=cu_before_usage;anchor=cu_before_anchor;collie_message(cu_context,"user",cu_prompt);}collie_message(cu_context,"assistant","Turn failed before completing. Any in-flight execution may be incomplete.");cu_last_usage=co_context_usage(cu_context,cu_last_usage,anchor);}}
         cu_save();cu_dirty=1;
     }
+    // Watch for a stalled worker without timing out a turn that is still progressing.
     if cu_worker && net_now()-load64(p+80)>6400000 {cu_cancel();cu_stage("Turn timed out.");}return 0;
 }
 
@@ -218,7 +228,7 @@ fn cu_menu(title,text) {cu_title=title;cu_panel=tu_clean(text);cu_panel_scroll=0
 fn cu_command(text) {
     cu_panel=0;let split=h_find(text," ");let name=text;let arg="";if split>=0 {name=h_slice(text,split);arg=h_trim(text+split+1);}
     if h_equal(name,"/quit") || h_equal(name,"/exit") {cu_running=0;}
-    else if h_equal(name,"/help") {cu_menu("Collie help","/new /clear /sessions /resume latest|ID /history\n/model MODEL /code [on|off] /logs /help /quit\n\nEnter sends; Ctrl+J or Alt+Enter inserts a newline.\nArrows edit; Up/Down recall prompts; Shift+arrows select.\nCtrl+A selects all; Ctrl+E moves to end; Ctrl+U clears.\nCtrl+C copies selection or quits; Ctrl+X cuts; Ctrl+V pastes.\nDrag to select and copy; right-click pastes in the composer.\nClick a Flexscript heading or Ctrl+T to expand code and VM output.\nEsc stops the current turn. PageUp/PageDown and wheel scroll.\nTab completes commands. Bracketed paste never submits automatically.\n\nUser prose, generated code and actual VM observations are separate.\nErrors remain visible when code is collapsed.\nSessions are saved locally with mode 0600. /new resets model context.");}
+    else if h_equal(name,"/help") {cu_menu("Collie help","/new /clear /sessions /resume latest|ID /history\n/model /code [on|off] /logs /help /quit\n\nEnter sends; Ctrl+J or Alt+Enter inserts a newline.\nArrows edit; Up/Down recall prompts; Shift+arrows select.\nCtrl+A selects all; Ctrl+E moves to end; Ctrl+U clears.\nCtrl+C copies selection or quits; Ctrl+X cuts; Ctrl+V pastes.\nDrag to select and copy; right-click pastes in the composer.\nClick a Flexscript heading or Ctrl+T to expand code and VM output.\nEsc stops the current turn. PageUp/PageDown and wheel scroll.\nTab completes commands. Bracketed paste never submits automatically.\n\nUser prose, generated code and actual VM observations are separate.\nErrors remain visible when code is collapsed.\nSessions are saved locally with mode 0600. /new resets model context.");}
     else if h_equal(name,"/new") {cu_cancel();cu_save();cu_new();}
     else if h_equal(name,"/clear") {cu_clear_at=j_count(cu_items);cu_scroll=0;cu_stage("Display cleared; conversation retained.");}
     else if h_equal(name,"/logs") {cu_menu("Activity log",h_data(cu_log));}
@@ -227,7 +237,7 @@ fn cu_command(text) {
     else if h_equal(name,"/resume") {cu_resume(arg);}
     else if h_equal(name,"/compact") {cu_limits_command(arg,1);}
     else if h_equal(name,"/context") {cu_limits_command(arg,0);}
-    else if h_equal(name,"/model") {if !h_len(arg) {cu_menu("Model",h_cat("Current model: ",j_s(cu_config,"model")));}else if cu_worker {cu_stage("Esc stops the current turn before changing models.");}else if h_len(arg)>256 {cu_stage("Model ID is too long.");}else {cu_save();j_set(cu_config,"model",j_string(arg));cu_new();cu_stage(h_cat("Selected model: ",arg));}}
+    else if h_equal(name,"/model") {cu_stage(h_cat("Model: ",collie_model_label()));}
     else if h_equal(name,"/code") {if !h_len(arg) {arg="on";}if h_equal(arg,"on") || h_equal(arg,"off") {cu_show_code=h_equal(arg,"on");let i=0;while i<j_count(cu_items) {j_set(j_at(cu_items,i),"expanded",j_bool(cu_show_code));i=i+1;}cu_scope=0;cu_stage(h_cat("Code display: ",arg));}else {cu_stage("Use /code, /code on or /code off.");}}
     else {cu_stage("Unknown command. Type /help.");}
     if h_equal(name,"/help") {cu_panel=h_cat(cu_panel,"\n\n/context shows limits; /context N changes the window.\n/compact N changes the threshold; /compact default resets it.\n/context default resets both limits.\n/compact compacts model context now; it also runs automatically near the limit.\nThe visible transcript stays intact. Estimates use a ~ prefix.\n");}

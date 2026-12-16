@@ -24,8 +24,8 @@ fn hardware_restriction_rows(){
     hardware_restriction(rows,"internal_i2c","Internal I2C buses need an explicitly supported vendor service or device-node integration.","usb_list, serial_ports");
     hardware_restriction(rows,"internal_spi","Internal SPI buses need an explicitly supported vendor service or device-node integration.","usb_list, serial_ports");
     hardware_restriction(rows,"internal_gpio","Internal GPIO controllers need an explicitly supported vendor service or device-node integration.","usb_list, serial_ports");
-    hardware_restriction(rows,"cpu_clock_control","CPU clocks and governor controls need .flexscript/platform/vendor policy; thermal readings do not grant clock control.","thermal_info, thermal_watch");
-    hardware_restriction(rows,"gpu_clock_control","GPU clocks and governor controls need .flexscript/platform/vendor policy.","thermal_info, thermal_watch");
+    hardware_restriction(rows,"cpu_clock_control","CPU clocks and governor controls need flexscript/platform/vendor policy; thermal readings do not grant clock control.","thermal_info, thermal_watch");
+    hardware_restriction(rows,"gpu_clock_control","GPU clocks and governor controls need flexscript/platform/vendor policy.","thermal_info, thermal_watch");
     hardware_restriction(rows,"charging_control","Charging enable/current/voltage controls are vendor-specific; battery readings do not grant charging control.","battery_info, battery_watch");
     hardware_restriction(rows,"global_routing_control","Global routes, forwarding and tethering need platform integration; per-network sockets and approved VPN sessions have narrower scope.","net_list, net_request, vpn_open");
     hardware_restriction(rows,"raw_input_injection","Raw cross-app input injection needs platform privileges; user-enabled accessibility actions/gestures are a separate public API.","input_watch, accessibility_open, accessibility_gesture");

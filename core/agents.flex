@@ -1,5 +1,5 @@
 import "../adapters/workspace.flex";
-import "../.flexscript/lib/net.flex";
+import "../flexscript/lib/net.flex";
 // Durable worker registry, message journal and named VM values. This trusted
 // broker shares the workspace DB; generated code can read but not mutate these
 // runtime-owned tables through the general table API.

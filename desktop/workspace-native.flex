@@ -1,6 +1,6 @@
 // Native pointer capture, split resizing, keyboard focus and raw PTY input.
 global cd_dock_panel=0;global cd_dock_split=0;global cd_dock_x=0;global cd_dock_y=0;global cd_dock_moving=0;global cd_dock_target=0;global cd_dock_edge=0;global cd_dock_pending=0;global cd_dock_ratio=500;
-global cd_terminal_sizes=0;
+global cd_terminal_id=0;global cd_terminal_cols=0;global cd_terminal_rows=0;
 global cd_terminal_paste=0;global cd_terminal_paste_node=0;global cd_terminal_paste_identity=0;
 global cd_resize_hover=0;
 fn cd_resize_at(x,y){let i=0;while i<2048{let node=ud_nodes+i*256;if load64(node) && ud_enabled(node) && h_equal(ud_string(load64(node+16),"action"),"workspace_resize"){let w=load64(node+80);let h=load64(node+88);let px=0;let py=0;if w<=6{px=5;}else{py=5;}if x>=load64(node+64)-px && x<load64(node+64)+w+px && y>=load64(node+72)-py && y<load64(node+72)+h+py{return node;}}i=i+1;}return 0;}
@@ -20,15 +20,33 @@ fn cd_escape(text){let out=h_take(h_len(text)+2);store8(out,27);h_copy(out+1,tex
 // Scalar view guards are refreshed with cd_state, rather than reparsing every
 // open transcript for each motion/focus/IME notification.
 global cd_workspace_guard=1;
-fn cd_workspace_sync(state){cd_workspace_guard=!h_equal(cj_text(state,"page"),"chat") || cj_int(state,"workspace_close") || cj_int(state,"workspace_menu") || cj_int(cj_get(state,"permission_request"),"request_id");return 0;}
+fn cd_workspace_sync(state){
+    cd_workspace_guard=!h_equal(cj_text(state,"page"),"chat") || cj_int(state,"workspace_close") || cj_int(state,"workspace_menu") || cj_int(cj_get(state,"permission_request"),"request_id");
+    let id=0;if h_equal(cj_text(state,"mini_open"),"terminal"){id=cj_int(state,"terminal_id");}
+    if id!=cd_terminal_id{cd_terminal_id=id;cd_terminal_cols=0;cd_terminal_rows=0;}
+    return 0;
+}
 fn cd_workspace_blocked(){return ud_focus_scope || cd_workspace_guard;}
 fn cd_workspace_node(node,prefix){while node && node!=ud_mount{if h_starts(load64(node),prefix){let suffix=load64(node)+h_len(prefix);if load8(suffix)>=48 && load8(suffix)<=57{return node;}}node=load64(node+24);}return 0;}
-fn cd_workspace_terminal(){if cd_workspace_blocked(){return 0;}let node=cd_workspace_node(ud_focus,"workspace-terminal-screen-");if !node{return 0;}return h_number(load64(node)+h_len("workspace-terminal-screen-"));}
-fn cd_terminal_root(state,p){let root=cj_text(p,"project_path");if !h_len(root){root=cj_text(p,"cwd");}if !h_len(root){root=cj_text(state,"project_path");}return root;}
-fn cd_terminal_panel(state,id){let panels=cu_array(cj_get(state,"workspace"),"panels");let i=0;while i<j_count(panels){let p=j_at(panels,i);if cj_int(p,"id")==id{return p;}i=i+1;}return 0;}
-fn cd_workspace_send(id,text){let command=j_object();j_set(command,"kind",j_string("workspace_terminal_input"));j_set(command,"id",j_int(id));j_set(command,"text",j_string(text));let state=j_parse(cd_state);let panel=cd_terminal_panel(state,id);j_set(command,"project_path",j_string(cd_terminal_root(state,panel)));if h_len(cj_text(panel,"chat_session")){j_set(command,"chat_session",j_get(panel,"chat_session"));}cd_send(command);return 1;}
+fn cd_workspace_terminal(){
+    if !cd_terminal_id || cd_workspace_blocked(){return 0;}
+    let node=cd_workspace_node(ud_focus,"terminal-screen-");
+    if !node || h_number(load64(node)+h_len("terminal-screen-"))!=cd_terminal_id{return 0;}
+    return cd_terminal_id;
+}
+fn cd_terminal_command(kind,id){
+    let p=term_session(j_parse(cd_state),id);
+    if !p || id!=cd_terminal_id || cj_int(p,"exited"){return 0;}
+    let command=j_object();j_set(command,"kind",j_string(kind));j_set(command,"id",j_int(id));
+    j_set(command,"project_path",j_get(p,"project_path"));j_set(command,"chat_session",j_get(p,"chat_session"));
+    return command;
+}
+fn cd_workspace_send(id,text){
+    let command=cd_terminal_command("workspace_terminal_input",id);
+    if command{j_set(command,"text",j_string(text));cd_send(command);}return 1;
+}
 fn cd_workspace_terminal_event(event){
-    if gui_event_kind(event)==GUI_CLIPBOARD && cd_terminal_paste && gui_event_code(event)==cd_terminal_paste{let raw=gui_clipboard_take(cd_terminal_paste);let id=cd_workspace_terminal();if raw && id && ud_focus==cd_terminal_paste_node && load64(ud_focus+192)==cd_terminal_paste_identity{let text=raw;let state=j_parse(cd_state);let p=cd_terminal_panel(state,id);if cj_int(p,"bracketed"){text=h_cat3(cd_escape("[200~"),raw,cd_escape("[201~"));}cd_workspace_send(id,text);}gui_clipboard_release(raw);cd_terminal_paste=0;return 1;}
+    if gui_event_kind(event)==GUI_CLIPBOARD && cd_terminal_paste && gui_event_code(event)==cd_terminal_paste{let raw=gui_clipboard_take(cd_terminal_paste);let id=cd_workspace_terminal();if raw && id && ud_focus==cd_terminal_paste_node && load64(ud_focus+192)==cd_terminal_paste_identity{let text=raw;let state=j_parse(cd_state);let p=term_session(state,id);if cj_int(p,"bracketed"){text=h_cat3(cd_escape("[200~"),raw,cd_escape("[201~"));}cd_workspace_send(id,text);}gui_clipboard_release(raw);cd_terminal_paste=0;return 1;}
     let id=cd_workspace_terminal();if !id{return 0;}let kind=gui_event_kind(event);
     if kind==GUI_TEXT{return cd_workspace_send(id,gui_event_text(event));}
     if kind!=GUI_KEY_DOWN{return 0;}let code=gui_event_code(event);let mods=gui_event_modifiers(event);let ctrl=(mods&0xc0)!=0;let shift=(mods&3)!=0;
@@ -54,7 +72,7 @@ fn cd_workspace_event(event){
         let code=gui_event_code(event);if code==79 || code==80 || code==81 || code==82{let id=ud_number(load64(ud_focus+16),"action_id",0);let state=j_parse(cd_state);let split=cws_find(cj_get(cj_get(state,"workspace"),"root"),id);let ratio=cj_int(split,"ratio")+30;if code==80 || code==82{ratio=ratio-60;}let request=j_object();j_set(request,"action",j_string("workspace_ratio"));j_set(request,"split",j_int(id));j_set(request,"ratio",j_int(ratio));cd_update(request);cd_navigation(j_parse(cd_state));return 1;}
     }
     if kind!=GUI_MOUSE_DOWN && kind!=GUI_MOUSE_UP && kind!=GUI_MOUSE_MOVE{return 0;}let x=gui_event_x(event);let y=gui_event_y(event);
-    // Use the rendered close action so dirty-file prompts and terminal/chat
+    // Use the rendered close action so dirty-file prompts and chat
     // cleanup match the close button, including protection of the final chat.
     if kind==GUI_MOUSE_DOWN && gui_event_button(event)==2 && !cd_dock_panel && !cd_dock_split{
         let hit=ud_action_node(ud_at(x,y));if !hit || !ud_enabled(hit){return 0;}
@@ -79,12 +97,31 @@ fn cd_workspace_event(event){
 }
 fn cd_workspace_paint(){
     let resize=cd_resize_hover;if cd_dock_split{resize=cd_dock_split;}if resize{let box=ud_find(cu_k("workspace-divider-",resize));if box{gui_canvas_unclip(ud_window);gui_canvas_rgba(ud_window,load64(box+64),load64(box+72),load64(box+80),load64(box+88),0xff9ecb8b);}}
-    let terminal=cd_workspace_terminal();if terminal{let state=j_parse(cd_state);let panels=cu_array(cj_get(state,"workspace"),"panels");let i=0;while i<j_count(panels){let p=j_at(panels,i);if cj_int(p,"id")==terminal && !cj_int(p,"exited"){let node=ud_find(cu_k("workspace-terminal-screen-",terminal));let box=ud_find(cu_k("workspace-terminal-scroll-",terminal));if node && box && load64(node+144)==load64(node+152){let font=ud_font(node,0,13);let origin=ud_text_origin(node);let x=load64(origin)+cj_int(p,"cursor_x")*ud_units(gui_text_width(font,"M"));let y=load64(origin+8)+cj_int(p,"cursor_y")*(ud_font_height(font)+1);gui_canvas_clip(ud_window,load64(box+64),load64(box+72),load64(box+80),load64(box+88));gui_canvas_rgba(ud_window,x,y,2,ud_font_height(font),0xffc5e3ae);gui_canvas_unclip(ud_window);}}i=i+1;}}
+    let id=cd_workspace_terminal();if id{
+        let p=term_session(j_parse(cd_state),id);let node=ud_find(cu_k("terminal-screen-",id));let box=ud_find(cu_k("terminal-scroll-",id));
+        if p && !cj_int(p,"exited") && node && box && load64(node+144)==load64(node+152){
+            let font=ud_font(node,0,14);let origin=ud_text_origin(node);
+            let x=load64(origin)+cj_int(p,"cursor_x")*ud_units(gui_text_width(font,"M"));
+            let y=load64(origin+8)+cj_int(p,"cursor_y")*(ud_font_height(font)+2);
+            gui_canvas_clip(ud_window,load64(box+64),load64(box+72),load64(box+80),load64(box+88));
+            gui_canvas_rgba(ud_window,x,y,2,ud_font_height(font),0xffc5e3ae);gui_canvas_unclip(ud_window);
+        }
+    }
     if cd_dock_moving && cd_dock_target{let box=ud_find(cu_k("workspace-group-",cd_dock_target));if box{let x=load64(box+64);let y=load64(box+72);let w=load64(box+80);let h=load64(box+88);if cd_dock_edge==1{w=w/2;}if cd_dock_edge==2{x=x+w/2;w=w/2;}if cd_dock_edge==3{h=h/2;}if cd_dock_edge==4{y=y+h/2;h=h/2;}gui_canvas_unclip(ud_window);gui_canvas_rgba(ud_window,x+2,y+2,w-4,h-4,0x555e9bba);gui_canvas_rgba(ud_window,x+2,y+2,w-4,3,0xffc5e3ae);}}
     return 0;
 }
 fn cd_workspace_terminals(){
-    if !cd_terminal_sizes{cd_terminal_sizes=alloc(24*24);}let state=j_parse(cd_state);let panels=cu_array(cj_get(state,"workspace"),"panels");let i=0;while i<j_count(panels){let p=j_at(panels,i);if h_equal(cj_text(p,"kind"),"terminal"){let node=ud_find(cu_k("workspace-terminal-scroll-",cj_int(p,"id")));if node && ud_enabled(node) && load64(node+80)>100 && load64(node+88)>50{let screen=ud_find(cu_k("workspace-terminal-screen-",cj_int(p,"id")));let font=ud_font(screen,0,13);let glyph=ud_units(gui_text_width(font,"M"));let cols=(load64(node+80)-20)/ud_max(1,glyph);let rows=(load64(node+88)-16)/ud_max(1,ud_font_height(font)+1);let key=cj_int(p,"id");let slot=cd_terminal_sizes+i*24;let terminal_root=cd_terminal_root(state,p);let root_hash=ui_hash(terminal_root);let identity=key*8192+root_hash;if load64(slot)!=identity{let start=j_object();j_set(start,"kind",j_string("workspace_terminal_start"));j_set(start,"id",j_int(key));j_set(start,"project_path",j_string(terminal_root));if h_len(cj_text(p,"chat_session")){j_set(start,"chat_session",j_get(p,"chat_session"));}cd_send(start);}if load64(slot)!=identity || load64(slot+8)!=cols || load64(slot+16)!=rows{store64(slot,identity);store64(slot+8,cols);store64(slot+16,rows);let command=j_object();j_set(command,"kind",j_string("workspace_terminal_resize"));j_set(command,"id",j_int(key));j_set(command,"project_path",j_string(terminal_root));if h_len(cj_text(p,"chat_session")){j_set(command,"chat_session",j_get(p,"chat_session"));}j_set(command,"cols",j_int(cols));j_set(command,"rows",j_int(rows));cd_send(command);}}}i=i+1;}if cd_workspace_terminal(){gui_text_input(1);}return 0;
+    let id=cd_terminal_id;if !id{return 0;}
+    let box=ud_find(cu_k("terminal-scroll-",id));let screen=ud_find(cu_k("terminal-screen-",id));
+    if !box || !screen || !ud_enabled(box) || load64(box+80)<100 || load64(box+88)<50{return 0;}
+    let font=ud_font(screen,0,14);let glyph=ud_units(gui_text_width(font,"M"));
+    let cols=(load64(box+80)-32)/ud_max(1,glyph);let rows=(load64(box+88)-28)/ud_max(1,ud_font_height(font)+2);
+    if cols!=cd_terminal_cols || rows!=cd_terminal_rows{
+        cd_terminal_cols=cols;cd_terminal_rows=rows;
+        let command=cd_terminal_command("workspace_terminal_resize",id);
+        if command{j_set(command,"cols",j_int(cols));j_set(command,"rows",j_int(rows));cd_send(command);}
+    }
+    if cd_workspace_terminal(){gui_text_input(1);}return 0;
 }
 
 fn cd_workspace_draw(){if !ui_desktop_draw(){return 0;}cd_workspace_paint();return 1;}

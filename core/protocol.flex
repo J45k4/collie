@@ -10,6 +10,12 @@ global pp_code_size=0;
 global pp_code_sent=0;
 global pp_problem=0;
 fn pt_id(value) {if !value || !h_len(value) || h_len(value)>256 {return 0;}let i=0;while load8(value+i) {let c=load8(value+i);if c<33 || c>126 {return 0;}i=i+1;}return 1;}
+// Retain the distinction between progress updates and final answers on replay.
+fn pt_phase(out,message) {
+    let phase=c_string(message,"phase");
+    if h_equal(phase,"commentary") || h_equal(phase,"final_answer") {j_set(out,"phase",j_string(phase));}
+    return out;
+}
 fn pt_tool() {
     let tool=j_object();j_set(tool,"type",j_string("custom"));j_set(tool,"name",j_string("flexscript"));
     j_set(tool,"description",j_string("Execute one complete Flexscript program in a restricted VM with persistent FlexDB. Input is raw Flexscript source, without tags or Markdown fences. db_* functions are preloaded. Returns stdout, stderr, exit_code and execution state. Host files, network, processes and FFI are unavailable. Wait for the real result before reporting execution outcomes."));return tool;

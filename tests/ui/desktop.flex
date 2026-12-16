@@ -1,8 +1,8 @@
 // Actual SDL renderer, real fonts/pixels and independent SDL input structures.
-import "../../.flexscript/tests/ui/replay.flex";
-import "../../.flexscript/libs/ui/richtext.flex";
+import "../../flexscript/tests/ui/replay.flex";
+import "../../flexscript/libs/ui/richtext.flex";
 import "../../ui/permissions.flex";
-extend "../../.flexscript/libs/ui/syntax.flex";
+extend "../../flexscript/libs/ui/syntax.flex";
 global dt_fixture=0;
 global dt_native=0;
 global dt_capture_root=0;

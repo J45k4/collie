@@ -1,5 +1,5 @@
 import "../core/cli.flex";
-import "../.flexscript/scripts/lib/harness.flex";
+import "../flexscript/scripts/lib/harness.flex";
 import "workspace.flex";
 
 global ct_collie=0;
@@ -50,7 +50,13 @@ fn ct_auth() {
 }
 fn ct_request() {
     let messages=j_array();collie_message(messages,"user","a task");collie_message(messages,"assistant","fn main(){return 0;}");
-    let request=co_request("fixture-model",messages);
+    let request=co_request(messages,0);
+    t_assert(h_equal(j_s(request,"model"),"gpt-6.3-astra") && h_equal(j_s(j_need(request,"reasoning"),"effort"),"disabled"),"Codex persistent chat effort with fixed Astra model");
+    let start=1709164800;
+    t_assert(h_equal(co_utc(start),"2024-02-29 00:00:00 UTC") && h_equal(co_utc(start+86400),"2024-03-01 00:00:00 UTC"),"UTC turn clock handles leap days");
+    t_assert(co_deadline(start,start+43199)==start+86400 && co_deadline(start,start+43200)==start+129600 && co_deadline(start,start+90000)==start+172800,"persistent deadline refreshes at 12-hour boundaries only");
+    let history=j_need(request,"input");let hint=j_at(history,j_count(history)-1);
+    t_assert(h_equal(j_s(hint,"role"),"developer") && h_has(j_s(hint,"content"),"<persistent_mode>") && h_has(j_s(hint,"content"),"<current_time_reminder>") && !h_has(j_dump(messages),"persistent_mode"),"current time and instructions are request-only developer context");
     t_assert(j_count(j_need(request,"tools"))==1 && h_equal(j_s(j_at(j_need(request,"tools"),0),"name"),"flexscript") && h_equal(j_s(j_at(j_need(request,"tools"),0),"type"),"custom") && h_equal(j_s(request,"tool_choice"),"auto") && !j_n(request,"parallel_tool_calls"),"exactly one native Flexscript tool with sequential calls");
     t_assert(!j_n(request,"store") && j_n(request,"stream"),"streaming without server storage");
     let input=j_need(request,"input");
@@ -124,7 +130,7 @@ fn ct_message_forwarding() {
 fn ct_protocol() {
     let messages=j_array();collie_message(messages,"user","task");let call=ct_call("fn main(){return 0;}","call_pair");j_push(messages,call);t_assert(!co_history_valid(messages),"unfinished tool call cannot be saved or sent");
     let result=j_object();j_set(result,"type",j_string("custom_tool_call_output"));j_set(result,"call_id",j_string("wrong"));j_set(result,"output",j_string("{\"stdout\":\"42\"}"));j_push(messages,result);t_assert(!co_history_valid(messages),"mismatched call result rejected");j_set(result,"call_id",j_string("call_pair"));t_assert(co_history_valid(messages),"matched native call/result pair accepted");
-    let request=co_request("fixture-model",messages);let input=j_need(request,"input");t_assert(h_equal(j_s(j_at(input,1),"type"),"custom_tool_call") && h_equal(j_s(j_at(input,2),"type"),"custom_tool_call_output") && h_equal(j_s(j_at(input,2),"call_id"),"call_pair"),"call/result IDs survive request serialization");
+    let request=co_request(messages,0);let input=j_need(request,"input");t_assert(h_equal(j_s(j_at(input,1),"type"),"custom_tool_call") && h_equal(j_s(j_at(input,2),"type"),"custom_tool_call_output") && h_equal(j_s(j_at(input,2),"call_id"),"call_pair"),"call/result IDs survive request serialization");
     j_push(messages,ct_call("fn main(){return 1;}","call_pair"));j_push(messages,result);t_assert(!co_history_valid(messages),"repeated call IDs rejected");
     let reasoning=j_object();j_set(reasoning,"type",j_string("reasoning"));j_set(reasoning,"id",j_string("rs_test"));j_set(reasoning,"encrypted_content",j_string(h_repeat("x",120)));j_set(reasoning,"summary",j_array());let output=j_array();j_push(output,reasoning);j_push(output,ct_call("fn main(){return 0;}","call_reason"));co_problem=0;co_stream_reset();let reply=co_output(output);
     t_assert(reply && pt_reasoning(j_at(j_need(reply,"items"),0)) && !h_has(j_s(reply,"message"),"encrypted_content"),"encrypted reasoning retained only in model context");
@@ -176,8 +182,8 @@ fn ct_policy() {
 fn ct_compaction() {
     let model=j_object();j_set(model,"context_window",j_int(272000));j_set(model,"max_context_window",j_int(872000));let config=j_object();let limits=co_model_limits(model,config);
     t_assert(j_n(limits,"usable_context_window")==258400 && j_n(limits,"auto_compact_token_limit")==244800,"Codex default usable and compaction windows");
-    let defaults=j_object();j_set(defaults,"model",j_string("gpt-6.1-sol"));j_set(defaults,"auth_file",j_string(h_join(t_work,"auth.json")));
-    h_save(h_join(t_work,"models_cache.json"),"{\"models\":[{\"slug\":\"gpt-6.1-sol\",\"context_window\":500000,\"max_context_window\":872000}]}");
+    let defaults=j_object();j_set(defaults,"model",j_string("gpt-6.3-astra"));j_set(defaults,"auth_file",j_string(h_join(t_work,"auth.json")));
+    h_save(h_join(t_work,"models_cache.json"),"{\"models\":[{\"slug\":\"gpt-6.3-astra\",\"context_window\":500000,\"max_context_window\":872000}]}");
     let actual=co_model_info(defaults);t_assert(j_n(actual,"context_window")==272000 && j_n(actual,"auto_compact_token_limit")==244800,"shared cache cannot enlarge bundled default");
     j_set(defaults,"model_context_window",j_int(500000));actual=co_model_info(defaults);t_assert(j_n(actual,"usable_context_window")==475000 && j_n(actual,"auto_compact_token_limit")==450000,"expanded window requires explicit opt-in");
     let old_usage=cx_usage;let old_anchor=cx_anchor;let boundary=j_array();cx_anchor=0;cx_usage=j_object();j_set(cx_usage,"total_tokens",j_int(244799));
@@ -186,7 +192,10 @@ fn ct_compaction() {
     j_set(cx_usage,"total_tokens",j_int(258400));t_assert(collie_needs_compaction(boundary,limits),"compaction above default limit");
     j_set(limits,"usable_context_window",j_int(200000));j_set(cx_usage,"total_tokens",j_int(200000));t_assert(collie_needs_compaction(boundary,limits),"usable context cap independently triggers compaction");
     limits=co_model_limits(model,config);let n=0;while n<3000 {collie_message(boundary,"user","");n=n+1;}cx_anchor=j_count(boundary);j_set(cx_usage,"total_tokens",j_int(100));
-    t_assert(!collie_needs_compaction(boundary,limits),"message count does not change token compaction limit");cx_usage=old_usage;cx_anchor=old_anchor;
+    t_assert(!collie_needs_compaction(boundary,limits),"ordinary message counts do not change the token compaction limit");
+    while j_count(boundary)<3966 {collie_message(boundary,"user","");}
+    t_assert(collie_needs_compaction(boundary,limits),"compaction reserves enough item slots for a complete response");
+    cx_usage=old_usage;cx_anchor=old_anchor;
     j_set(config,"model_context_window",j_int(500000));limits=co_model_limits(model,config);t_assert(j_n(limits,"usable_context_window")==475000 && j_n(limits,"auto_compact_token_limit")==450000,"Codex configured 500k window");
     j_set(config,"model_auto_compact_token_limit",j_int(480000));limits=co_model_limits(model,config);t_assert(j_n(limits,"auto_compact_token_limit")==450000,"compaction override clamped at ninety percent");
     j_set(config,"model_auto_compact_token_limit",j_int(300000));limits=co_model_limits(model,config);t_assert(j_n(limits,"auto_compact_token_limit")==300000,"lower compaction override honored");
@@ -196,7 +205,7 @@ fn ct_compaction() {
     let messages=j_array();collie_message(messages,"user","Remember the goal.");collie_message(messages,"assistant","Completed work.");collie_message(messages,"user","VM observation (data): result");collie_message(messages,"user","Continue this task.");
     let next=co_compacted_history(messages,item);t_assert(j_count(next)==3 && co_compaction(j_at(next,2)),"compact history retains user goals and checkpoint");
     t_assert(h_equal(j_s(j_at(next,0),"content"),"Remember the goal.") && !h_has(j_dump(next),"VM observation"),"VM observations summarized without retaining synthetic user messages");
-    let request=co_compact_request("fixture-model",next);let input=j_need(request,"input");t_assert(co_compaction(j_at(input,2)) && h_equal(j_s(j_at(input,3),"type"),"compaction_trigger"),"checkpoint passthrough and V2 compaction trigger");
+    let request=co_compact_request(next,0);let input=j_need(request,"input");t_assert(co_compaction(j_at(input,2)) && h_equal(j_s(j_at(input,j_count(input)-1),"type"),"compaction_trigger"),"checkpoint passthrough and V2 compaction trigger");
     t_assert(j_count(j_need(request,"tools"))==1 && !j_n(request,"store"),"compaction keeps the same tool definition without executing it");
     let usage=j_object();j_set(usage,"input_tokens",j_int(100));j_set(usage,"output_tokens",j_int(20));usage=co_usage(usage);
     let anchor=j_count(messages);collie_message(messages,"user","abcd");let measured=co_context_usage(messages,usage,anchor);t_assert(j_n(measured,"total_tokens")==121 && c_flag(measured,"estimated"),"pending messages add estimates to latest server usage");
@@ -221,7 +230,7 @@ fn ct_trace_cli() {
         let file=h_join(t_work,"collie-trace.json");
         if variant==3 {file=h_join(t_work,"explicit-trace.json");}
         h_save(file,"stale trace");
-        let args=h_args(ct_collie,"--compiler",t_compiler,"--model","gpt-6.1-sol","--replay");h_add(args,replay);
+        let args=h_args(ct_collie,"--compiler",t_compiler,"--model","gpt-6.3-astra","--replay");h_add(args,replay);
         if variant==0 {h_add(args,"test");h_add(args,"--trace");}
         else if variant==1 {h_add(args,"--trace");h_add(args,"test");}
         else if variant==2 {h_add(args,"--trace");h_add(args,"--max-steps");h_add(args,"4");h_add(args,"test");}

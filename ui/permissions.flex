@@ -1,5 +1,5 @@
 // Collie's first shared screen. The same view compiles for Android and the DOM.
-import "../.flexscript/libs/ui/runtime.flex";
+import "../flexscript/libs/ui/runtime.flex";
 import "../core/permissions.flex";
 global cu_policy=0;
 global cu_entries=0;

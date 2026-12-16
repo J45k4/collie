@@ -1,15 +1,21 @@
 // Pinned public Android libraries. First-party dependency policy and ZIP/JAR
 // handling are native Flexscript; no Gradle or Python build environment needed.
-import "../.flexscript/scripts/lib/zip.flex";
+import "../flexscript/scripts/lib/zip.flex";
 import "../lib/state.flex";
 fn ad_suffix(s,tail){let n=h_len(s);let m=h_len(tail);return n>=m&&h_equal(s+n-m,tail);}
 fn ad_compare(a,b){let i=0;while load8(a+i)&&load8(a+i)==load8(b+i){i=i+1;}return load8(a+i)-load8(b+i);}
 fn ad_sort(values,entries){let i=1;while i<h_count(values){let value=h_at(values,i);let name=value;if entries{name=load64(value);}let j=i;let more=1;while j>0&&more{let prior=h_at(values,j-1);let key=prior;if entries{key=load64(prior);}if ad_compare(key,name)>0{store64(values+8+j*8,prior);j=j-1;}else{more=0;}}store64(values+8+j*8,value);i=i+1;}return values;}
 fn ad_size(path){let stat=h_take(144);h_assert(syscall(4,path,stat,0,0,0,0)==0,h_cat("Cannot stat Android artifact: ",path));return load64(stat+48);}
 fn ad_origin(url){return h_starts(url,"https://dl.google.com/dl/android/maven2/")||h_starts(url,"https://repo.maven.apache.org/maven2/");}
+// The reviewed WebRTC AAR bundles several ABIs. Only this pin may cross
+// the normal artifact size limit or supply the single ARM64 JNI library.
+fn ad_webrtc(row){
+    return h_equal(cj_text(row,"id"),"io.github.webrtc-sdk:android:150.7871.10") &&
+        h_equal(cj_text(row,"sha256"),"a7fce0bd117e52e7dcf5f89a8a706ff4b7c03fb54f496fb404a03f87b215e343");
+}
 fn ad_pin_valid(row){
     let name=cj_text(row,"file");let hash=cj_text(row,"sha256");let url=cj_text(row,"url");let bytes=cj_get(row,"bytes");let type=cj_text(row,"type");
-    if !h_len(name)||h_len(hash)!=64||!ad_origin(url)||!ad_suffix(url,h_cat("/",name))||!bytes||j_kind(bytes)!=1||j_value(bytes)<=0||j_value(bytes)>33554432{return 0;}
+    if !h_len(name)||h_len(hash)!=64||!ad_origin(url)||!ad_suffix(url,h_cat("/",name))||!bytes||j_kind(bytes)!=1||j_value(bytes)<=0||(j_value(bytes)>33554432&&(!ad_webrtc(row)||j_value(bytes)!=49295056)){return 0;}
     let i=0;while load8(name+i){let c=load8(name+i);if !((c>=65&&c<=90)||(c>=97&&c<=122)||(c>=48&&c<=57)||c==95||c==46||c==45){return 0;}i=i+1;}
     i=0;while i<64{let c=load8(hash+i);if !((c>=48&&c<=57)||(c>=97&&c<=102)){return 0;}i=i+1;}
     return (h_equal(type,"aar")&&ad_suffix(name,".aar"))||(h_equal(type,"jar")&&ad_suffix(name,".jar"));
@@ -40,6 +46,8 @@ fn ad_protocol(path,prefixes){
     h_assert(h_count(selected)>0,"Empty SDK protocol class selection");ad_sort(selected,1);az_write(path,selected);return 0;
 }
 fn ad_package(data,n){
+    // Stored ZIP entries can point directly into the archive without a terminator.
+    data=h_slice(data,n);
     h_assert(h_len(data)==n,"NUL in Android SDK manifest");let at=0;let begin=-1;
     while load8(data+at)&&begin<0{if h_starts(data+at,"<!--"){let end=h_find(data+at+4,"-->");h_assert(end>=0,"Unterminated SDK manifest comment");at=at+4+end+3;}else if h_starts(data+at,"<manifest")&&(load8(data+at+9)==32||load8(data+at+9)==10||load8(data+at+9)==13||load8(data+at+9)==9){begin=at+9;}else{at=at+1;}}
     h_assert(begin>=0,"Missing Android SDK manifest root");at=begin;let package=0;let done=0;
@@ -57,6 +65,13 @@ fn ad_prepare(root,out,cache,offline,lock_path){
         let row=j_at(artifacts,i);let artifact=ad_artifact(row,cache,offline);let dir=h_join(directory,h_int(i));h_mkdir(dir);let archive=az_open(artifact);ad_notices(archive,h_int(i),licenses);
         if h_equal(cj_text(row,"type"),"jar"){h_add(jars,artifact);}else{
             let manifest=az_find(archive,"AndroidManifest.xml");h_assert(manifest,"Missing Android SDK manifest");let package=ad_package(az_data(manifest),load64(manifest+24));if !j_get(known,package){j_set(known,package,j_bool(1));h_add(packages,package);}
+            // No other native code from dependency archives is packaged.
+            if ad_webrtc(row){
+                let peer=az_find(archive,"jni/arm64-v8a/libjingle_peerconnection_so.so");
+                h_assert(peer,"WebRTC ARM64 library missing");
+                ad_add(assets,az_new("lib/arm64-v8a/libjingle_peerconnection_so.so",az_data(peer),load64(peer+24),0));
+                ad_add(licenses,az_file("META-INF/collie-dependencies/webrtc/LICENSE",h_join(root,"android/third-party/webrtc-LICENSE.txt"),1));
+            }
             let entries=load64(archive+16);let at=0;while at<h_count(entries){let e=h_at(entries,at);let name=load64(e);
                 if !ad_suffix(name,"/"){
                     if h_equal(name,"classes.jar")||(h_starts(name,"libs/")&&ad_suffix(name,".jar"))||h_starts(name,"res/"){

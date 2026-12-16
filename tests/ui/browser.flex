@@ -1,5 +1,5 @@
 // Actual Chromium and the same portable view / patch fixture used by Android.
-import "../../.flexscript/tests/monolith/cdp.flex";
+import "../../flexscript/tests/monolith/cdp.flex";
 fn ub_free_port(){let fd=tcp_listen("127.0.0.1","0",8);h_assert(fd>=0,"cannot allocate port");let address=h_take(16);let size=h_take(8);store64(size,16);syscall(51,fd,address,size,0,0,0);let port=(load8(address+2)<<8)|load8(address+3);h_close(fd);return port;}
 fn ub_check(tab,expression){let value=cd_eval(tab,expression);h_assert(j_kind(value)==5 && j_value(value),expression);return 0;}
 fn ub_counter(binary){

@@ -1,5 +1,5 @@
 // SDK JSON nodes/writer, with full JSON number syntax for API metadata.
-import "../.flexscript/scripts/lib/json.flex";
+import "../flexscript/scripts/lib/json.flex";
 
 fn c_json_digit(c) {return c>=48 && c<=57;}
 fn c_json_value() {

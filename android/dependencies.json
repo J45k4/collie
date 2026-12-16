@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "purpose": "Public Play services UWB and pinned stable OEM-service protocol for Android 12 and later",
+  "purpose": "Public Play services UWB, stable OEM-service protocol and native WebRTC playback",
   "artifacts": [
     {
       "id": "androidx.activity:activity:1.0.0",
@@ -508,6 +508,20 @@
         {
           "name": "The Apache Software License, Version 2.0",
           "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ]
+    },
+    {
+      "id": "io.github.webrtc-sdk:android:150.7871.10",
+      "url": "https://repo.maven.apache.org/maven2/io/github/webrtc-sdk/android/150.7871.10/android-150.7871.10.aar",
+      "file": "android-150.7871.10.aar",
+      "type": "aar",
+      "bytes": 49295056,
+      "sha256": "a7fce0bd117e52e7dcf5f89a8a706ff4b7c03fb54f496fb404a03f87b215e343",
+      "licenses": [
+        {
+          "name": "The 3-Clause BSD License",
+          "url": "https://opensource.org/license/bsd-3-clause/"
         }
       ]
     }

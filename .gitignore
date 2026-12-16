@@ -1,7 +1,9 @@
-/.flexscript
+/flexscript
 /build/
 __pycache__/
 *.pyc
 auth.json
+*.colliestream
+stream-pairings.json
 .env
 /collie-trace.json

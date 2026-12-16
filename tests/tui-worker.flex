@@ -14,7 +14,7 @@ fn fixture_workspace(prompt,step,messages) {
     let last=j_at(messages,j_count(messages)-1);h_assert(h_equal(j_s(last,"type"),"custom_tool_call_output"),"missing workspace tool result");let observation=c_json(j_s(last,"output"));h_assert(j_n(observation,"exit_code")==0 && h_equal(j_s(observation,"stdout"),expected),"workspace execution did not produce expected data");return answer;
 }
 fn fixture_compact() {
-    let request=c_json(c_read("/proc/self/fd/0",16777216));let messages=j_need(request,"messages");let config=j_need(request,"config");let body=co_compact_request(j_s(config,"model"),messages);let input=j_need(body,"input");h_assert(h_equal(j_s(j_at(input,j_count(input)-1),"type"),"compaction_trigger"),"missing compaction trigger");h_assert(j_count(j_need(body,"tools"))==1 && h_equal(j_s(j_at(j_need(body,"tools"),0),"name"),"flexscript"),"compaction lost tool definition");
+    let request=c_json(c_read("/proc/self/fd/0",16777216));let messages=j_need(request,"messages");let config=j_need(request,"config");let body=co_compact_request(messages,cj_int(config,"turn_started"));let input=j_need(body,"input");h_assert(h_equal(j_s(j_at(input,j_count(input)-1),"type"),"compaction_trigger"),"missing compaction trigger");h_assert(j_count(j_need(body,"tools"))==1 && h_equal(j_s(j_at(j_need(body,"tools"),0),"name"),"flexscript"),"compaction lost tool definition");
     let mode="ok";let path=h_getenv("COLLIE_FIXTURE_COMPACT_MODE");if path {let text=c_read(path,1024);if text {mode=h_trim(text);}}
     if h_equal(mode,"failure") {h_print(1,j_dump(c_error("Fixture compaction failed.")));return 0;}
     if h_equal(mode,"slow") {h_sleep(3000);}
@@ -31,6 +31,10 @@ fn fixture_model() {
     let call_id=co_new_call_id();let item_id=h_cat("ctc_",call_id);
     if h_equal(prompt,"context exceeded") && !fixture_has_checkpoint(j_need(request,"messages")) {let error=c_error("Context length exceeded.");j_set(error,"context_exceeded",j_bool(1));h_print(1,j_dump(error));return 0;}
     if h_equal(prompt,"slow") {co_stream_delta("First streamed chunk ");h_sleep(3000);text="First streamed chunk last chunk";co_stream_delta("last chunk");streamed=1;}
+    else if h_equal(prompt,"persistent loop") {
+        if step<17 {text="";source="fn main(){return 0;}";}
+        else {text="Waiting after 17 programs";co_stream_delta(text);h_sleep(3000);streamed=1;}
+    }
     else if h_equal(prompt,"slow code") {text="";co_source_delta("fn main(){",item_id);h_sleep(3000);source="fn main(){return 0;}";co_source_delta("return 0;}",item_id);streamed=1;}
     else {
         if h_starts(prompt,"db ") {let value=fixture_workspace(prompt,step,j_need(request,"messages"));text=value;if !step {source=value;text="";}}
@@ -60,6 +64,7 @@ fn fixture_model() {
 }
 fn main(argc,argv) {
     h_environment(argc,argv);
+    if argc==3 && h_equal(load64(argv+8),"--adapter") && h_equal(load64(argv+16),"auth") {h_print(1,"{}");return 0;}
     if argc==3 && h_equal(load64(argv+8),"--adapter") && h_equal(load64(argv+16),"model") {return fixture_model();}
     if argc==3 && h_equal(load64(argv+8),"--adapter") && h_equal(load64(argv+16),"compact") {return fixture_compact();}
     if argc==3 && h_equal(load64(argv+8),"--adapter") && h_equal(load64(argv+16),"run") {

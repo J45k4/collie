@@ -1,6 +1,6 @@
 // Actual Android adapters/JNI, private loopback peers and emulator input only.
 import "lib/android-radio-test.flex";
-import "../.flexscript/lib/f64.flex";
+import "../flexscript/lib/f64.flex";
 global ha_source=0;
 fn ha_program(call){return h_cat3(ha_source,"\nfn main(){return hardware_live_",h_cat(call,"();}"));}
 fn ha_float_close(bits,wanted){return f64_lt((f64_sub(bits,wanted)&9223372036854775807),4576918229304087675);}

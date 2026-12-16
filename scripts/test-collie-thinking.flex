@@ -3,8 +3,34 @@ import "lib/collie-test.flex";
 fn th_reasoning(id,texts){let r=j_object();j_set(r,"type",j_string("reasoning"));j_set(r,"id",j_string(id));j_set(r,"encrypted_content",j_string("opaque-private-reasoning"));let parts=j_array();let i=0;while i<j_count(texts){let p=j_object();j_set(p,"type",j_string("summary_text"));j_set(p,"text",j_at(texts,i));j_push(parts,p);i=i+1;}j_set(r,"summary",parts);return r;}
 fn th_contains(list,text){let i=0;while i<j_count(list){let v=j_at(list,i);if j_kind(v)==2&&h_equal(j_value(v),text){return 1;}i=i+1;}return 0;}
 fn th_body(mode,messages){let r=j_object();j_set(r,"config",ct_config);j_set(r,"messages",messages);return ct_call(mode,r);}
+fn th_persistent(){
+    // Simulate an old saved chat, then run past the former program ceiling.
+    let req=ct_request("begin",0);j_set(req,"text",j_string("Continue with the task"));
+    let t=ct_command(ct_step(req),"model");let start=cj_int(cj_get(t,"state"),"turn_started");
+    h_assert(start>0,"Turn clock was not started");
+    let i=0;while i<17{
+        t=ct_command(ct_transition("reply",t,"reply",ct_program("fn main(){return 0;}",h_cat("persistent_",h_int(i)))),"vm");
+        let o=c_json("{\"state\":\"continue\",\"exit_code\":0,\"executed\":true,\"stdout\":\"\",\"stderr\":\"\"}");
+        t=ct_command(ct_transition("observation",t,"observation",o),"model");i=i+1;
+    }
+    let state=cj_get(t,"state");let messages=cj_get(state,"messages");
+    h_assert(cj_int(state,"step")==17 && cj_int(state,"turn_started")==start && j_count(messages)==35,"Tool continuation lost turn state");
+    let r=j_object();j_set(r,"config",ct_config);j_set(r,"messages",messages);j_set(r,"turn_started",j_int(start));
+    let chat=ct_call(1,r);let compact=ct_call(4,r);let input=cj_get(chat,"input");let clock=j_at(input,35);
+    h_assert(h_equal(cj_text(chat,"model"),"gpt-6.3-astra") && h_equal(cj_text(cj_get(chat,"reasoning"),"effort"),"disabled"),"A legacy model changed the persistent chat request");
+    h_assert(h_equal(cj_text(compact,"model"),"gpt-6.3-astra") && h_equal(cj_text(cj_get(compact,"reasoning"),"effort"),"disabled") && h_equal(cj_text(j_at(cj_get(compact,"input"),36),"type"),"compaction_trigger"),"Compaction lost the fixed model or mode");
+    h_assert(h_equal(cj_text(clock,"role"),"developer") && h_has(cj_text(clock,"content"),"<current_time_reminder>") && h_has(cj_text(clock,"content"),"UTC") && !h_has(j_dump(state),"<persistent_mode>"),"The time reminder was missing or became transcript content");
+    let answer=ct_message("Finished");j_set(answer,"phase",j_string("final_answer"));
+    let progress=ct_message("In progress");j_set(progress,"phase",j_string("commentary"));
+    let parts=ct_one(progress);j_push(parts,answer);let event=ct_packet(j_object(),ct_completed(parts));
+    let replay=th_body(1,cj_get(cj_get(event,"reply"),"items"));input=cj_get(replay,"input");
+    h_assert(h_equal(cj_text(j_at(input,0),"phase"),"commentary") && h_equal(cj_text(j_at(input,1),"phase"),"final_answer"),"Assistant phases lost on replay");
+    ct_pass("legacy model choices cannot override persistent Astra, tool continuations keep one turn clock, and assistant phases survive replay");
+    return 0;
+}
 fn main(argc,argv){
     ct_init(argc,argv);j_set(ct_config,"model",j_string("gpt-6.1-sol"));j_set(ct_config,"agent_id",j_int(0));
+    th_persistent();
     let body=th_body(1,c_json("[{\"role\":\"user\",\"content\":\"Calculate\"}]"));h_assert(h_equal(cj_text(cj_get(body,"reasoning"),"summary"),"auto")&&th_contains(cj_get(body,"include"),"reasoning.encrypted_content"),j_dump(body));ct_pass("model requests opt into API reasoning summaries while preserving encrypted continuation");
     let pending=ct_packet(j_object(),c_json("{\"type\":\"response.created\"}"));let display=cj_get(pending,"display");h_assert(cj_int(display,"active")&&h_equal(cj_text(display,"text"),"")&&j_count(cj_get(display,"summaries"))==0,"Pending public stream must be visible without inventing summary text");ct_pass("pending model streams expose activity before the first public summary without generating reasoning text");
     let events=c_json("[{\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_one\",\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}},{\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_one\",\"summary_index\":0,\"delta\":\"Checking \"},{\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_one\",\"summary_index\":0,\"delta\":\"the inputs.\"},{\"type\":\"response.reasoning_summary_text.done\",\"item_id\":\"rs_one\",\"summary_index\":0,\"text\":\"Checking the inputs.\"},{\"type\":\"response.reasoning_summary_part.done\",\"item_id\":\"rs_one\",\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"Checking the inputs.\"}},{\"type\":\"response.reasoning_summary_text.delta\",\"item_id\":\"rs_one\",\"summary_index\":1,\"delta\":\"Now calculating.\"}]");

@@ -15,6 +15,69 @@ import org.json.*;
 /** Bounded public accessibility SDK objects, typed values and copied callbacks. */
 final class HardwareAccessibility {
     static final Object LOCK=new Object();
+    // A Collie program with an accessibility grant must never be able to
+    // approve a proposal, type into the password field or automate pairing.
+    private static boolean approvalsOpen;
+    static boolean enterApprovals() {
+        synchronized (LOCK) {
+            if (approvalsOpen || !SESSIONS.isEmpty() || pending != null) return false;
+            approvalsOpen = true;
+            return true;
+        }
+    }
+    static void leaveApprovals() { synchronized (LOCK) { approvalsOpen = false; } }
+
+    // The host banner is independent of the programmable UI. Closing a
+    // session can retire SDK nodes asynchronously, so keep the pause in force
+    // until the final operation and any previously dispatched gesture drain.
+    private static Runnable controlListener;
+    static void watchControls(Runnable listener) { controlListener = listener; }
+    static void unwatchControls(Runnable listener) {
+        if (controlListener == listener) controlListener = null;
+    }
+    private static void controlsChanged() {
+        MAIN.post(() -> { if (controlListener != null) controlListener.run(); });
+    }
+    private static SharedPreferences controls(Context host) {
+        return host.getSharedPreferences("phone_control", Context.MODE_PRIVATE);
+    }
+    static boolean paused(Context host) { return controls(host).getBoolean("manual", false); }
+    private static void requireControl(Context host) throws VmHardware.Failure {
+        if (paused(host)) throw new VmHardware.Failure("user_control",
+            "The user has taken control. Phone automation is paused in Collie.");
+    }
+    static void pauseControl(Context host) {
+        Session[] stopping;
+        synchronized (LOCK) {
+            controls(host).edit().putBoolean("manual", true).apply();
+            stopping = SESSIONS.toArray(new Session[0]);
+        }
+        // Never hold LOCK while acquiring a Session monitor.
+        for (Session session : stopping) {
+            try { session.close(); }
+            catch (IOException error) { android.util.Log.w("Collie", "Could not close phone session", error); }
+        }
+        controlsChanged();
+    }
+    static void resumeControl(Context host) {
+        synchronized (LOCK) {
+            if (!SESSIONS.isEmpty() || pending != null || approvalsOpen) return;
+            controls(host).edit().remove("manual").apply();
+        }
+        controlsChanged();
+    }
+    static void registerSession(Session session) throws VmHardware.Failure {
+        synchronized (LOCK) {
+            requireControl(session.context.host);
+            if (approvalsOpen) throw new VmHardware.Failure("private_screen",
+                "Close desktop approvals before starting accessibility automation.");
+            if (SESSIONS.size() >= 4) throw new VmHardware.Failure("resource_limit",
+                "At most 4 accessibility sessions including SDK cleanup may be owned.");
+            SESSIONS.add(session);
+        }
+        controlsChanged();
+    }
+
     static final CopyOnWriteArraySet<Session> SESSIONS=new CopyOnWriteArraySet<>();
     static final Handler MAIN=new Handler(Looper.getMainLooper());
     static final ExecutorService CLEANUP=new ThreadPoolExecutor(2,2,30,TimeUnit.SECONDS,new ArrayBlockingQueue<Runnable>(16),r->{Thread t=new Thread(r,"collie-accessibility-cleanup");t.setDaemon(true);return t;});
@@ -45,14 +108,14 @@ final class HardwareAccessibility {
         void emitEvent(String name,Object... fields){HardwareBle.event(this,name,fields);}
         void error(String code,Exception e){emitEvent("error","code",e instanceof VmHardware.Failure?((VmHardware.Failure)e).code:code,"message",MainActivity.safe(e));}
         void access(VmHardware.Context c)throws Exception{super.access(c);if(bound!=null&&bound!=service){close();throw new VmHardware.Failure("disconnected","Android accessibility service disconnected. Reopen after enabling it.");}}
-        synchronized CollieAccessibilityService begin()throws Exception{check();if(bound==null)throw new VmHardware.Failure("not_ready","Wait for Android's actual accessibility service connection.");if(bound!=service)throw new VmHardware.Failure("disconnected","Android accessibility service disconnected.");inFlight++;return bound;}
+        synchronized CollieAccessibilityService begin()throws Exception{check();requireControl(context.host);if(bound==null)throw new VmHardware.Failure("not_ready","Wait for Android's actual accessibility service connection.");if(bound!=service)throw new VmHardware.Failure("disconnected","Android accessibility service disconnected.");inFlight++;return bound;}
         synchronized void end(){inFlight--;cleanup();}
         synchronized Node node(String id)throws Exception{check();Node n=nodes.get(id);if(n==null)throw new VmHardware.Failure("stale_node","Unknown or invalidated accessibility node for this session.");if(SystemClock.elapsedRealtime()-n.touched>=20000){nodes.remove(id);retired.add(n);throw new VmHardware.Failure("stale_node","Accessibility node expired. Query the current tree again.");}n.touched=SystemClock.elapsedRealtime();return n;}
         String keep(AccessibilityNodeInfo sdk)throws Exception{if(sdk==null)return null;boolean adopted=false;try{VmHardware.check();synchronized(this){check();if(!allows(sdk.getPackageName()))throw new VmHardware.Failure("package_denied","The node is outside this session's selected packages.");for(Node n:nodes.values())if(n.sdk.equals(sdk)){n.touched=SystemClock.elapsedRealtime();if(n.sdk==sdk)adopted=true;return n.id;}if(nodes.size()+retired.size()>=256)throw new VmHardware.Failure("resource_limit","At most256 node references including SDK recycle pending may belong to a session; close nodes or clear the cache.");Node n=new Node(sdk);nodes.put(n.id,n);adopted=true;return n.id;}}finally{if(!adopted)sdk.recycle();}}
         synchronized void clear(){retired.addAll(nodes.values());nodes.clear();cleanup();}
         synchronized void drop(String id)throws Exception{Node n=nodes.remove(id);if(n==null)throw new VmHardware.Failure("stale_node","Unknown accessibility node.");retired.add(n);cleanup();}
         synchronized void cleanup(){if(inFlight>0||recycling)return;if(retired.isEmpty()){release();return;}recycling=true;final List<Node> copy=new ArrayList<>(retired);CLEANUP.execute(()->{String error="";for(Node n:copy)try{n.sdk.recycle();synchronized(Session.this){retired.remove(n);}}catch(Exception e){error=MainActivity.safe(e);}synchronized(Session.this){cleanupError=error;recycling=false;if(error.isEmpty())cleanup();else error("cleanup_failed",new IOException(error));}});}
-        synchronized void release(){boolean gesture;synchronized(LOCK){gesture=pending!=null&&pending.session==this;if(closed&&!released&&inFlight==0&&retired.isEmpty()&&!recycling&&!gesture){released=true;SESSIONS.remove(this);}}}
+        synchronized void release(){boolean gesture;synchronized(LOCK){gesture=pending!=null&&pending.session==this;if(closed&&!released&&inFlight==0&&retired.isEmpty()&&!recycling&&!gesture){released=true;SESSIONS.remove(this);controlsChanged();}}}
         synchronized Object info()throws Exception{check();return VmHardware.object("kind",kind,"state",bound==null?"connecting":bound==service?"connected":"disconnected","event_mask",mask,"packages",new JSONArray(packages),"notification_timeout_ms",delay,"nodes",nodes.size(),"retired_nodes",retired.size(),"sdk_in_flight",inFlight,"cleanup_error",cleanupError);}
         public void close()throws IOException{synchronized(this){if(closed)return;super.close();retired.addAll(nodes.values());nodes.clear();cleanup();}configure();}
     }
@@ -78,7 +141,7 @@ final class HardwareAccessibility {
     }
     static Object call(VmHardware.Context c,String op,JSONArray a)throws Exception{
         if(op.equals("accessibility_info"))return info(c);
-        if(op.equals("accessibility_open")){int mask=VmHardware.integer(a,0,-1,Integer.MAX_VALUE),delay=VmHardware.integer(a,2,0,1000);if(mask==0)throw new VmHardware.Failure("invalid_argument","Use an accessibility event bitmask or-1 for all.");JSONArray raw=CameraValues.list(a.get(1),0,16);Set<String> packages=new HashSet<>();for(int i=0;i<raw.length();i++){String pkg=VmHardware.text(raw,i,256);if(!pkg.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*"))throw new VmHardware.Failure("invalid_argument","Use exact Android package names, or an empty list for all.");if(!packages.add(pkg))throw new VmHardware.Failure("invalid_argument","Packages must be distinct.");}if(!enabled(c.host)){if(!c.host.hardwareVisible)throw new VmHardware.Failure("foreground_required","Enable accessibility from a visible Collie Activity.");throw new VmHardware.Consent(VmHardware.object("type","accessibility"));}Session s=new Session(c,mask,packages,delay);synchronized(LOCK){if(SESSIONS.size()>=4)throw new VmHardware.Failure("resource_limit","At most4 accessibility sessions including SDK cleanup may be owned.");SESSIONS.add(s);}VmHardware.blocking(s);try{String id=VmHardware.add(s);configure();if(s.bound!=null)s.emitEvent("connected","sdk_callback",false,"already_connected",true);return id;}catch(Exception e){s.close();throw e;}finally{VmHardware.unblocking();}}
+        if(op.equals("accessibility_open")){requireControl(c.host);int mask=VmHardware.integer(a,0,-1,Integer.MAX_VALUE),delay=VmHardware.integer(a,2,0,1000);if(mask==0)throw new VmHardware.Failure("invalid_argument","Use an accessibility event bitmask or-1 for all.");JSONArray raw=CameraValues.list(a.get(1),0,16);Set<String> packages=new HashSet<>();for(int i=0;i<raw.length();i++){String pkg=VmHardware.text(raw,i,256);if(!pkg.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*"))throw new VmHardware.Failure("invalid_argument","Use exact Android package names, or an empty list for all.");if(!packages.add(pkg))throw new VmHardware.Failure("invalid_argument","Packages must be distinct.");}if(!enabled(c.host)){if(!c.host.hardwareVisible)throw new VmHardware.Failure("foreground_required","Enable accessibility from a visible Collie Activity.");throw new VmHardware.Consent(VmHardware.object("type","accessibility"));}Session s=new Session(c,mask,packages,delay);registerSession(s);VmHardware.blocking(s);try{String id=VmHardware.add(s);configure();if(s.bound!=null)s.emitEvent("connected","sdk_callback",false,"already_connected",true);return id;}catch(Exception e){s.close();throw e;}finally{VmHardware.unblocking();}}
         Session s=VmHardware.handle(c,VmHardware.text(a,0,128),Session.class);s.access(c);VmHardware.blocking(s);CollieAccessibilityService sdk=null;try{sdk=s.begin();
             if(op.equals("accessibility_clear")){s.clear();return 1;}
             if(op.equals("accessibility_gesture"))return gesture(s,sdk,a);

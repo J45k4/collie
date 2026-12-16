@@ -1,21 +1,76 @@
 import "desktop.flex";
 import "chats.flex";
 fn cws_bg(id){if cj_int(cws_ws(),"focused")==id{return "#293a31";}return "#19232a";}
-fn cws_side_bg(mode){if h_equal(cu_s("workspace_side"),mode) || (!h_len(cu_s("workspace_side")) && h_equal(mode,"chats")){return "#344638";}return "#151c21";}
-fn cws_side(){let s=cu_s("workspace_side");if !h_len(s){return "chats";}return s;}
+fn cws_side_bg(mode){if h_equal(cws_side(),mode){return "#bfeca9";}return "#1e2a31";}
+fn cws_side_ink(mode){if h_equal(cws_side(),mode){return "#132016";}return "#e4ecec";}
+fn cws_tab_size(){if cu_sidebar_width()<270{return 13;}return 15;}
+view workspace_mode_button(mode,label,id){
+    button(m_cat("workspace-side-",mode),text:label,action:"workspace_side",action_id:id,weight:1,min_height:37,size:cws_tab_size(),color:cws_side_ink(mode),background:cws_side_bg(mode),radius:9,align:"center");
+}
+fn cws_primary_side(){if cu_single_chat(){return "threads";}return "chats";}
+fn cws_restore_side(s){if h_equal(s,"files") || h_equal(s,"git"){return s;}return cws_primary_side();}
+fn cws_side(){return cws_restore_side(cu_s("workspace_side"));}
 fn cws_compact_group(){let group=cws_group(0);let rows=cws_panels();let i=0;while i<j_count(rows){let p=j_at(rows,i);if !cj_int(p,"hidden"){j_push(j_get(group,"tabs"),j_get(p,"id"));}i=i+1;}j_set(group,"active",j_int(cj_int(cws_focused(),"id")));return group;}
 fn cws_row_label(entry){let label=cj_text(entry,"name");if cj_int(entry,"directory"){let marker="▸ ";if cj_int(entry,"expanded"){marker="▾ ";}return m_cat(marker,label);}return label;}
+view workspace_threads(){
+    let rows=cu_thread_index();let start=cu_n("threads_page")*30;
+    column("workspace-threads",height:-1,padding_x:14,padding_y:8,gap:12){
+        row("sidebar-main",description:"Main chat",action:"workspace_chat",min_height:46,padding_x:14,gap:14,background:"#324139",radius:10){
+            image("sidebar-chat-icon",source:"resource:collie/threads",width:23,height:23);
+            text("sidebar-main-title",text:"Main chat",size:17,color:"#f3f6f5");
+        }
+        text("sidebar-threads-heading",text:"MESSAGE THREADS",size:13,padding_x:10,padding_y:8,color:"#a6b6bf");
+        scroll("sidebar-thread-scroll",weight:1,scrollbar_width:7){
+            column("sidebar-thread-list",gap:6){
+                if !j_count(rows){
+                    text("sidebar-threads-empty",text:"No threads yet",font:"medium",padding_x:8,padding_y:6,size:14,color:"#edf2ed");
+                    text("sidebar-threads-hint",text:"Select the speech bubble below a message to start a thread.",padding_x:8,size:13,line_height:4,color:"#a4b2b5");
+                }
+                each i in cu_indices(rows,start,30){
+                    let reply=j_at(rows,i);let id=cj_int(reply,"thread_id");
+                    row(cu_k("sidebar-thread-",id),action:"open_thread",action_id:id,padding:10,gap:12,radius:10,background:cu_thread_bg(id)){
+                        column(cu_k("sidebar-turn-",id),width:22,height:-1,padding_y:2){
+                            image(cu_k("sidebar-turn-icon-",id),source:"resource:collie/turn",width:21,height:21);
+                        }
+                        column(cu_k("sidebar-thread-body-",id),weight:1,gap:5){
+                            text(cu_k("sidebar-subject-",id),text:cu_thread_preview(thread_parent(cu_a("cards"),id)),max_lines:2,size:16,line_height:4,color:"#f1f5f4");
+                            text(cu_k("sidebar-replies-",id),text:cu_thread_label(cj_int(reply,"reply_count")),size:14,color:"#bdeaa4");
+                        }
+                    }
+                }
+                if start>0{use cu_action("sidebar-threads-previous","Newer threads","threads_page",cu_n("threads_page")-1);}
+                if start+30<j_count(rows){use cu_action("sidebar-threads-next","Older threads","threads_page",cu_n("threads_page")+1);}
+            }
+        }
+        column("sidebar-tools-separator",height:1,background:"#34444c");
+        row("sidebar-project",description:"Choose project",action:"projects",min_height:40,padding_x:12,gap:14,radius:9){
+            image("sidebar-project-icon",source:"resource:collie/folder",width:23,height:23);
+            text("sidebar-project-label",text:cu_project_name(),weight:1,max_lines:1,size:16,color:"#e3ebeb");
+        }
+        row("desktop-tools",gap:4){
+            row("desktop-workers",action:"workers",description:"Workers and background tasks",weight:1,gap:14,padding_x:12,min_height:42,radius:9){
+                image("sidebar-workers-icon",source:"resource:collie/workers",width:23,height:23);
+                text("sidebar-workers-label",text:cu_sidebar_workers_label(),weight:1,max_lines:1,size:16,color:"#e3ebeb");
+            }
+            use desktop_settings_icon("desktop-settings");
+        }
+    }
+}
 view workspace_sidebar(){
-    column("workspace-sidebar",width:cu_sidebar_width(),height:-1,background:"#151c21"){
-        row("workspace-sidebar-modes",padding:5,gap:3){
-            button("workspace-side-chats",text:"Chats",action:"workspace_side",action_id:0,weight:1,min_height:30,size:12,color:"#edf2ed",background:cws_side_bg("chats"),radius:6,align:"center");
-            button("workspace-side-files",text:"Files",action:"workspace_side",action_id:1,weight:1,min_height:30,size:12,color:"#edf2ed",background:cws_side_bg("files"),radius:6,align:"center");
-            button("workspace-side-git",text:"Git",action:"workspace_side",action_id:2,weight:1,min_height:30,size:12,color:"#edf2ed",background:cws_side_bg("git"),radius:6,align:"center");
-            if cu_n("viewport_width")<960{button("workspace-drawer-close",text:"×",description:"Close sidebar",action:"workspace_drawer_close",width:26,min_height:30,size:16,color:"#a4b2b5");}
+    column("workspace-sidebar",width:cu_sidebar_width(),height:-1,background:"#192329"){
+        row("workspace-sidebar-modes",padding_x:14,padding_y:14,gap:6){
+            row("workspace-tabs",weight:1,padding:3,gap:2,background:"#1e2a31",radius:12,border_width:1,border_color:"#394a53"){
+                if cu_single_chat(){use workspace_mode_button("threads","Threads",0);}
+                else{use workspace_mode_button("chats","Chats",0);}
+                use workspace_mode_button("files","Files",1);
+                use workspace_mode_button("git","Git",2);
+            }
+            if cu_n("viewport_width")<960{button("workspace-drawer-close",text:"×",description:"Close sidebar",action:"workspace_drawer_close",width:28,min_height:38,size:21,color:"#edf2ed");}
         }
         stack("workspace-sidebar-content",weight:1){
+            if h_equal(cws_side(),"threads"){use workspace_threads();}
             if h_equal(cws_side(),"chats"){use desktop_sidebar();}
-            else{column("workspace-files",height:-1,padding:10,gap:8){
+            if h_equal(cws_side(),"files") || h_equal(cws_side(),"git"){column("workspace-files",height:-1,padding:10,gap:8){
                 row("workspace-files-heading",gap:6){text("workspace-project-name",text:cu_project_name(),max_lines:1,size:14,font:"medium",color:"#edf2ed",weight:1);button("workspace-refresh",text:"↻",description:"Refresh project view",action:"workspace_refresh",width:30,min_height:30,size:18,color:"#c5e3ae");button("workspace-project",text:"…",description:"Choose project",action:"projects",width:26,min_height:30,size:18,color:"#c5e3ae");}
                 if h_len(cu_s("workspace_error")){text("workspace-error",text:cu_s("workspace_error"),size:12,color:"#f1aaa6");}
                 if h_equal(cws_side(),"files"){
@@ -30,7 +85,7 @@ view workspace_sidebar(){
                         if !j_count(cu_a("workspace_changes")) && !h_len(cu_s("workspace_error")){text("workspace-git-empty",text:"Working tree clean",size:12,color:"#93a1a5",padding:8);}
                     }}
                 }
-                button("workspace-files-terminal",text:"Terminal · Ctrl+J",action:"workspace_terminal",min_height:32,size:12,color:"#c5e3ae");
+
             }}
         }
     }
@@ -57,17 +112,6 @@ view workspace_editor(p,width,height){
         text(cws_key("workspace-editor-status-",cj_int(p,"id")),text:m_cat(cu_line_label(cj_text(p,"text"))," · UTF-8"),padding_x:12,height:22,size:11,color:"#93a1a5");
     }
 }
-view workspace_terminal(p){
-    column(cws_key("workspace-terminal-",cj_int(p,"id")),height:-1,background:"#0c1115",action:"workspace_terminal_focus",action_id:cj_int(p,"id")){
-        row(cws_key("workspace-terminal-toolbar-",cj_int(p,"id")),padding_x:10,gap:8,height:28){
-            text(cws_key("workspace-terminal-cwd-",cj_int(p,"id")),text:cj_text(p,"cwd"),size:11,max_lines:1,color:"#93a1a5",weight:1);
-            button(cws_key("workspace-terminal-new-",cj_int(p,"id")),text:"＋",description:"New terminal",action:"workspace_terminal_new",min_height:26,width:28,size:17,color:"#c5e3ae");
-        }
-        scroll(cws_key("workspace-terminal-scroll-",cj_int(p,"id")),weight:1,follow:1,scrollbar_width:7){
-            text(cws_key("workspace-terminal-screen-",cj_int(p,"id")),text:cj_text(p,"output"),runs:j_dump(cu_array(p,"runs")),vertical_align:"start",wrap:0,font:"monospace",size:13,line_height:1,padding:8,selectable:1,color:"#d5ded9",min_height:80);
-        }
-    }
-}
 view workspace_group(node,width,height){
     let group=cj_int(node,"id");let p=cws_panel(cj_int(node,"active"));
     column(cws_key("workspace-group-",group),width:width,height:height,background:"#10151a"){
@@ -85,8 +129,7 @@ view workspace_group(node,width,height){
         stack(cws_key("workspace-group-body-",group),width:width,height:height-34){
         if p{
             if h_equal(cj_text(p,"kind"),"chat"){use workspace_chat(p,width,height-34);}
-            else{if h_equal(cj_text(p,"kind"),"terminal"){use workspace_terminal(p);}
-            else{use workspace_editor(p,width,height-34);}}
+            else{use workspace_editor(p,width,height-34);}
         }
         }
     }
@@ -136,19 +179,35 @@ view workspace_menu(){
 }
 fn cws_groups(node){let out=j_array();cws_collect_groups(node,out);return out;}
 fn cws_collect_groups(node,out){if cj_get(node,"first"){cws_collect_groups(cj_get(node,"first"),out);cws_collect_groups(cj_get(node,"second"),out);}else{j_push(out,node);}return 0;}
+view workspace_content(width){
+    column("workspace-body",width:width,height:-1){
+        if !cws_show_docks(){
+            use workspace_chat(cws_panel(cm_first()),width,cu_n("viewport_height"));
+        }else{
+        row("workspace-toolbar",height:28,padding_x:8,gap:6,background:"#151e24"){
+            button("workspace-toggle-sidebar",text:"☰",description:"Toggle sidebar · Ctrl+B",action:"desktop_sidebar",width:28,min_height:26,size:14,color:"#a4b2b5");
+            if h_len(cu_s("workspace_error")){text("workspace-toolbar-error",text:cu_s("workspace_error"),description:cu_s("workspace_error"),max_lines:1,size:11,color:"#f1aaa6",weight:1);}
+            else{text("workspace-name",text:cu_project_name(),max_lines:1,size:11,color:"#a4b2b5",weight:1);}
+            button("workspace-chat",text:"Chat",description:"Return to the main chat",action:"workspace_chat",min_height:26,padding_x:8,size:11,color:"#c5e3ae");
+            if !cu_sidebar(){button("workspace-toolbar-files",text:"Files",action:"workspace_side",action_id:1,min_height:26,padding_x:8,size:11,color:"#c5e3ae");button("workspace-toolbar-git",text:"Git",action:"workspace_side",action_id:2,min_height:26,padding_x:8,size:11,color:"#c5e3ae");}
+
+        }
+        if width<680{use workspace_group(cws_compact_group(),width,cu_n("viewport_height")-28);}
+        else{use workspace_node(cws_root(),width,cu_n("viewport_height")-28);}
+        }
+    }
+}
 view desktop_workspace(){
+    let width=cu_main_width();
     stack("workspace",height:-1){
-        column("workspace-body",height:-1){
-            row("workspace-toolbar",height:28,padding_x:8,gap:6,background:"#151e24"){
-                button("workspace-toggle-sidebar",text:"☰",description:"Toggle sidebar · Ctrl+B",action:"desktop_sidebar",width:28,min_height:26,size:14,color:"#a4b2b5");
-                if h_len(cu_s("workspace_error")){text("workspace-toolbar-error",text:cu_s("workspace_error"),description:cu_s("workspace_error"),max_lines:1,size:11,color:"#f1aaa6",weight:1);}
-                else{text("workspace-name",text:cu_project_name(),max_lines:1,size:11,color:"#a4b2b5",weight:1);}
-                button("workspace-chat",text:"Chat",action:"workspace_chat",min_height:26,padding_x:8,size:11,color:"#c5e3ae");
-                if !cu_sidebar(){button("workspace-toolbar-files",text:"Files",action:"workspace_side",action_id:1,min_height:26,padding_x:8,size:11,color:"#c5e3ae");button("workspace-toolbar-git",text:"Git",action:"workspace_side",action_id:2,min_height:26,padding_x:8,size:11,color:"#c5e3ae");}
-                button("workspace-terminal-toggle",text:"Terminal",description:"Toggle terminal · Ctrl+J",action:"workspace_terminal",min_height:26,padding_x:8,size:11,color:"#c5e3ae");
-            }
-            if cu_main_width()<680{use workspace_group(cws_compact_group(),cu_main_width(),cu_n("viewport_height")-28);}
-            else{use workspace_node(cws_root(),cu_main_width(),cu_n("viewport_height")-28);}
+        row("workspace-lanes",height:-1){
+            if term_open(){
+                if width>=710{
+                    use workspace_content(width-term_width()-1);
+                    column("terminal-divider",width:1,height:-1,background:"#324149");
+                }
+                stack("terminal-lane",width:term_width(),height:-1){use mini_screen();}
+            }else{use workspace_content(width);}
         }
         if cu_n("workspace_menu"){stack("workspace-menu-overlay",height:-1){column("workspace-menu-slot",width:240,position:"center"){use workspace_menu();}}}
         if cu_n("workspace_close"){column("workspace-close-dialog",width:320,padding:20,gap:10,background:"#24312b",position:"center"){

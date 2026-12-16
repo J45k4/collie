@@ -1,10 +1,11 @@
 import "../lib/json.flex";
 import "../lib/state.flex";
-import "../.flexscript/lib/http.flex";
+import "../flexscript/lib/http.flex";
 import "instructions.flex";
 import "../core/protocol.flex";
 import "usage.flex";
 import "context.flex";
+import "persistent.flex";
 
 global co_problem=0;
 global co_chunked=0;
@@ -84,13 +85,28 @@ fn co_auth_tokens(data) {
     let headers=j_object();j_set(headers,"access",j_string(access));j_set(headers,"account",j_string(account));
     return headers;
 }
-fn co_request(model,messages) {
-    h_assert(co_history_valid(messages),"invalid tool-call history");let request=j_object();j_set(request,"model",j_string(model));j_set(request,"instructions",j_string(co_instructions()));let input=j_array();
-    let i=0;while i<j_count(messages) {let message=j_at(messages,i);let item=co_compaction(message);if !item {item=pt_call(message);}if !item {item=pt_result(message);}if !item {item=pt_reasoning(message);}
-        if item {j_push(input,item);}else {let role=j_s(message,"role");let part=j_object();let kind="input_text";if h_equal(role,"assistant") {kind="output_text";}j_set(part,"type",j_string(kind));j_set(part,"text",j_string(j_s(message,"content")));let content=j_array();j_push(content,part);item=j_object();j_set(item,"role",j_string(role));j_set(item,"content",content);j_push(input,item);}i=i+1;
+fn co_base_request(model) {
+    let request=j_object();j_set(request,"model",j_string(model));
+    let reasoning=j_object();j_set(reasoning,"summary",j_string("auto"));j_set(request,"reasoning",reasoning);
+    j_set(request,"parallel_tool_calls",j_bool(0));j_set(request,"store",j_bool(0));j_set(request,"stream",j_bool(1));
+    return request;
+}
+fn co_request(messages,turn_started) {
+    h_assert(co_history_valid(messages),"invalid tool-call history");
+    let request=co_base_request(collie_model());j_set(request,"instructions",j_string(co_instructions()));let input=j_array();
+    let i=0;while i<j_count(messages) {
+        let message=j_at(messages,i);let item=co_compaction(message);if !item {item=pt_call(message);}if !item {item=pt_result(message);}if !item {item=pt_reasoning(message);}
+        if !item {
+            let role=j_s(message,"role");let kind="input_text";item=j_object();
+            if h_equal(role,"assistant") {kind="output_text";pt_phase(item,message);}
+            let part=j_object();j_set(part,"type",j_string(kind));j_set(part,"text",j_string(j_s(message,"content")));
+            let content=j_array();j_push(content,part);j_set(item,"role",j_string(role));j_set(item,"content",content);
+        }
+        j_push(input,item);i=i+1;
     }
-    let tools=j_array();j_push(tools,pt_tool());j_set(request,"input",input);j_set(request,"tools",tools);j_set(request,"tool_choice",j_string("auto"));j_set(request,"parallel_tool_calls",j_bool(0));let include=j_array();j_push(include,j_string("reasoning.encrypted_content"));j_set(request,"include",include);
-    let reasoning=j_object();j_set(reasoning,"summary",j_string("auto"));j_set(request,"reasoning",reasoning);j_set(request,"store",j_bool(0));j_set(request,"stream",j_bool(1));return request;
+    let tools=j_array();j_push(tools,pt_tool());j_set(request,"input",input);j_set(request,"tools",tools);j_set(request,"tool_choice",j_string("auto"));
+    let include=j_array();j_push(include,j_string("reasoning.encrypted_content"));j_set(request,"include",include);
+    return co_persistent(request,turn_started,co_now());
 }
 
 // Platform HTTPS adapters execute this descriptor; backend identity, auth
@@ -230,7 +246,7 @@ fn co_output(output) {
             let parts=j_get(item,"content");if !parts || j_kind(parts)!=3 {co_problem="Invalid assistant text content.";return 0;}let content=h_buffer();let k=0;
             while k<j_count(parts) {let part=j_at(parts,k);let text=0;if h_equal(c_string(part,"type"),"output_text") {text=c_string(part,"text");}else if h_equal(c_string(part,"type"),"refusal") {text=c_string(part,"refusal");}
                 if !text || h_size(message)+h_size(content)+h_len(text)>65536 {co_problem="Invalid or oversized assistant text.";return 0;}h_text(content,text);k=k+1;}
-            h_text(message,h_data(content));let m=j_object();j_set(m,"role",j_string("assistant"));j_set(m,"content",j_string(h_data(content)));j_push(items,m);
+            h_text(message,h_data(content));let m=j_object();j_set(m,"role",j_string("assistant"));j_set(m,"content",j_string(h_data(content)));pt_phase(m,item);j_push(items,m);
         }else {co_problem="Unexpected model output; only assistant text and the flexscript tool are supported.";return 0;}i=i+1;
     }
     let text=h_data(message);if !call && !h_len(h_trim(text)) {co_problem="Model returned no text or flexscript tool call.";return 0;}
@@ -284,7 +300,7 @@ fn co_generate(config,messages,step) {
         if output && j_kind(output)==3 {let i=0;while i<j_count(output) {let item=j_at(output,i);if h_equal(c_string(item,"type"),"custom_tool_call") {let id=co_new_call_id();j_set(item,"call_id",j_string(id));j_set(item,"id",j_string(h_cat("ctc_",id)));}i=i+1;}reply=co_output(output);if reply && j_kind(entry)==4 {let usage=co_usage(j_get(entry,"usage"));if usage {j_set(reply,"usage",usage);}}}
         else {co_problem="Replay entries must be prose strings or Responses output objects.";}co_stream_finish();
     }else {
-        let auth=co_auth(j_s(config,"auth_file"));if !auth {return c_error(co_problem);}let body=j_dump(co_request(j_s(config,"model"),messages));let ok=co_open("chatgpt.com","443","/backend-api/codex/responses",auth,body,150000);if ok {reply=co_receive();}if http_session {tls_close(http_session);http_session=0;}
+        let auth=co_auth(j_s(config,"auth_file"));if !auth {return c_error(co_problem);}let body=j_dump(co_request(messages,cj_int(config,"turn_started")));let ok=co_open("chatgpt.com","443","/backend-api/codex/responses",auth,body,150000);if ok {reply=co_receive();}if http_session {tls_close(http_session);http_session=0;}
     }
     if !reply {let error=c_error(co_problem);if co_context_exceeded {j_set(error,"context_exceeded",j_bool(1));}return error;}
     let call=j_get(reply,"tool_call");if call && pt_seen(messages,j_s(call,"call_id"),j_count(messages)) {return c_error("Repeated tool call ID; no program was executed.");}return reply;
@@ -294,9 +310,9 @@ fn co_compact(config,messages) {
     co_problem=0;co_compact_mode=1;co_context_exceeded=0;co_stream_fd=-1;co_message_fd=-1;
     if h_len(j_s(config,"replay")) {return c_error("Offline source replay has no compaction response.");}
     let auth=co_auth(j_s(config,"auth_file"));if !auth {return c_error(co_problem);}
-    let request=co_compact_request(j_s(config,"model"),messages);
+    let request=co_compact_request(messages,cj_int(config,"turn_started"));
     let ok=co_open("chatgpt.com","443","/backend-api/codex/responses",auth,j_dump(request),150000);let item=0;if ok {item=co_receive();}
     if http_session {tls_close(http_session);http_session=0;}
     if !item {return c_error(co_problem);}let result=j_object();j_set(result,"item",item);if co_last_usage {j_set(result,"usage",co_last_usage);}return result;
 }
-fn co_compact_request(model,messages) {let request=co_request(model,messages);let trigger=j_object();j_set(trigger,"type",j_string("compaction_trigger"));j_push(j_need(request,"input"),trigger);return request;}
+fn co_compact_request(messages,turn_started) {let request=co_request(messages,turn_started);let trigger=j_object();j_set(trigger,"type",j_string("compaction_trigger"));j_push(j_need(request,"input"),trigger);return request;}

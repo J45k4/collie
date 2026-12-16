@@ -1,5 +1,5 @@
 // Separate-UID, signature-protected UWB transport fixture. No radio implementation.
-import "../.flexscript/scripts/lib/host.flex";
+import "../flexscript/scripts/lib/host.flex";
 fn uf_run(args){return h_check(h_wait(h_spawn(args,"",0)),0,0);}
 fn main(argc,argv){
     h_environment(argc,argv);let out=0;let collie=0;let sdk="/opt/android-sdk";let protocol=0;let i=1;

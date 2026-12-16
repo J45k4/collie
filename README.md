@@ -11,33 +11,67 @@ The harness supplies language/runtime APIs and access limits, not an agent-memor
 schema. Committed data survives subsequent programs, model-context compaction,
 and session resume.
 
-The CLI, authentication, HTTPS/SSE transport, tool handling, agent loop, Linux
-execution adapter, and tests are all `.flex` sources. HTTPS uses Flexscript's
+The CLI, authentication, HTTPS/SSE transport, tool handling, agent loop and
+Linux execution adapter use Flexscript. The build, test runners, emulator
+peers, benchmarks and container launcher also compile with Flexscript.
+Collie needs no Python installation. HTTPS uses Flexscript's
 existing OpenSSL FFI. Linux isolation uses Bubblewrap and prlimit. Android
 now has a [native app](android/README.md) that embeds the same compiler, checked
 VM, provider protocol and FlexDB behind Android lifecycle, UI and HTTPS adapters.
 
-The [Linux desktop app](desktop/README.md) combines a conversation sidebar and
-responsive desktop layout with the shared views, conversation core and checked engine. It includes session
-history, attachments, permission prompts, workers, progress/feedback and recall.
-Its README lists build commands and the current Linux hardware adapters.
+The [Linux desktop app](desktop/README.md) and Android app open to one main chat.
+Choose **Reply in thread** under your message or Collie’s reply for a follow-up.
+The thread opens on the right on desktop and fills the screen on phones and
+narrow windows. Select the reply count or **Threads** to pick it up again.
+Use **×**, Escape or Android Back to return to the main chat.
+On desktop, **Ctrl+B** opens the Threads, Files and Git sidebar. Older chats
+stay in **Chat history**, available from Settings or **Ctrl+K** on desktop
+and **⋮** on Android. Selecting an older chat reuses the main view.
+
+A thread starts with the selected message and, for a reply from Collie, the
+question that prompted it. Each thread keeps its own draft and model history.
+Files, workspace data and permissions are shared with the main chat. Collie
+can respond in one place at a time within a conversation.
+
+Open **Apps** for Focus Timer, Quick Notes and Tally Counters. You can also
+type **Set a timer for five minutes** or **Wake me at 7:30 AM** in the main
+chat. Clear requests start immediately. On [Android](android/README.md#voice-input-and-clocks)
+the microphone accepts the same requests and the phone’s Clock app handles
+the alert. On [Linux](desktop/README.md#apps-and-clocks) keep Collie running
+for alerts. A focus session is a separate countdown you can pin in chat.
+
+Open **Apps → Streams** to watch a desktop, webcam or RTSP feed and choose
+audio from the same computer or a different one. [Pair a Linux publisher](docs/streams.md)
+with Collie on Linux or Android. Watching a feed does not send it to the model.
+On Linux, **Attach 5s** takes a short clip for your draft. Ask Collie to listen
+to the sound or inspect a specific moment in the video. Try the
+[disposable Linux desktop example](examples/linux-desktop/README.md) to see
+Flexscript drive Firefox with mouse, keyboard and screen feedback.
+
+On Linux, Collie can propose a command to run as root. Review the exact arguments
+and choose **Approve once** or **Deny**. Only enter your password in the protected
+sudo field. [Set up phone approvals](desktop/README.md#phone-approvals) to review
+requests in Collie on Android over an SSH tunnel or Tailscale.
 
 ## Build and run
 
-Collie is a standalone application repository. Flexscript supplies the compiler,
-VM, FlexDB and reusable UI/network/image libraries through an external source
-checkout. `flexscript.lock` records the supported SDK revision; `.flexscript` is
-an ignored local link configured below. SDK sources are not copied into Collie.
+Collie uses the Flexscript compiler, VM, FlexDB and UI, network and image
+libraries from the Git-ignored `flexscript/` directory. This can be a checkout
+at the revision in `flexscript.lock` or a symlink to an external checkout.
 
 Install a native Flexscript compiler, then run from this repository:
 
 ```sh
-./configure --sdk ../flexscript
+./configure
 ./build.sh cli
 ./build.sh desktop
 ./build.sh tools
 ./build.sh android --native-only --out build/android-worker-tests
 ```
+
+`./configure` checks the local `flexscript/` checkout first. If it is absent,
+the script links `../flexscript` by default. Use `./configure --sdk PATH` to
+link a different checkout. The script never replaces a real directory.
 
 Set `FLEXSCRIPT_COMPILER=/path/to/compiler` to choose the bootstrap compiler.
 `build.sh` compiles the selected SDK into `build/compiler` before building the
@@ -53,8 +87,7 @@ You can also run the CLI with `build/collie`, or the desktop with
 The CLI needs OpenSSL 3, trusted certificates, Bubblewrap, prlimit and ldd;
 restricted VM execution requires working user namespaces.
 
-After configuration, direct Flexscript builds remain available without the
-shell bootstrap or Python:
+After configuration, you can also build directly with Flexscript.
 
 ```sh
 flexscript run main.flex
@@ -72,10 +105,11 @@ existing signing key explicitly when preparing an update for an installed app.
 ```sh
 ./build.sh test
 ./build.sh test --vm
+./build.sh tools
 build/tools/test-collie-ui --compiler build/compiler --out build/android-worker-tests
 build/tools/test-collie-core --desktop --out build/collie-desktop
-python3 scripts/test-collie-workspace.py --out build/collie-desktop
-python3 scripts/test-collie-docking.py --out build/collie-desktop
+build/tools/test-collie-workspace --out build/collie-desktop
+build/tools/test-collie-docking --out build/collie-desktop
 ```
 
 The migration boundaries and remaining SDK extraction work are documented in
@@ -84,20 +118,29 @@ The migration boundaries and remaining SDK extraction work are documented in
 ## Interactive terminal
 
 Run Collie without arguments to open the full-screen chat UI using your existing
-Codex ChatGPT `auth.json` and the default model, `gpt-6.1-sol`. No network request
-is made until you send a task. Use `--model` to override the default; model
-availability is checked by the backend when a request is sent. When choosing the
-default model, missing or invalid login tokens are rejected before the terminal
-enters raw mode.
+Codex ChatGPT `auth.json`. Collie checks the login before entering terminal mode
+and connects when you send a task.
 
-The UI uses the same `.flexscript/libs/tui` widgets as `llm.flex`. Omit the task to open it,
+All chats, threads, and workers use **GPT-6.3 Astra with persistent reasoning**
+(`gpt-6.3-astra`). Opening an older chat preserves its history and ignores the
+previous model choice. The model is fixed in [lib/chat-model.flex](lib/chat-model.flex).
+
+Collie uses the [Codex client mapping for Persistent](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/protocol/src/openai_models/reasoning_effort.rs).
+On the ChatGPT route, `reasoning.effort` is `disabled` to remove the fixed effort
+budget. Collie sends persistence instructions, the current UTC time and a
+24-hour deadline that refreshes every 12 hours. Tool calls and automatic
+compaction keep the original turn clock. The time reminders stay out of chat
+history and VM input. A response can finish as soon as the task is complete.
+Longer runs can use more account quota. Stop a running turn with Escape in
+the terminal or **Stop** in the app.
+
+The UI uses the same `flexscript/libs/tui` widgets as `llm.flex`. Omit the task to open it,
 or use `--tui` to start with an initial task:
 
 ```sh
 ./build/collie
-./build/collie --model YOUR_CODEX_MODEL
-./build/collie --model YOUR_CODEX_MODEL --tui 'Calculate 6*7' --stream
-./build/collie --model YOUR_CODEX_MODEL --resume latest
+./build/collie --tui 'Calculate 6*7' --stream
+./build/collie --resume latest
 ```
 
 The UI supports streamed prose, a multiline Unicode editor, prompt history,
@@ -113,17 +156,16 @@ programs and their VM stdout, including future programs. `/code off` collapses t
 Compiler and VM errors remain visible in yellow even with code collapsed.
 The editor stays usable during model requests and VM execution.
 
-The default model, `gpt-6.1-sol`, uses Codex's bundled 272,000-token context
+GPT-6.3 Astra uses a 272,000-token context
 window, with 258,400 usable tokens (95%) and automatic compaction at 244,800
 tokens (90%). A larger window in another client's model cache does not change
-this default. Other models use their cached metadata when available. The count uses the latest
+this default. The count uses the latest
 reported token total, including reasoning, without accumulating past requests.
 Pending messages and compacted contexts use Codex's text/encrypted-content
 estimates and are marked `~` and `(est)`. `?` means no count yet. Missing or invalid
 model metadata uses Codex's 272,000-token fallback. The footer tracks the current
 conversation's byte size, message count, and number of successful compactions.
-Usage and encrypted checkpoints survive resume and reset with `/new` or a model
-change. `/history` shows the usable and auto-compaction thresholds.
+Usage and encrypted checkpoints survive resume and reset with `/new`. `/history` shows the usable and auto-compaction thresholds.
 
 Automatic compaction follows Codex's foreground V2 flow. Before a model request,
 Collie compares active context usage with the model's `auto_compact_token_limit`,
@@ -151,14 +193,13 @@ executes code or emits its output as user prose. Cancellation, invalid responses
 or failures leave the last committed model context intact. A backend
 `context_length_exceeded` error also triggers one compaction/retry attempt.
 
-The implementation follows `openai/codex` revision `89461ea`: model-window math,
-the foreground trigger, retained-user history, checkpoint validation and token
-estimates. Collie pins the default model to that revision's bundled window and
-reads the existing Codex model cache for other models; it does not refresh that
-catalog or run Codex's speculative background compaction and hook system.
+The model-window calculations, compaction trigger, retained user history,
+checkpoint validation and token estimates follow `openai/codex` revision
+`89461ea`. The terminal reads existing Codex model metadata to honor smaller
+limits. It leaves the cache unchanged.
 
 `/help` lists shortcuts. `/new` resets the conversation, `/clear` clears only the
-display, `/model MODEL` starts a new chat with another model, and `/logs` shows
+display, `/model` shows the fixed model and reasoning mode, and `/logs` shows
 host diagnostics. Follow-up prompts include previous replies and VM observations.
 Cancelled or failed turns are marked explicitly in model history.
 
@@ -168,7 +209,7 @@ Use `--history-dir PATH` to select a directory, `/sessions` to list saved chats,
 and `/resume latest` or `/resume ID` to restore one. Sessions include the model,
 conversation context, code, and observations; they do not contain login tokens.
 Model context has an 8 MiB transport guard; sessions are bounded to 16 MiB.
-These local transport bounds do not introduce additional compaction triggers.
+Collie also compacts near the 4,095-item context limit during long tool runs.
 The local visible transcript is bounded separately (about 7 MiB or 4,000 items);
 start another conversation with `/new` if that archive fills. Model compaction
 does not silently erase transcript entries.
@@ -176,7 +217,7 @@ does not silently erase transcript entries.
 Passing a quoted task without `--tui` retains the plain streaming CLI for pipes
 and scripts. Authentication and restricted guest execution are shared by both modes.
 
-Rejection reasons and .flexscript/compiler/VM diagnostics are always displayed on stderr.
+Rejection reasons and diagnostics from the compiler and VM always appear on stderr.
 Reply-format failures say `reply rejected`, source-policy failures say
 `program rejected`, and execution failures include the exit status and error text.
 The same observations still go back to the model for correction. User prose on
@@ -187,7 +228,8 @@ repository build directory (`flex-android`, `flex`, `flexscript`, then `stage2`)
 Both repository-root and application-local builds work independently of the
 current directory. Override it with `--compiler /path/to/flex` or
 `COLLIE_COMPILER`.
-`--max-steps` limits model replies, defaults to 8, and is bounded at 32.
+Use `--max-steps N` to cap a turn at 1 to 32 model replies. By default a turn
+continues until completion, cancellation, an error, or a resource limit.
 
 ## Authentication
 
@@ -280,7 +322,7 @@ for each program result. Encrypted reasoning remains in model history, not the
 visible transcript or guest history.
 
 ```sh
-./build/collie --model YOUR_CODEX_MODEL 'Calculate 6*7' --trace
+./build/collie 'Calculate 6*7' --trace
 jq -r '.[] | select(.source != "") | .source' collie-trace.json
 ```
 
@@ -306,7 +348,7 @@ Allow runs normally, Deny blocks access, and Ask pauses the VM for the selected
 reviewer. Auto-review sends the exact operation arguments, current program and
 bounded visible conversation evidence to a separate, tools-free model request.
 The preferred model is `codex-auto-review`; a transport/model availability failure
-retries once with the conversation's selected model in the same isolated role.
+retries once with GPT-6.3 Astra in the same isolated, tool-free role.
 
 An approval covers one operation, including any additional capability checks and
 Android consent needed to finish that same call. It never changes Ask to Allow.
@@ -386,14 +428,13 @@ suite checks that the embedded source matches the SDK file.
 From the repository root:
 
 ```sh
-build/compiler scripts/test-collie.flex -o build/test-collie-driver
-build/test-collie-driver --compiler build/compiler --vm
-python3 tests/tui.py --compiler build/compiler --vm
+./build.sh tools
+build/tools/test-collie --compiler build/compiler --vm
+build/tools/test-tui --compiler build/compiler --vm
 ```
 
-After building the standard tools, use
-`build/tools/test-collie --compiler build/compiler --vm`. CI runs this same suite
-against the freshly bootstrapped compiler, without model credentials or network.
+CI runs both suites against the freshly bootstrapped compiler without model
+credentials or an external network connection.
 
 The underlying application-local suite remains available from the Collie root:
 
@@ -412,4 +453,4 @@ response completion without duplication.
 The offline PTY suite also checks editing, paste, multi-turn context, private
 session files and resume, model switching, resize, cancellation, mouse code
 expansion, inline VM diagnostics, and terminal restoration on signals. The
-application remains entirely Flexscript; Python supplies only the PTY test host.
+test host in [tests/tui.flex](tests/tui.flex) drives an actual pseudoterminal.

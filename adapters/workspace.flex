@@ -1,6 +1,6 @@
 // Trusted FlexDB broker. The VM sends values, never native pointers or paths.
 import "../lib/json.flex";
-import "../.flexscript/libs/db/flexdb.flex";
+import "../flexscript/libs/db/flexdb.flex";
 import "../guest/runtime.flex";
 import "../guest/source.flex";
 
@@ -29,7 +29,13 @@ fn cw_values(v) {
 }
 fn cw_scalar(v) {
     let kind=flexdb_kind(v);if kind==0 {return db_null();}if kind==1 {return db_int(flexdb_word(v));}if kind==4 {return db_real(flexdb_word(v));}
-    if flexdb_bytes(v)>32768 {return cw_fail("Value exceeds the 32 KiB VM transfer limit.");}if kind==2 {return db_text(flexdb_word(v));}return db_blob(flexdb_word(v),flexdb_bytes(v));
+    if flexdb_bytes(v)>32768 {return cw_fail("Value exceeds the 32 KiB VM transfer limit.");}
+    if kind==2 {return db_text(flexdb_word(v));}
+    // External FlexDB blobs store a descriptor in the value word. Only
+    // materialized payload bytes may cross the VM boundary.
+    let bytes=flexdb_blob_data(v);
+    if !bytes {return cw_fail("Cannot read the database blob.");}
+    return db_blob(bytes,flexdb_bytes(v));
 }
 fn cw_row(row) {
     if !row {return db_null();}let result=db_list();db_add(result,db_int(flexdb_rowid(row)));let values=db_list();let i=0;

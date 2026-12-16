@@ -2,6 +2,17 @@
 import "model.flex";
 fn cws_ws(){return cj_get(cu_state,"workspace");}
 fn cws_panels(){return cu_array(cws_ws(),"panels");}
+fn cws_show_docks(){
+    if cu_chat_only(){return 0;}
+    if !cu_single_chat(){return 1;}
+    let rows=cws_panels();let i=0;
+    while i<j_count(rows){
+        let p=j_at(rows,i);
+        if !cj_int(p,"hidden") && !h_equal(cj_text(p,"kind"),"chat"){return 1;}
+        i=i+1;
+    }
+    return 0;
+}
 fn cws_panel(id){let rows=cws_panels();let i=0;while i<j_count(rows){let p=j_at(rows,i);if cj_int(p,"id")==id{return p;}i=i+1;}return 0;}
 fn cws_num(o,key,n){let v=cj_get(o,key);if !v{return n;}return j_value(v);}
 fn cws_group(id){let g=j_object();j_set(g,"id",j_int(id));j_set(g,"tabs",j_array());j_set(g,"active",j_int(0));return g;}
@@ -16,7 +27,7 @@ fn cws_prepare(){
     return 0;
 }
 // Validate restored layout data before recursive rendering. Panel IDs are unique
-// across the tree; an inactive/hidden terminal may be absent from tab groups.
+// across the tree. Older layouts can contain hidden, untabbed terminals.
 fn cws_valid_node(node,depth,panels,seen,groups){
     if !node || j_kind(node)!=4 || depth>6{return 0;}let id=cj_int(node,"id");if id<1 || id>1000000000 || cj_get(groups,m_int(id)){return 0;}j_set(groups,m_int(id),j_bool(1));
     if cj_get(node,"first"){let ratio=cj_int(node,"ratio");if ratio<150 || ratio>850 || (!h_equal(cj_text(node,"axis"),"row") && !h_equal(cj_text(node,"axis"),"column")){return 0;}return cws_valid_node(cj_get(node,"first"),depth+1,panels,seen,groups) && cws_valid_node(cj_get(node,"second"),depth+1,panels,seen,groups);}
@@ -26,6 +37,20 @@ fn cws_validate(ws){
     if !ws || j_kind(ws)!=4 || cj_int(ws,"version")!=1{return 0;}let panels=cj_get(ws,"panels");if !panels || j_kind(panels)!=3 || !j_count(panels) || j_count(panels)>24{return 0;}let ids=j_object();let seen=j_object();let groups=j_object();let i=0;let chat=0;let bytes=0;
     while i<j_count(panels){let p=j_at(panels,i);let id=cj_int(p,"id");if id<1 || id>=cj_int(ws,"next")+1 || id>1000000000 || cj_get(ids,m_int(id)){return 0;}let kind=cj_text(p,"kind");if h_equal(kind,"chat"){chat=chat+1;}else if !h_equal(kind,"file") && !h_equal(kind,"diff") && !h_equal(kind,"terminal"){return 0;}bytes=bytes+cws_buffer_size(p);if h_len(cj_text(p,"text"))>262144 || bytes>2097152{return 0;}j_set(ids,m_int(id),p);i=i+1;}
     if chat<1 || chat>8 || !cws_valid_node(cj_get(ws,"root"),0,ids,seen,groups){return 0;}i=0;while i<j_count(panels){let p=j_at(panels,i);if !cj_get(seen,m_int(cj_int(p,"id"))) && !(h_equal(cj_text(p,"kind"),"terminal") && cj_int(p,"hidden")){return 0;}i=i+1;}return 1;
+}
+// A terminal used to be a dockable panel. Remove only those descriptors
+// after validating the tree, retaining chat IDs, dirty files and split ratios.
+fn cws_remove_legacy_terminals(){
+    let panels=cws_panels();let keep=j_array();let i=0;
+    while i<j_count(panels){
+        let p=j_at(panels,i);i=i+1;
+        if h_equal(cj_text(p,"kind"),"terminal"){cws_remove_tab(cj_int(p,"id"));}
+        else{j_push(keep,p);}
+    }
+    if j_count(panels)==j_count(keep){return 0;}
+    j_set(cws_ws(),"panels",keep);j_set(cws_ws(),"root",cws_prune(cws_root()));
+    if !cws_panel(cj_int(cws_ws(),"focused")){cws_focus(cj_int(cws_first(cws_root()),"active"));}
+    return 1;
 }
 fn cws_focus(id){let p=cws_panel(id);if !p{return 0;}let group=cws_owner(cws_root(),id);if !group{return 0;}j_set(group,"active",j_int(id));j_set(cws_ws(),"focused",j_int(id));return 1;}
 fn cws_focused(){let p=cws_panel(cj_int(cws_ws(),"focused"));if !p{p=cws_panel(cj_int(cws_first(cws_root()),"active"));}return p;}
@@ -44,8 +69,8 @@ fn cws_move(id,target,edge){
     j_set(cws_ws(),"root",cws_prune(cws_root()));cws_focus(id);return 1;
 }
 fn cws_close(id){let p=cws_panel(id);if !p{return 0;}if h_equal(cj_text(p,"kind"),"chat") && (!cm_enabled() || cm_count()<=1){return 0;}if cj_int(p,"dirty"){cu_int("workspace_close",id);return 0;}cws_remove_tab(id);let rows=j_array();let old=cws_panels();let i=0;while i<j_count(old){if cj_int(j_at(old,i),"id")!=id{j_push(rows,j_at(old,i));}i=i+1;}j_set(cws_ws(),"panels",rows);j_set(cws_ws(),"root",cws_prune(cws_root()));let group=cws_first(cws_root());cws_focus(cj_int(group,"active"));return 1;}
-fn cws_title(p){if cm_enabled() && h_equal(cj_text(p,"kind"),"chat"){return cm_title(p);}let title=cj_text(p,"title");if cj_int(p,"dirty"){return m_cat("● ",title);}return title;}
-fn cws_focus_key(p){let kind=cj_text(p,"kind");if h_equal(kind,"chat"){return cm_key(cj_int(p,"id"),"composer-draft");}let prefix="workspace-editor-";if h_equal(kind,"diff"){prefix="workspace-diff-text-";}if h_equal(kind,"terminal"){prefix="workspace-terminal-screen-";}return cu_k(prefix,cj_int(p,"id"));}
+fn cws_title(p){if cu_single_chat() && h_equal(cj_text(p,"kind"),"chat"){return "Chat";}if cm_enabled() && h_equal(cj_text(p,"kind"),"chat"){return cm_title(p);}let title=cj_text(p,"title");if cj_int(p,"dirty"){return m_cat("● ",title);}return title;}
+fn cws_focus_key(p){let kind=cj_text(p,"kind");if h_equal(kind,"chat"){let key="composer-draft";if cj_int(cj_get(p,"chat"),"thread_id"){key="thread-draft";}return cm_key(cj_int(p,"id"),key);}let prefix="workspace-editor-";if h_equal(kind,"diff"){prefix="workspace-diff-text-";}return cu_k(prefix,cj_int(p,"id"));}
 fn cws_key(prefix,id){return cu_k(prefix,id);}
 fn cws_editor_height(height){let n=height-100;if n<40{n=40;}return n;}
 fn cws_chat_width(){let n=cws_num(cu_state,"panel_width",cu_main_width())-48;if n<160{n=160;}if n>820{n=820;}return n;}

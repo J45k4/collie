@@ -1,6 +1,6 @@
 // Only explicitly marked complete navigation snapshots may supersede earlier
 // snapshots. Unmarked/partial updates and ordered operations are barriers.
-import "../../.flexscript/scripts/lib/json.flex";
+import "../../flexscript/scripts/lib/json.flex";
 fn scm_command_kind(command){let kind=j_get(command,"kind");if !kind || j_kind(kind)!=2{return "";}return j_value(kind);}
 fn scm_view_command(command){let kind=scm_command_kind(command);let flag=j_get(command,"view_snapshot");return h_equal(kind,"chat_activate") || (h_equal(kind,"navigation") && flag && j_kind(flag)==5 && j_value(flag));}
 fn scm_view_queue(queue,command){

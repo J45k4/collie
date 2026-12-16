@@ -10,6 +10,9 @@ fn co_compaction(item) {
     let result=j_object();j_set(result,"type",j_string("compaction"));j_set(result,"encrypted_content",j_string(cipher));
     let id=c_string(item,"id");if id && h_len(id)<=256 {j_set(result,"id",j_string(id));}return result;
 }
+// Reserve space for a full response (up to 128 items), its VM result and
+// the next prompt before reaching the 4,095-item transport limit.
+fn co_history_near_limit(items) {return j_count(items)>=4095-128-1;}
 fn co_history_valid(items) {
     if !items || j_kind(items)!=3 || j_count(items)>4095 {return 0;}
     let pending=0;let i=0;while i<j_count(items) {let m=j_at(items,i);let type=c_string(m,"type");
@@ -44,7 +47,7 @@ fn co_compacted_history(messages,item) {
     // Codex retains newest genuine user requests within 64k estimated tokens,
     // followed by the encrypted summary. VM observations are covered by it.
     let retained=h_vec();let remaining=64000;let i=j_count(messages);
-    while i && remaining>0 && h_count(retained)<4000 {i=i-1;let m=j_at(messages,i);let role=c_string(m,"role");let text=c_string(m,"content");
+    while i && remaining>0 && h_count(retained)<3900 {i=i-1;let m=j_at(messages,i);let role=c_string(m,"role");let text=c_string(m,"content");
         if role && h_equal(role,"user") && text && !c_flag(m,"observation") && !h_starts(text,"VM observation (data): ") {
             let tokens=(h_len(text)+3)/4;if tokens<1 {tokens=1;}
             let copy=j_object();j_set(copy,"role",j_string("user"));

@@ -77,6 +77,7 @@ final class PlatformTask implements AutoCloseable {
                 case "model": {
                     JSONObject base = new JSONObject()
                                           .put("config", config)
+                                          .put("turn_started", state.optLong("turn_started"))
                                           .put("messages", state.getJSONArray("messages"));
                     boolean compact = command.getBoolean("compact");
                     JSONObject reply = host.responseAt(
@@ -88,6 +89,7 @@ final class PlatformTask implements AutoCloseable {
                 }
                 case "feedback": {
                     JSONObject base = new JSONObject().put("config", config)
+                        .put("turn_started", state.optLong("turn_started"))
                         .put("messages", command.getJSONArray("messages")).put("feedback", true);
                     event.put("reply", host.responseAt(host.engineAt(root, 1, base), false, fixture,
                         command.getInt("response_index"), root, base, this));

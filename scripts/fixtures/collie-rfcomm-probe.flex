@@ -1,4 +1,4 @@
-// Native byte oracle for the installed Bumble RFCOMM bridge's loopback TCP side.
+// Byte oracle on the loopback TCP side of the virtual RFCOMM test bridge.
 // This helper alone proves TCP bytes, never Bluetooth. The Android driver must
 // independently observe the actual incoming RFCOMM channel and its lifetime.
 import "../../lib/state.flex";

@@ -1,4 +1,4 @@
-/* Freestanding Android host. The .flexscript/compiler/checked VM/provider/database are
+/* Freestanding Android host. The flexscript/compiler/checked VM/provider/database are
  * compiled from shared Flexscript sources; no libc, shell or child process. */
 typedef unsigned long U;
 typedef unsigned char B;
@@ -721,6 +721,17 @@ static long callback(long n, long *a) {
         return java_bytes("vmHardware", a[0], a[1]);
     if (n == 3004)
         return java_bytes("vmSelfUi", a[0], a[1]);
+#ifdef COLLIE_DESKTOP
+    if (n == 3006)
+        return java_bytes("vmContainer", a[0], a[1]);
+#endif
+    if (n == 3005) {
+#ifdef COLLIE_DESKTOP
+        return java_bytes("vmViewMedia", a[0], a[1]);
+#else
+        return -38;
+#endif
+    }
     if (n == 3002) {
         long data = java_bytes("vmImageBytes", a[0], a[1]);
         if (java_result_n < 0 || java_result_n > 524288) return -5;

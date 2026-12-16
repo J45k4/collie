@@ -1,6 +1,6 @@
 // Camera2 consent and actual image/video I/O on an owned headless emulator.
 import "lib/collie-android-test.flex";
-import "../.flexscript/scripts/lib/image-check.flex";
+import "../flexscript/scripts/lib/image-check.flex";
 global cam_source=0;
 fn cam_program(call){return h_cat3(cam_source,"\nfn main(){return camera_live_",h_cat(call,"();}"));}
 fn cam_at(suffix,call,policy){return at_vm(h_cat(ut_prefix,suffix),cam_program(call),policy);}

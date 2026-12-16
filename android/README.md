@@ -2,35 +2,92 @@
 
 A native Android chat app embedding Collie's existing Flexscript compiler,
 checked interpreter, native Responses tool protocol and FlexDB. Flexscript owns
-every screen and UI interaction. Java supplies the generic widget renderer,
+the shared chat and app layouts. Java supplies the generic widget renderer,
 Android lifecycle, document/photo/camera APIs and HTTPS/SSE transport. A
 freestanding C host translates the trusted runtime's Linux ABI, bounds native
 allocations and captures observations. The APK needs no terminal, shell,
 external compiler executable, Python runtime, Gradle dependency or NDK sysroot.
 
-Configure the external Flexscript SDK first with `./configure --sdk ../flexscript`.
+Run `./configure` from the repository root to verify the Flexscript SDK.
 The repository-level `./build.sh android` builds this target.
 Legacy compiler paths in the detailed examples can be replaced with `build/compiler`.
+
+## Live streams
+
+In the stock UI, open **Apps → Streams → Pair device** and import the
+[Linux publisher's viewer file](../docs/streams.md). Choose video and
+audio independently. The native WebRTC receiver displays frames in a
+texture and plays audio without requesting capture permissions. Leaving
+Streams or backgrounding Collie shuts down both tracks.
+
+## Voice input and clocks
+
+Tap the microphone beside the empty message box and speak one request in
+English. You can also type the request and send it.
+
+- **Wake me at seven thirty AM** creates a one-time alarm for the next 07:30.
+- **Set a timer for five minutes and ten seconds** starts a 310-second timer.
+- **Start a 25-minute focus session** pins a visual countdown to the main chat.
+  Expand it for pause, reset and break controls. Use a regular timer for an
+  audible alert.
+
+Collie sends clear alarms and timers straight to your phone’s Clock app.
+There is no second confirmation in Collie. **Sent to Clock** means Android
+accepted the request. The installed Clock app controls the alert and can
+still [show its own interface](https://developer.android.com/reference/android/provider/AlarmClock#EXTRA_SKIP_UI).
+Use **Open Clock** to check, change or cancel it. Dismissing a receipt leaves
+the clock running. Typed shortcuts include `/alarm 07:30` and `/timer 90s`.
+Timers can run from one second to 24 hours.
+
+A bare hour like **Wake me at seven** opens an editable card. Use **Edit**
+to choose a time. If the requested date is later than the next occurrence of
+that time, choose the date in Clock. You can also open **Apps → Alarm** and
+set the time manually.
+
+The microphone uses the phone’s speech recognizer for one utterance at a time.
+Ordinary dictation stays in the composer for review. Only a new request in
+the built-in chat or an explicit action on a clock card can start a system
+clock. An assistant reply, a restored receipt or a custom layout cannot
+dispatch one. The local shortcuts work without a ChatGPT login.
+
+**Apps** also includes Quick Notes and Tally Counters. When you edit a built-in
+app with Collie, your edited version opens in its own app view.
+
+## Take control of this phone
+
+An active Collie accessibility session shows **Phone control active** above
+the chat. Tap **Take control** to close active sessions and block new ones.
+An action already in progress may take a moment to finish. **Allow again**
+lets Collie request another session. Closed sessions stay closed. This
+control applies to the phone’s [accessibility service](HARDWARE.md#accessibility-service-ui-nodes-actions-and-gestures-batch).
+
+## Approve a desktop command
+
+Open **⋮ → Desktop approvals** and import the pairing file you created on your
+Linux desktop. Follow the [SSH tunnel or Tailscale setup](../desktop/README.md#phone-approvals).
+While Collie is open, a **Review** banner appears for pending requests. Check the
+machine and command, then approve once or deny. Enter your Linux password only
+in the private password field when sudo requests it. Leaving the screen clears
+the field. Close active Collie accessibility automation before opening approvals.
+Use **Forget desktop** to remove the pairing from this phone.
 
 ## Build and install
 
 Requirements: a current native Flexscript compiler, Clang/LLD, JDK 17+, Android
-SDK platform 36 and Build Tools 36.1.0. The compiler must include ARM64 indirect
-integer calls from this change; rebuild it from `.flexscript/compiler/main.flex` first.
+SDK platform 36 and Build Tools 36.1.0. The build script bootstraps the
+compiler from the pinned SDK before building the app.
 Full APK builds also use the public Android NDK headers and `libandroid` link
 interface for a small HardwareBuffer CPU-read bridge. Install SDK package
 `ndk;27.3.13750724`, set `ANDROID_NDK_HOME`, or pass `--ndk /path/to/ndk`.
-The existing .flexscript/compiler/VM and `--native-only` QEMU builds remain freestanding
+The existing flexscript/compiler/VM and `--native-only` QEMU builds remain freestanding
 and require no NDK. The APK uses Android's system `libandroid.so`; it does not
 bundle the NDK or an extra runtime.
 
 From the repository root:
 
 ```sh
-build/stage2 .flexscript/compiler/main.flex -o build/flex-collie-android
-mkdir -p build/tools
-build/flex-collie-android scripts/build-collie-android.flex -o build/tools/build-collie-android
-build/tools/build-collie-android --compiler build/flex-collie-android \
+./configure
+./build.sh android \
   --java-home /path/to/jdk-17 --sdk /opt/android-sdk --out build/android-collie
 adb -s DEVICE_SERIAL install --no-incremental -r build/android-collie/collie.apk
 adb -s DEVICE_SERIAL shell am start -n org.flexscript.collie/.MainActivity
@@ -39,8 +96,6 @@ adb -s DEVICE_SERIAL shell am start -n org.flexscript.collie/.MainActivity
 The builder, shared source assembler, pinned SDK dependency preparation and
 ZIP/JAR/APK handling are Flexscript. Host compression uses system zlib and pin
 verification uses OpenSSL 3; `curl` is used only for missing pinned libraries.
-The Python build/dependency/packaging drivers have been replaced, with no Python
-launcher or generated Python program in the build path.
 
 `--offline` requires every dependency to be present and size/hash-correct in
 `build/android-dependency-cache` (or `--cache DIR`). `--prepare-dependencies`
@@ -54,12 +109,11 @@ Git worktree roots. The tools also accept `--root DIR` outside the checkout.
 Native checks can be compiled with the same compiler:
 
 ```sh
-build/flex-collie-android .flexscript/scripts/test-host-zip.flex -o build/test-host-zip
+./build.sh tools
+build/compiler flexscript/scripts/test-host-zip.flex -o build/test-host-zip
 build/test-host-zip
-build/flex-collie-android scripts/test-collie-android-dependencies.flex -o build/test-android-dependencies
-build/test-android-dependencies --cache build/android-dependency-cache
-build/flex-collie-android scripts/test-collie-android-packaging.flex -o build/test-android-packaging
-build/test-android-packaging --debug build/android-debug/collie.apk --release build/android-release/collie.apk
+build/tools/test-collie-android-dependencies --cache build/android-dependency-cache
+build/tools/test-collie-android-packaging --debug build/android-debug/collie.apk --release build/android-release/collie.apk
 ```
 
 The dependency test's default synthetic-fixture mode is offline and needs no
@@ -72,8 +126,7 @@ checks and desktop rendering checks also run as native Flexscript programs.
 Build the command-line tools once before using the test commands below:
 
 ```sh
-build/flex-collie-android .flexscript/scripts/build-tools.flex -o build/build-tools
-build/build-tools --compiler build/flex-collie-android
+./build.sh tools
 ```
 
 Tooling migration checklist:
@@ -84,18 +137,32 @@ Tooling migration checklist:
 - [x] NFC/OMAPI, Aware, hardware-access and live-revocation runners share native Android consent, APK verification and parent-controlled cleanup.
 - [x] All Android scenario drivers use shared Flexscript helpers, with the original guest assertions, independent peer checks and failure cleanup retained.
 - [x] Core Android/QEMU, file/image uploads, shared UI patches, web assets and SDL desktop rendering checks run in Flexscript.
-- [ ] Consolidate the six external Bumble peer fixtures where their distinct protocol oracles allow it.
-- [ ] Port the separate legacy desktop PTY suite (`tests/tui.py`); it remains host-only and is still run in CI.
+- [x] Bluetooth peers share the native NetSim transport and retain independent protocol checks.
+- [x] The host PTY suite in `tests/tui.flex` runs in CI.
 
-Keep new first-party tooling in Flexscript. Python is not an APK dependency;
-Android testing retains only the six external Bumble peer fixtures in Python.
-The desktop work has its own Python integration tests, including the legacy
-PTY suite, and .flexscript/compiler/benchmark Python elsewhere is separate from this
-Android migration. Replacing a driver means porting its behavior and checks,
-rather than adding a launcher in another language. The runtime boundary remains Android SDK/JNI calls in Java/C,
-with portable policy, protocols and agent behavior in Flexscript.
+The Android platform boundary is the SDK and JNI in Java and C. Portable
+policy, protocols, agent behavior and first-party test tools use Flexscript.
 
-Device runners require an explicitly selected `emulator-N` target and verify
+The compiled Bluetooth peers connect to the Android Emulator's loopback HCI
+port. Pass the matching gRPC port with `--netsim-port PORT`. The peers verify it
+against `netsim.ini` and use the HCI port in the same file. Set
+`COLLIE_NETSIM_INI` to an explicit path when running more than one emulator.
+Built-in drivers find their peers beside the test executable. The virtual
+controller requires no physical Bluetooth adapter.
+
+For the voice and Clock checks, use a development build with its matching
+signing key. This command builds and verifies the instrumentation offline.
+
+```sh
+build/tools/test-collie-voice-android --out build/android-collie --build-only
+```
+
+To run the checks, replace `--build-only` with `--serial emulator-N` for
+a disposable emulator with an empty chat and the matching debug APK already
+installed. Add `--captures build/phone-check` for the two phone screenshots.
+Use `--sdk PATH` if the SDK is outside `ANDROID_HOME` and `~/Android/Sdk`.
+
+The other device runners require an explicitly selected `emulator-N` target and verify
 `ro.kernel.qemu=1` plus the installed APK's exact hash. A restoring parent owns
 the original conversation, raw preferences, workspace set and every Android
 grant/flag record. It cleans up after both successful and failed workers;
@@ -124,20 +191,24 @@ Android kernel page size. Physical 16-KiB-page devices still need validation.
 Open **Menu → Connect ChatGPT** (or **Update ChatGPT login**) and choose the login file created by
 Codex. Collie uses `tokens.access_token` and `tokens.account_id`, not an API key.
 It sends HTTPS directly to the same Codex Responses backend as desktop Collie.
-Expired credentials require refreshing the file with Codex and importing it
-again; OAuth login/token refresh is not yet implemented in this app.
+If the login expires, refresh the file with Codex and tap **Choose login file…**
+under the failed message. Tap **Retry message** to request the missing reply
+without retyping it. Retry is available for the latest unanswered message
+before any tools have run. Android uses file import for sign-in.
 
-The default model is `gpt-6.1-sol`; Menu can change it. Prose streams as it
-arrives. Generated programs appear in expandable Flexscript cards, followed by
+Chats, threads, and workers use **GPT-6.3 Astra · Persistent**. Saved model
+preferences from older builds are ignored. **Menu → Chat connection** still
+selects Auto, Wi-Fi, Cellular, or Ethernet. Prose streams as it arrives. Generated programs appear in expandable Flexscript cards, followed by
 real stdout, stderr, state and exit code. Program source includes shared code
 highlighting, line numbers and a clipboard action. Source and VM result bodies
 are independently collapsed by default. **Show result** reveals the full captured
 stdout/stderr, including long single-line JSON. **Stop** cancels the current HTTP
-request or cooperatively stops compilation/VM execution. **New** creates a
-workspace; **Conversations** reopens one. Context shows tokens, with
+request or cooperatively stops compilation/VM execution. **Reply in thread**
+opens a full-screen thread. Use Android Back to return to the main chat.
+**⋮ → Chat history** opens saved conversations. Context shows tokens, with
 `~` for an estimate. **Menu → Compact context** and automatic compaction use the
 shared Codex checkpoint protocol and desktop limits (272,000 raw; 258,400 usable;
-244,800 automatic compaction threshold for the default model).
+244,800 automatic compaction threshold).
 
 Open **Menu → Permissions** to choose **Ask / Allow / Deny** independently for
 internet, workspace file reads/writes, database reads/writes, archived messages,
@@ -348,7 +419,7 @@ This first app uses the **interpreter** for guest execution. Its compiler,
 provider and database are native ARM64 code. The existing Android arithmetic
 leaf JIT is a separate demo and has not been connected to this app's dispatcher.
 The VM is the language/capability boundary; it is in the app process, not an
-additional Android isolated process. Native .flexscript/compiler/runtime bugs therefore
+additional Android isolated process. Native flexscript/compiler/runtime bugs therefore
 remain in the app's trust boundary. App-private storage has no total disk quota
 beyond available device storage in this first version.
 
@@ -361,7 +432,7 @@ intent hooks.
 ```sh
 /opt/android-sdk/emulator/emulator -avd Pixel_9_API_36 -read-only \
   -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -port 5580
-build/tools/build-collie-android --compiler build/flex-collie-android \
+./build.sh android \
   --java-home /path/to/jdk-17 --out build/android-collie --debug
 build/tools/test-collie-android --out build/android-collie \
   --serial emulator-5580
@@ -400,7 +471,7 @@ a result verifies Android integration, not physical ARM64 phone performance or
 the existing JIT's instruction-cache behavior. Test a physical ARM64 phone
 before claiming either.
 
-Verified on 2026-10-21: 94 ARM64 .flexscript/compiler/ABI checks and 26 shared-engine/Android
+Verified on 2026-10-21: 94 ARM64 flexscript/compiler/ABI checks and 26 shared-engine/Android
 app checks passed. The headless API 36 x86-64 emulator loaded the `arm64-v8a`
 library through its native bridge. A real ChatGPT `gpt-6.1-sol` request generated
 a Flexscript program on the device, whose VM printed `1205608544140` for
@@ -431,13 +502,12 @@ source expansion/collapse, keyboard input, workspace/conversation menus, the
 welcome screen, live streaming/tool execution, and restoring the original chat.
 Screenshots and the exact APK checksum are in `build/android-collie/ui/`.
 
-Conversations is now a dedicated full-screen page, opened from the chat header
-or workspace menu. It lists all saved chats newest first, with message previews,
-dates, a Current marker, search, and a New conversation button. The shared view pages rows in batches of 50; metadata is loaded off the UI thread. Both the page’s
-Back button and Android system Back return to the active chat. Opening a row
-resumes that conversation. Search also handles empty results.
+**Chat history** lists saved conversations newest first, with previews, dates
+and search. It loads metadata off the UI thread and shows 50 entries at a time.
+Back and the **Current** row both return to the active chat with its draft.
+Choosing an older row opens that conversation in the same view.
 
-Seven navigation checks passed on the Galaxy A55, including search/clear, both
+Seven navigation checks on an earlier Galaxy A55 build covered search/clear, both
 Back controls, opening a saved search result, creating a new chat, and preserving
 the original conversation. Evidence is in `build/android-collie/conversations/`.
 
@@ -489,8 +559,9 @@ Workers have independent model histories and context compaction. They share the
 workspace files and FlexDB and inherit its current permission grants. Only the
 main coordinator can start, send to, cancel, or await running workers. There are
 at most three simultaneous worker model requests, eight active workers, and 64
-worker identities per workspace. Native .flexscript/compiler/VM/DB calls are serialized;
-model requests can overlap. Each worker turn allows up to 16 programs.
+worker identities per workspace. Native flexscript/compiler/VM/DB calls are serialized;
+model requests can overlap. A worker can continue past 16 programs while the
+turn is active. The same permission checks apply to every program.
 
 The runtime owns `collie_workers`, `collie_messages`, and `collie_state`. The first
 two are queryable through ordinary `db_scan`/`db_get`; runtime tables cannot be
@@ -597,10 +668,10 @@ Every Collie screen is now compiled Flexscript, under `ui/`:
 | `app.flex` | Root view, navigation, event validation, UI state and platform effects |
 | `chat.flex` | Welcome, suggestions, header/status/context, streaming, history and composer |
 | `components.flex` | Messages, source/result folding, error/output views, attachment tiles and previews |
-| `pages.flex` | Conversations/search/paging, workers/details/actions, model form, workspace and attachment menus, full-screen previews |
+| `pages.flex` | Conversations/search/paging, workers/details/actions, chat connection, workspace and attachment menus, full-screen previews |
 | `permissions.flex` | Permission rows, summaries and grant actions |
 | `model.flex` | Filtering, display text, stable identity, history paging and derived state |
-| `.flexscript/libs/ui/richtext.flex` | Platform-independent Markdown and code-highlighting runs |
+| `flexscript/libs/ui/richtext.flex` | Platform-independent Markdown and code-highlighting runs |
 
 Monolith and these screens share the AST compiler, keyed tree and generated
 update primitives. Android has no screen-specific view builders: the former
@@ -624,7 +695,7 @@ Android saves its small navigation snapshot in the lifecycle bundle; the shared
 reducer requests fresh conversation/worker data after restoration. Source and VM results default
 to collapsed. Chat history is paged in batches of 40, conversation rows in batches
 of 50, so old content remains accessible without exceeding the keyed-tree limit.
-Permission/model changes emit persistence effects for the platform to acknowledge;
+Permission and chat connection changes are saved by the platform.
 failed permission saves restore the actual stored policy through shared state.
 
 This is trusted application UI. Model-generated guest programs have not gained
@@ -648,7 +719,7 @@ build/tools/test-collie-android-views --out build/android-collie \
 The widget fixture (debug APKs only) verifies native identity, input focus,
 selection, drafts, action bindings, snapshots and an independent UI call while
 the agent engine lock is held. Full application state/effect tests compare Linux
-and the production ARM64 UI image. See [`docs/ui.md`](../.flexscript/docs/ui.md) for the
+and the production ARM64 UI image. See [`docs/ui.md`](../flexscript/docs/ui.md) for the
 DSL, wire ABI, platform differences and browser checks. Emulator evidence is not
 physical-phone deployment evidence.
 
@@ -774,4 +845,4 @@ restart, cancellation, worker inheritance, saved-policy compatibility and open
 transactions. The emulator suite uses synthetic model responses, taps the actual
 shared permission UI and verifies files and saved conversation state.
 
-The detailed hardware API reference lives in [guest/hardware-api.txt](../guest/hardware-api.txt). The build appends this text to the generated function catalog; it is not Python program logic. Programs read it through `hardware_api_page(offset,limit)` without device grants. The full implementation and verification checklist is [HARDWARE.md](HARDWARE.md).
+The detailed hardware API reference lives in [guest/hardware-api.txt](../guest/hardware-api.txt). The build appends this text to the generated function catalog. Programs read it through `hardware_api_page(offset,limit)` without device grants. The full implementation and verification checklist is [HARDWARE.md](HARDWARE.md).

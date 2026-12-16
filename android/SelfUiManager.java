@@ -410,7 +410,6 @@ final class SelfUiManager {
             .put("state", new JSONObject())
             .put("data", new JSONObject()
                 .put("authenticated", true)
-                .put("model", "gpt-6.1-sol")
                 .put("cards", new JSONArray())
                 .put("workers", new JSONArray())
                 .put("custom", loadCustomState()));
@@ -508,6 +507,8 @@ final class SelfUiManager {
         String clean = rel == null ? "" : rel.trim();
         while (clean.startsWith("/")) clean = clean.substring(1);
         if (clean.isEmpty() || clean.equals("entry.flex") || clean.equals("manifest.txt") ||
+            clean.equals("flexscript") || clean.startsWith("flexscript/") ||
+            // Older saved UI revisions can still import the hidden SDK.
             clean.equals(".flexscript") || clean.startsWith(".flexscript/")) {
             throw new IOException("Protected UI system file cannot be modified: " + rel);
         }
@@ -599,8 +600,8 @@ final class SelfUiManager {
     }
 
     private void ensureSdkInWork() throws IOException {
-        File stockSdk = new File(stockDir, ".flexscript");
-        File workSdk = new File(workDir, ".flexscript");
+        File stockSdk = new File(stockDir, "flexscript");
+        File workSdk = new File(workDir, "flexscript");
         if (stockSdk.isDirectory() && !workSdk.isDirectory()) {
             copyDirectory(stockSdk, workSdk);
         }

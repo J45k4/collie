@@ -9,10 +9,17 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     env:
-      FLEXSCRIPT_LIB: ${{ github.workspace }}/.flexscript/libs
+      FLEXSCRIPT_LIB: ${{ github.workspace }}/flexscript/libs
       COLLIE_HEADLESS: '1'
     steps:
       - uses: actions/checkout@v4
+      - name: Check Collie source files
+        run: |
+          if git ls-files -- '*.py' '*.pyw' '*.pyc' '*.pyo' '*.pyi' '*.pyz' | grep . ||
+             git grep -IlE '^#!.*\bpython([0-9.]+)?([[:space:]]|$)' -- .; then
+            echo "Collie tools and fixtures must build from native sources."
+            exit 1
+          fi
       - name: Read SDK pin
         id: sdk
         run: echo "revision=$(cat flexscript.lock)" >> "$GITHUB_OUTPUT"
@@ -20,11 +27,11 @@ jobs:
         with:
           repository: J45k4/flexscript
           ref: ${{ steps.sdk.outputs.revision }}
-          path: sdk-source
+          path: flexscript
       - name: Install native test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes build-essential clang lld curl unzip bubblewrap util-linux libssl-dev libsdl2-dev libsdl2-ttf-dev libsqlite3-0 libzstd1 libpng-dev libjpeg-dev libwebp-dev librsvg2-dev xvfb xauth python3 python3-pil qemu-user libglib2.0-0t64 libxtst6 libgl1-mesa-dri libglx-mesa0 libegl1 pkg-config fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk
+          sudo apt-get install --yes build-essential clang lld curl unzip bubblewrap util-linux libssl-dev libsdl2-dev libsdl2-ttf-dev libsqlite3-0 libzstd1 libpng-dev libjpeg-dev libwebp-dev librsvg2-dev xvfb xauth qemu-user libglib2.0-0t64 libxtst6 libgl1-mesa-dri libglx-mesa0 libegl1 pkg-config fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk
           if [ -f /sys/module/apparmor/parameters/enabled ] && grep -q Y /sys/module/apparmor/parameters/enabled; then
             for profile in /etc/apparmor.d/bwrap /etc/apparmor.d/bwrap-userns-restrict; do
               if [ -f "$profile" ]; then sudo apparmor_parser --remove "$profile"; fi
@@ -46,13 +53,17 @@ jobs:
           gh release download 0.0.5 --repo J45k4/flexscript --dir build/seed --pattern flexscript-0.0.5-linux-x86_64 --pattern flexscript-core-0.0.5-linux-x86_64 --pattern SHA256SUMS
           (cd build/seed && sha256sum --check SHA256SUMS)
           chmod +x build/seed/flexscript-0.0.5-linux-x86_64
-          ./configure --sdk sdk-source
-          FLEXSCRIPT_COMPILER="$PWD/build/seed/flexscript-0.0.5-linux-x86_64" ./build.sh tools
+          ./configure
+          mkdir -p build/native-bin
+          for command in mkdir mv dirname cc as ld pkg-config; do
+            ln -s "$(command -v "$command")" "build/native-bin/$command"
+          done
+          PATH="$PWD/build/native-bin" FLEXSCRIPT_COMPILER="$PWD/build/seed/flexscript-0.0.5-linux-x86_64" ./build.sh tools
 
       - name: Test Collie conversations and restricted VM execution
         run: |
           build/tools/test-collie --compiler build/compiler --vm
-          python3 tests/tui.py --compiler build/compiler --vm
+          build/tools/test-tui --compiler build/compiler --vm
 
       - name: Verify Android worker broker and VM continuation checkpoints under ARM64 QEMU
         run: |
@@ -93,9 +104,15 @@ jobs:
           build/test-collie-sensors-android-driver --self-test
           build/compiler scripts/check-collie-hid-platform.flex -o build/check-collie-hid-platform
           build/compiler tests/hid-lifecycle.flex -o build/check-collie-hid-lifecycle
-          python3 -m py_compile scripts/fixtures/collie-*.py
+          for peer in ble-peer ble-sets-peer bluetooth-peer gatt-client gatt-peer hid-host rfcomm-bridge; do
+            "build/tools/collie-$peer" --self-test
+          done
+          build/tools/benchmark-ui --self-test
+          build/tools/compare-native-submission --self-test
           build/tools/test-collie-hid-android --self-test
           javac --release 8 -d build/android-permission-probe-check tests/android-permission-probe/PermissionState.java
+          javac --release 8 -d build/clock-tests android/AlarmDraft.java android/ClockText.java tests/collie/AlarmDraftTest.java
+          java -cp build/clock-tests org.flexscript.collie.AlarmDraftTest
           build/compiler tests/usb-serial.flex -o build/test-collie-usb-serial
           build/test-collie-usb-serial
           build/compiler run --interpret tests/usb-serial.flex
@@ -110,7 +127,7 @@ jobs:
           build/test-collie-guest-copy
           build/tools/test-collie-nfc-android --self-test
           build/compiler run --interpret --fuel=50000000 tests/guest-copy.flex
-          build/compiler .flexscript/scripts/test-host-zip.flex -o build/test-host-zip
+          build/compiler flexscript/scripts/test-host-zip.flex -o build/test-host-zip
           build/test-host-zip
           build/compiler scripts/test-collie-android-dependencies.flex -o build/test-collie-android-dependencies
           build/test-collie-android-dependencies
@@ -132,6 +149,7 @@ jobs:
           build/test-collie-recall --out build/android-worker-tests
           build/compiler scripts/test-collie-thinking.flex -o build/test-collie-thinking
           build/test-collie-thinking --out build/android-worker-tests
+          build/tools/test-collie-threads --out build/android-worker-tests
           build/compiler scripts/test-collie-autoreview.flex -o build/test-collie-autoreview
           build/test-collie-autoreview --out build/android-worker-tests
           build/compiler scripts/test-collie-workspace-mode.flex -o build/test-collie-workspace-mode
@@ -149,7 +167,7 @@ jobs:
           build/tools/test-collie-ui --compiler build/compiler --out build/android-worker-tests
           xvfb-run -a build/tools/test-ui-desktop --compiler build/compiler --x11
           build/compiler examples/ui/collie-permissions.flex -o build/ui-permissions-web
-          build/compiler .flexscript/examples/ui/counter.flex -o build/ui-counter
+          build/compiler flexscript/examples/ui/counter.flex -o build/ui-counter
           build/compiler tests/ui/browser.flex -o build/test-ui-browser
           build/test-ui-browser build/ui-permissions-web google-chrome build/ui-counter
 
@@ -159,18 +177,24 @@ jobs:
           build/build-collie-desktop --compiler build/compiler
           build/test-collie-core --desktop --out build/collie-desktop
           build/test-collie-thinking --desktop --out build/collie-desktop
+          build/tools/test-collie-threads --desktop --out build/collie-desktop
+          build/tools/test-collie-threads-desktop --out build/collie-desktop
+          build/compiler tests/collie/clock-test.flex -o build/test-collie-clock
+          TZ=Europe/Helsinki build/test-collie-clock
+          build/tools/test-collie-miniapps --out build/collie-desktop
+          build/tools/test-collie-relogin --out build/collie-desktop
+          build/tools/test-collie-admin --out build/collie-desktop
           build/test-collie-autoreview --desktop --out build/collie-desktop
           build/compiler scripts/test-collie-autoreview-desktop.flex -o build/test-collie-autoreview-desktop
           build/test-collie-autoreview-desktop build/collie-desktop
           build/test-collie-workspace-mode --desktop --out build/collie-desktop
           build/compiler scripts/test-collie-workspace-desktop.flex -o build/test-collie-workspace-desktop
           build/test-collie-workspace-desktop build/collie-desktop
-          python3 scripts/test-collie-native.py --out build/collie-desktop --compiler build/compiler
-          python3 scripts/test-collie-native-platform.py --out build/collie-desktop --compiler build/compiler
-          python3 scripts/test-collie-desktop-layout.py --out build/collie-desktop
-          python3 scripts/test-collie-imagegen.py --out build/collie-desktop
-          python3 scripts/test-collie-no-python.py --out build/collie-desktop --compiler build/compiler
-
+          build/tools/test-collie-native --out build/collie-desktop --compiler build/compiler
+          build/tools/test-collie-native-platform --out build/collie-desktop --compiler build/compiler
+          build/tools/test-collie-desktop-layout --out build/collie-desktop
+          build/tools/test-collie-imagegen --out build/collie-desktop
+          build/tools/test-collie-standalone --out build/collie-desktop --compiler build/compiler
 
       - name: Test application wait sources and chat command queue
         run: |

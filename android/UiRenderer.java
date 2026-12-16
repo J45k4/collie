@@ -117,10 +117,17 @@ final class UiRenderer extends FrameLayout {
         case "input": view = new EditText(activity); break;
         case "check": Switch toggle = new Switch(activity); toggle.setShowText(false); view = toggle; break;
         case "image":
+            if (key.equals("media-surface") && props.optString("source").startsWith("resource:collie/stream/")) {
+                view = new StreamSurface(activity);
+                break;
+            }
             Bitmap bitmap = number(props,"zoom",0)>0 ? bitmap(props.optString("source")) : null;
             view = bitmap == null ? new ImageView(activity) : new UiZoomImage(activity, bitmap);
             break;
         default: throw new IllegalArgumentException("Unsupported UI widget: " + kind);
+        }
+        if (key.startsWith("media-now-") || key.equals("media-failure")) {
+            view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         }
         Node node = new Node(key, kind, view);
         view.setTag(key); nodes.put(key, node);
@@ -157,7 +164,7 @@ final class UiRenderer extends FrameLayout {
             shape.setColor(color(props, "background", Color.TRANSPARENT));
             shape.setCornerRadius(dp(number(props, "radius", 0)));
             shape.setStroke(dp(number(props, "border_width", 0)), color(props, "border_color", Color.TRANSPARENT));
-            view.setBackground(shape);
+            if (!(view instanceof StreamSurface)) view.setBackground(shape);
             if (view instanceof TextView) {
                 TextView text = (TextView)view;
                 text.setTextColor(color(props, "color", Color.BLACK));
@@ -209,12 +216,18 @@ final class UiRenderer extends FrameLayout {
                 String source = props.optString("source");
                 ImageView image=(ImageView)view;
                 if (!(image instanceof UiZoomImage)) {
-                    if (source.startsWith("resource:")) {
+                    if (source.startsWith(TimerDial.PREFIX)) {
+                        image.setImageDrawable(new TimerDial(source));
+                    } else if (source.startsWith("resource:")) {
                         String[] resource=source.substring(9).split("/",2);
                         image.setImageResource(resource.length==2?getResources().getIdentifier(resource[1],resource[0],activity.getPackageName()):0);
                     } else if (source.startsWith("preview:")) image.setImageBitmap(bitmap(source));
                     else image.setImageURI(source.isEmpty()?null:Uri.parse(source));
                     image.setAdjustViewBounds(true);
+                    if (source.equals("resource:drawable/collie_lake")) {
+                        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                        image.setClipToOutline(true);
+                    }
                 }
             }
             if (view instanceof ProgressBar) {

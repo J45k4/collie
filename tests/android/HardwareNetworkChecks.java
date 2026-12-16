@@ -11,7 +11,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 
-/** Real local sockets through the actual .flexscript/compiler/VM/JNI/Android hardware path. */
+/** Real local sockets through the actual flexscript/compiler/VM/JNI/Android hardware path. */
 public final class HardwareNetworkChecks {
     private final MainActivity host;private final File root;private final JSONArray checks=new JSONArray();
     private int sequence;

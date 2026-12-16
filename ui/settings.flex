@@ -3,7 +3,7 @@ import "pages.flex";
 fn cu_settings_section(){let section=cu_s("settings_section");if h_equal(section,"access") || h_equal(section,"account"){return section;}return "model";}
 fn cu_settings_rail(){return cu_main_width()>=900;}
 fn cu_settings_content_width(){let width=cu_main_width()-40;if cu_settings_rail(){width=width-184;}return width;}
-fn cu_settings_visible(){return h_equal(cu_s("page"),"settings") || (h_equal(cu_s("page"),"model") && h_equal(cu_s("model_return"),"settings"));}
+fn cu_settings_visible(){return h_equal(cu_s("page"),"settings");}
 fn cu_settings_nav_bg(section){if h_equal(cu_settings_section(),section){return "#28382d";}return "#151c21";}
 fn cu_settings_nav_weight(){if cu_settings_rail(){return 0;}return 1;}
 fn cu_settings_model_label(){if cu_settings_rail(){return "Model & context";}return "Model";}
@@ -41,7 +41,10 @@ view desktop_saved_account(entry){
         }
         if h_len(cj_text(entry,"email")){text(cu_key(key,"-email"),text:cj_text(entry,"email"),selectable:1,size:14,color:"#a4b2b5");}
         if h_len(cj_text(entry,"plan")){text(cu_key(key,"-plan"),text:m_cat("Plan · ",cj_text(entry,"plan")),size:13,color:"#a4b2b5");}
-        if !cj_int(entry,"available"){text(cu_key(key,"-missing"),text:"Login unavailable. Import this account again to reconnect.",size:13,color:"#f1aaa6");}
+        if cj_int(entry,"active") && !cu_account_login_running(){
+            button(cu_key(key,"-signin"),text:"Sign in again",action:"start_account_login",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:40,padding_x:12,size:14,color:"#c5e3ae",background:"#242d34",radius:9);
+        }
+        if !cj_int(entry,"available"){text(cu_key(key,"-missing"),text:"Login unavailable. Sign in again or import a new login file.",size:13,color:"#f1aaa6");}
     }
 }
 view desktop_settings_nav_item(key,section,label,id){
@@ -51,17 +54,17 @@ view desktop_settings_content(){
     column("settings-content",gap:18){
         if h_equal(cu_settings_section(),"model"){
             text("settings-model-title",text:"Model & context",size:24,font:"medium",color:"#edf2ed");
-            text("settings-model-detail",text:"Choose the model for new replies and manage this conversation’s context.",size:14,color:"#a4b2b5");
             column("settings-model-card",padding:18,gap:12,background:"#191f25",radius:12){
                 text("settings-model-label",text:"Response model",size:14,font:"medium",color:"#edf2ed");
-                text("settings-model-current",text:cu_current_model_label(),size:16,color:"#c5e3ae");
-                button("settings-model-change",text:"Choose model…",action:"model",enabled:!cu_n("busy"),min_height:42,padding_x:12,size:14,color:"#edf2ed",background:"#242d34",radius:9);
+                text("settings-model-current",text:collie_model_label(),size:16,color:"#c5e3ae");
             }
+            use script_timing_settings();
             column("settings-context-card",padding:18,gap:12,background:"#191f25",radius:12){
                 text("settings-context-title",text:"Conversation context",size:14,font:"medium",color:"#edf2ed");
                 text("settings-context-usage",text:cu_context(),size:14,color:"#a4b2b5");
                 text("settings-context-detail",text:"Summarize earlier messages to make room for new replies. Saved history and workspace files are kept.",size:13,color:"#a4b2b5");
-                button("settings-context-compact",text:"Compact this conversation",action:"compact",enabled:!cu_n("busy"),min_height:42,padding_x:12,size:14,color:"#edf2ed",background:"#242d34",radius:9);
+                button("settings-context-compact",text:"Compact this conversation",action:"compact",enabled:!cu_n("busy") && !cu_n("continuation"),min_height:42,padding_x:12,size:14,color:"#edf2ed",background:"#242d34",radius:9);
+                if cu_single_chat(){button("settings-history",text:"Chat history",description:"Search saved chats · Ctrl+K",action:"conversations",enabled:!cu_n("busy"),min_height:42,padding_x:12,size:14,color:"#c5e3ae");}
             }
         }
         if h_equal(cu_settings_section(),"access"){

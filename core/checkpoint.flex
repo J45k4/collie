@@ -5,6 +5,30 @@ import "signals.flex";
 global cv_resume=0;
 global cv_path=0;
 global cv_call_id=0;
+global cv_slice_ms=0;
+global cv_slice_start=0;
+global cv_slice_elapsed=0;
+global cv_slice_probe=0;
+
+// The desktop interpreter polls between instructions and after syscalls.
+// Never split a capability request/reply, a transaction or a pending signal.
+// The program counter already points to the next instruction at these points.
+fn cv_slice_due(){
+    if !cv_slice_ms || vm_error || vm_finished || vm_yielded || sg_signal || sg_answer{return 0;}
+    let now=vm_now();
+    if now-cv_slice_start<cv_slice_ms || now>=vm_deadline{return 0;}
+    if cw_db && load64(cw_db+48)==1{return 0;}
+    if cv_budgets(cv_slice_probe,0)<0{return 0;}
+    sg_signal=j_object();j_set(sg_signal,"kind",j_string("script_slice"));
+    vm_yielded= -5;return 1;
+}
+fn cv_start_slice(){
+    cv_slice_ms=cj_int(cw_config,"script_slice_ms");
+    if cv_slice_ms>0 && cv_slice_ms<=10000{
+        cv_slice_probe=alloc(32);cv_slice_start=vm_now();
+    }else{cv_slice_ms=0;}
+    return 0;
+}
 fn cv_checkpoint_error(text){print(2,text);print(2,"\n");vm_error=9;return 0;}
 fn cv_checkpoint_checksum(p,n){let sum=1469598103934665603;let i=0;while i<n{sum=(sum^load8(p+i))*1099511628211;i=i+1;}return sum;}
 fn cv_checkpoint_write(){
@@ -39,7 +63,8 @@ fn cv_checkpoint_read(){
 }
 fn cv_execute(index){
     cv_execution_begin();vm_yield_enabled=1;
-    if cv_resume {if cv_checkpoint_read(){vm_continue();}}else{vm_execute(index);}
+    if cv_resume {if cv_checkpoint_read(){cv_start_slice();vm_continue();}}else{cv_start_slice();vm_execute(index);}
+    if cv_slice_ms{cv_slice_elapsed=vm_now()-cv_slice_start;}
     if vm_yielded<0 && !sg_valid_yield(vm_yielded){cv_checkpoint_error("VM signal has no matching request.");}
     if vm_yielded>0 && ag_owner {cv_checkpoint_error("Only the main coordinator may await running workers.");}
     if vm_yielded && !vm_error {cv_checkpoint_write();}

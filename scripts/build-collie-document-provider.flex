@@ -1,5 +1,5 @@
 // Build a separate Android test provider with the owned Collie test certificate.
-import "../.flexscript/scripts/lib/host.flex";
+import "../flexscript/scripts/lib/host.flex";
 fn df_run(args){return h_check(h_wait(h_spawn(args,"",0)),0,0);}
 fn main(argc,argv){
     h_environment(argc,argv);let out=0;let collie=0;let sdk="/opt/android-sdk";let i=1;

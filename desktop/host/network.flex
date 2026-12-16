@@ -1,5 +1,5 @@
 import "system.flex";
-import "../../.flexscript/libs/http.flex";
+import "../../flexscript/libs/http.flex";
 global cn_slots=0;
 // Collie stream slots retain their read cursor across service arena compaction.
 // 0 HTTP request, 8 body pointer, 16 available bytes, 24 limit, 32 done,

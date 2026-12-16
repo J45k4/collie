@@ -1,8 +1,13 @@
 #!/bin/sh
-# Select an external Flexscript source checkout without changing it.
+# Select a local or external Flexscript source checkout without changing it.
 set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-sdk=${FLEXSCRIPT_SDK:-"$root/../flexscript"}
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+local_sdk="$root/flexscript"
+sdk=${FLEXSCRIPT_SDK:-}
+if [ -z "$sdk" ]; then
+    sdk="$local_sdk"
+    if [ ! -d "$sdk" ]; then sdk="$root/../flexscript"; fi
+fi
 allow_mismatch=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -23,10 +28,12 @@ if [ "$actual" != "$expected" ] && [ "$allow_mismatch" -ne 1 ]; then
     echo 'Select the pinned checkout, or use --allow-sdk-mismatch for SDK development.' >&2
     exit 1
 fi
-if [ -e "$root/.flexscript" ] && [ ! -L "$root/.flexscript" ]; then
-    echo '.flexscript already exists and is not a link; refusing to replace it.' >&2; exit 1
+if [ "$sdk" != "$local_sdk" ]; then
+    if [ -e "$local_sdk" ] && [ ! -L "$local_sdk" ]; then
+        echo 'flexscript already exists and is not a link; refusing to replace it.' >&2; exit 1
+    fi
+    ln -sfn -- "$sdk" "$local_sdk"
 fi
-ln -sfn -- "$sdk" "$root/.flexscript"
 mkdir -p "$root/build"
 printf '%s\n' "$actual" > "$root/build/sdk-revision"
 if [ -n "$(git -C "$sdk" status --porcelain -- compiler vm lib libs scripts/lib)" ]; then

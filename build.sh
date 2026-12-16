@@ -3,12 +3,12 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$root"
-[ -f .flexscript/compiler/main.flex ] || { echo 'Run ./configure --sdk /path/to/flexscript first.' >&2; exit 1; }
-export FLEXSCRIPT_LIB="$root/.flexscript/libs"
+[ -f flexscript/compiler/main.flex ] || { echo 'Run ./configure --sdk /path/to/flexscript first.' >&2; exit 1; }
+export FLEXSCRIPT_LIB="$root/flexscript/libs"
 seed=${FLEXSCRIPT_COMPILER:-flexscript}
 mkdir -p build
 # Compile the selected SDK every time, so SDK changes cannot reuse a stale host.
-"$seed" .flexscript/compiler/main.flex -o build/compiler.new
+"$seed" flexscript/compiler/main.flex -o build/compiler.new
 mv build/compiler.new build/compiler
 compiler="$root/build/compiler"
 target=${1:-desktop}

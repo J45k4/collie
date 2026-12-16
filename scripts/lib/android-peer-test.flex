@@ -1,6 +1,15 @@
-// Native scenario/oracle helpers. Only the external Bumble library peers use Python.
+// Native Android scenarios and independent virtual-controller fixtures.
 import "android-radio-test.flex";
 global bp_path=0;global bp_source=0;
+fn bp_peer(argv,options,name){
+    let binary=cj_text(options,"peer");if !h_len(binary){binary=h_join(h_dir(h_real(load64(argv))),name);}
+    binary=h_absolute(binary);h_assert(!syscall(21,binary,1,0,0,0,0),h_cat("Build the virtual peer with ./build.sh tools: ",name));
+    return binary;
+}
+fn bp_instance(args,options){
+    let ini=cj_text(options,"netsim-file");if h_len(ini){h_add(args,"--netsim-file");h_add(args,h_absolute(ini));}
+    return args;
+}
 fn bp_read(){let value=c_json(h_read(bp_path));h_assert(value&&j_kind(value)==4,"Independent peer state is not an object");return value;}
 fn bp_address(peer){let text=cj_text(peer,"address");h_assert(h_len(text)>=17&&(load8(text+17)==0||load8(text+17)==47),"Invalid controlled peer address");let value=h_slice(text,17);let i=0;while i<17{let c=load8(value+i);if i%3==2{h_assert(c==58,"Invalid peer address separator");}else{h_assert((c>=48&&c<=57)||(c>=65&&c<=70),"Invalid controlled peer address digit");}i=i+1;}return value;}
 fn bp_uuid(value){h_assert(h_len(value)==36,"Invalid controlled peer UUID length");let i=0;while i<36{let c=load8(value+i);if i==8||i==13||i==18||i==23{h_assert(c==45,"Invalid UUID separator");}else{h_assert((c>=48&&c<=57)||(c>=97&&c<=102),"Invalid UUID digit");}i=i+1;}return value;}

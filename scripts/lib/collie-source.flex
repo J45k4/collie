@@ -17,12 +17,12 @@ fn cs_quote(text){
     while load8(text+i){let c=load8(text+i);if c==34||c==92{h_text(b,"\\");h_append(b,text+i,1);}else if c==10{h_text(b,"\\n");}else if c==13{h_text(b,"\\r");}else if c==9{h_text(b,"\\t");}else if c==8{h_text(b,"\\b");}else if c==12{h_text(b,"\\f");}else if c<32{h_text(b,"\\u00");h_text(b,h_hex(text+i,1));}else{h_append(b,text+i,1);}i=i+1;}
     h_text(b,"\"");return h_data(b);
 }
-fn cs_inside(path){return h_starts(path,h_cat(cs_root,"/")) || h_starts(path,h_cat(h_real(h_join(cs_root,".flexscript")),"/"));}
+fn cs_inside(path){return h_starts(path,h_cat(cs_root,"/")) || h_starts(path,h_cat(h_real(h_join(cs_root,"flexscript")),"/"));}
 fn cs_relpath(path){
+    let sdk_prefix=h_cat(h_real(h_join(cs_root,"flexscript")),"/");
+    if h_starts(path,sdk_prefix){return h_cat("flexscript/",path+h_len(sdk_prefix));}
     let root_prefix=h_cat(cs_root,"/");
     if h_starts(path,root_prefix){return path+h_len(root_prefix);}
-    let sdk_prefix=h_cat(h_real(h_join(cs_root,".flexscript")),"/");
-    if h_starts(path,sdk_prefix){return h_cat(".flexscript/",path+h_len(sdk_prefix));}
     h_die(h_cat("UI bundle source outside repository: ",path));return 0;
 }
 fn cs_export_ui_bundle(out){
@@ -84,7 +84,7 @@ fn cs_signatures(b,path,select){
     }return 0;
 }
 fn cs_view_modules(out,compiler){
-    let entry=h_join(out,"ui-entry.flex");h_save(entry,h_cat3("import ",cs_quote(h_join(cs_root,"ui/app.flex")),h_cat3(";\nextend ",cs_quote(h_join(cs_root,".flexscript/libs/ui/syntax.flex"))," with \"source\";\nfn main(){return 0;}\n")));
+    let entry=h_join(out,"ui-entry.flex");h_save(entry,h_cat3("import ",cs_quote(h_join(cs_root,"ui/app.flex")),h_cat3(";\nextend ",cs_quote(h_join(cs_root,"flexscript/libs/ui/syntax.flex"))," with \"source\";\nfn main(){return 0;}\n")));
     let p=h_wait(h_spawn(h_args(compiler,entry,"-o",h_join(out,"ui-check"),0,0),"",cs_root));let data=h_err(p);let size=h_size(load64(p+24));let at=0;let diagnostics=h_buffer();cs_transformed=j_object();
     while at<size{let end=at;while end<size&&load8(data+end)!=10{end=end+1;}let line=h_slice(data+at,end-at);at=end+1;
         if h_starts(line,"FLEXSCRIPT_UI_MODULE "){let start=21;let split=start;while load8(line+split)&&load8(line+split)!=32{split=split+1;}let paths=h_number(h_slice(line+start,split-start));let sources=h_number(line+split+1);h_assert(paths>0&&paths<16384&&sources>=0&&sources<1048576&&at+paths+sources<size,"Invalid view-module export frame");let path=h_real(h_slice(data+at,paths));at=at+paths;h_assert(cs_inside(path),"View module escapes repository");let source=h_slice(data+at,sources);h_assert(h_len(source)==sources,"NUL in view module");j_set(cs_transformed,path,j_string(source));at=at+sources;h_assert(load8(data+at)==10,"Missing view-module frame delimiter");at=at+1;}else if h_len(line){h_text(diagnostics,line);h_text(diagnostics,"\n");}
@@ -93,11 +93,11 @@ fn cs_view_modules(out,compiler){
 }
 fn cs_generate(root,out,compiler){
     cs_root=h_real(root);cs_view_modules(out,compiler);
-    let entries=h_args(".flexscript/compiler/main.flex","adapters/linux.flex","providers/codex.flex","core/scheduler.flex","core/checkpoint.flex","core/recall.flex");h_add(entries,"core/hardware.flex");h_add(entries,"core/card-handler.flex");h_add(entries,"providers/stream.flex");h_add(entries,"providers/images.flex");h_add(entries,".flexscript/libs/ui/internal/syntax.flex");cs_flatten(entries);
+    let entries=h_args("flexscript/compiler/main.flex","adapters/linux.flex","providers/codex.flex","core/scheduler.flex","core/checkpoint.flex","core/recall.flex");h_add(entries,"core/hardware.flex");h_add(entries,"core/card-handler.flex");h_add(entries,"providers/stream.flex");h_add(entries,"providers/images.flex");h_add(entries,"flexscript/libs/ui/internal/syntax.flex");cs_flatten(entries);
     let declarations=cs_rewrite(h_data(cs_globals),cs_names(0));let functions=cs_tick(cs_rewrite(h_data(cs_functions),cs_names(0)));cs_flatten(h_args("android/engine.flex",0,0,0,0,0));let extra_globals=h_data(cs_globals);let extra_functions=h_data(cs_functions);
     h_assert(!h_starts(h_trim(h_read(h_join(root,"android/engine.flex"))),"import"),"Engine must use shared flattened modules");let reset=h_buffer();h_text(reset,"fn ca_reset_globals(){\n");h_assert(cs_resets(declarations,reset)>0,"Engine globals are missing");cs_resets(extra_globals,reset);h_text(reset,"}\n");
     let guest=h_buffer();entries=h_args("android/guest-files.flex","guest/workers.flex","guest/memory.flex","guest/hardware.flex","guest/usb-serial.flex","guest/nfc.flex");h_add(entries,"guest/uwb.flex");h_add(entries,"guest/camera.flex");h_add(entries,"guest/haptics.flex");h_add(entries,"guest/accessibility.flex");h_add(entries,"guest/ble.flex");h_add(entries,"guest/hardware-access.flex");h_add(entries,"guest/sensor-direct.flex");h_add(entries,"guest/usb-iso.flex");h_add(entries,"guest/imagegen.flex");h_add(entries,"guest/self-ui.flex");h_add(entries,"guest/apps.flex");let i=0;while i<h_count(entries){if i{h_text(guest,"\n");}h_text(guest,h_read(h_join(root,h_at(entries,i))));i=i+1;}
-    let embedded=h_buffer();h_text(embedded,h_cat3("fn ca_guest_extra(){return ",cs_quote(h_data(guest)),";}\n"));h_text(embedded,h_cat3("fn ca_card_guest(){return ",cs_quote(h_read(h_join(root,"guest/card-handler.flex"))),";}\n"));
+    let embedded=h_buffer();h_text(embedded,h_cat3("fn ca_guest_extra(source){return ",cs_quote(h_data(guest)),";}\n"));h_text(embedded,h_cat3("fn ca_card_guest(){return ",cs_quote(h_read(h_join(root,"guest/card-handler.flex"))),";}\n"));
     let signatures=h_buffer();cs_signatures(signatures,"guest/hardware.flex",0);cs_signatures(signatures,"guest/usb-serial.flex",1);cs_signatures(signatures,"guest/nfc.flex",2);cs_signatures(signatures,"guest/uwb.flex",0);cs_signatures(signatures,"guest/camera.flex",0);cs_signatures(signatures,"guest/haptics.flex",0);cs_signatures(signatures,"guest/accessibility.flex",0);cs_signatures(signatures,"guest/ble.flex",0);cs_signatures(signatures,"guest/sensor-direct.flex",3);h_text(signatures,"\nhardware_restrictions()");cs_signatures(signatures,"guest/usb-iso.flex",4);
     let api=h_cat("Android hardware API. All results are typed db values; device_field finds a map field.\n",h_data(signatures));api=h_cat(api,h_read(h_join(root,"guest/hardware-api.txt")));let index=h_cat("Android hardware function index. All results are typed db values. Detailed contracts: hardware_api_page(offset,limit1..32768) returns {text,total,next}; follow next until-1.\n",h_data(signatures));h_assert(h_len(index)<=32768,"Hardware index needs pagination");h_text(embedded,h_cat3("fn ca_hardware_index(){return ",cs_quote(index),";}\n"));h_text(embedded,h_cat3("fn ca_hardware_api(){return ",cs_quote(api),";}\n"));
     let source=h_buffer();h_text(source,declarations);h_text(source,"\n");h_text(source,extra_globals);h_text(source,"\n");h_text(source,functions);h_text(source,"\n");h_text(source,cs_stubs("ca_disabled_"));h_text(source,"\n");h_text(source,h_data(reset));h_text(source,h_data(embedded));h_text(source,extra_functions);h_text(source,"\nfn main(){return 0;}\n");h_save(h_join(out,"engine-generated.flex"),h_data(source));

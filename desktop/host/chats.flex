@@ -6,11 +6,17 @@ global scm_hub=0;
 fn scm_id(){return sh_leaf(sv_s("root"));}
 fn scm_contexts(){return cj_get(scm_hub,"contexts");}
 fn scm_active(){return cj_text(scm_hub,"active");}
-fn scm_keys(){return j_parse("[\"data\",\"engine\",\"app\",\"settings\",\"projects\",\"sessions\",\"sessions_cache\",\"accounts_registry\",\"auth_file\",\"explicit_auth\",\"account_metadata\",\"auth_stamps\",\"fixture_enabled\",\"fixture\",\"multi_chat\",\"workspace\"]");}
+// Keep the shared field list in the hub so it survives arena compaction.
+// Selecting or publishing a chat must not parse a fresh list on every poll.
+fn scm_keys(){return cj_get(scm_hub,"shared_keys");}
 fn scm_publish(){if !scm_hub{return 0;}let shared=cj_get(scm_hub,"shared");let keys=scm_keys();let i=0;while i<j_count(keys){let key=j_value(j_at(keys,i));let value=sv_get(key);if value{j_set(shared,key,value);}i=i+1;}return 0;}
 fn scm_select(context){let shared=cj_get(scm_hub,"shared");let keys=scm_keys();let i=0;while i<j_count(keys){let key=j_value(j_at(keys,i));let value=cj_get(shared,key);if value{j_set(context,key,value);}i=i+1;}sv=context;return 0;}
 fn scm_restore(){let context=cj_get(scm_contexts(),scm_active());if context{scm_select(context);}return 0;}
-fn scm_init(){scm_hub=j_object();j_set(scm_hub,"shared",j_object());let contexts=j_object();j_set(contexts,scm_id(),sv);j_set(scm_hub,"contexts",contexts);sh_s(scm_hub,"active",scm_id());j_set(scm_hub,"commands",sh_array(sv,"commands"));scm_publish();return 0;}
+fn scm_init(){
+    scm_hub=j_object();
+    j_set(scm_hub,"shared_keys",j_parse("[\"data\",\"engine\",\"app\",\"settings\",\"projects\",\"sessions\",\"sessions_cache\",\"accounts_registry\",\"auth_file\",\"explicit_auth\",\"account_metadata\",\"auth_stamps\",\"fixture_enabled\",\"fixture\",\"multi_chat\",\"workspace\",\"clocks\"]"));
+    j_set(scm_hub,"shared",j_object());
+    let contexts=j_object();j_set(contexts,scm_id(),sv);j_set(scm_hub,"contexts",contexts);sh_s(scm_hub,"active",scm_id());j_set(scm_hub,"commands",sh_array(sv,"commands"));scm_publish();return 0;}
 fn scm_queue(){if scm_hub{return cj_array(scm_hub,"commands");}return cj_array(sv,"commands");}
 // Navigation snapshots contain every open chat's latest draft. Only replace
 // superseded view commands in the trailing view-only run; submit/cancel/file
@@ -24,7 +30,11 @@ fn scm_idle(context){let tasks=cj_get(context,"tasks");return (!tasks || !j_coun
 fn scm_room(){let contexts=scm_contexts();if j_count(contexts)<16{return 1;}let fields=j_value(contexts);let i=0;while i<h_count(fields){let pair=h_at(fields,i);let id=load64(pair);let context=load64(pair+8);if !h_equal(id,scm_active()) && scm_idle(context){let prior=sv;scm_select(context);sv_save();sp_close(sv_s("root"),0);sv=prior;j_set(scm_hub,"contexts",sh_without(contexts,id));return 1;}i=i+1;}return sh_fail("Too many conversations are running. Stop an unused response before opening another.");}
 fn scm_open(id,project,panel,focus){
     let old_files=sv_files();let context=0;let previous=sv;let selected=scm_active();if id{context=cj_get(scm_contexts(),id);}if !context && !scm_room(){return 0;}sv_save();scm_publish();
-    if !context{context=j_object();scm_select(context);j_set(sv,"tasks",j_object());j_set(sv,"commands",j_array());j_set(sv,"handles",j_array());j_set(sv,"login_view",j_object());j_set(sv,"state",j_object());j_set(sv,"permissions",j_object());j_set(sv,"navigation",j_object());sh_s(sv,"project_id",cj_text(previous,"project_id"));let model=cj_text(cj_get(sv,"settings"),"model");if !h_len(model){model="gpt-6.1-sol";}sh_s(sv,"model",model);sh_b(sv,"chat_opening",focus);sh_n(sv,"chat_panel",panel);
+    if !context{context=j_object();scm_select(context);j_set(sv,"tasks",j_object());j_set(sv,"commands",j_array());j_set(sv,"handles",j_array());j_set(sv,"login_view",j_object());j_set(sv,"state",j_object());j_set(sv,"permissions",j_object());j_set(sv,"navigation",j_object());sh_s(sv,"project_id",cj_text(previous,"project_id"));sh_b(sv,"chat_opening",focus);sh_n(sv,"chat_panel",panel);
+        if !id && project{
+            let closed=cj_get(sv_get("settings"),"sidebar_closed");
+            if closed && j_kind(closed)==4{sh_b(closed,project,0);}
+        }
         if !sv_open_single(id,project){sv=previous;return 0;}id=scm_id();j_set(scm_contexts(),id,sv);
     }else{scm_select(context);sh_b(sv,"chat_opening",focus);sh_n(sv,"chat_panel",panel);let navigation=sv_get("navigation");if navigation && j_count(navigation){let packet=sv_request("restore");j_set(packet,"data",navigation);sv_emit(packet);}sv_facts();}
     sh_b(sv,"chat_opening",0);if focus{sh_s(scm_hub,"active",id);if !h_equal(old_files,sv_files()){sw_refresh(j_object());}}else{sh_s(scm_hub,"active",selected);}sv_save();scm_publish();scm_restore();return 1;
@@ -34,7 +44,7 @@ fn scm_navigation(command){
     scm_restore();let clean=sh_copy(sv_get("navigation"));let names=j_parse("[\"workspace\",\"workspace_side\",\"sidebar_width\",\"sidebar_mode\",\"sidebar_closed\",\"sidebar_collapsed\",\"query\",\"session_offset\",\"page\"]");let n=0;while n<j_count(names){let key=j_value(j_at(names,n));let value=cj_get(navigation,key);if value{j_set(clean,key,value);}n=n+1;}let clone=sh_copy(command);j_set(clone,"data",clean);sv_command(clone);scm_publish();return !se;
 }
 fn scm_focus(command){let old_files=sv_files();let id=cj_text(command,"chat_session");let context=cj_get(scm_contexts(),id);if !context{return scm_open(id,0,cj_int(command,"chat_panel"),1);}sv_save();scm_publish();sh_s(scm_hub,"active",id);scm_select(context);sh_n(sv,"chat_panel",cj_int(command,"chat_panel"));
-    // The GUI already owns this loaded chat's model, transcript, draft and usage.
+    // The GUI already owns this loaded chat's transcript, draft and usage.
     // A focus acknowledgement must not run the engine and resend the transcript.
     let data=j_object();sh_s(data,"session_id",id);sh_s(data,"project_id",sv_s("project_id"));sh_s(data,"project_name",sv_project_name());sh_s(data,"project_path",sv_files());sv_update(data);
     if !h_equal(old_files,sv_files()){sw_refresh(j_object());}sv_save();scm_publish();scm_restore();return !se;}
@@ -48,7 +58,48 @@ fn scm_dispatch(command){
     let id=cj_text(command,"chat_session");if !h_len(id){id=scm_active();}if h_starts(kind,"workspace_") && h_len(cj_text(command,"project_path")){let fields=j_value(scm_contexts());let at=0;while at<h_count(fields){let pair=h_at(fields,at);if h_equal(scm_files(load64(pair+8)),cj_text(command,"project_path")){id=load64(pair);}at=at+1;}}let context=cj_get(scm_contexts(),id);if !context{if !scm_open(id,0,cj_int(command,"chat_panel"),0){return 0;}context=cj_get(scm_contexts(),id);}if !context{return 0;}scm_select(context);let ok=sv_command(command);if se{sv_notice(se);se=0;ok=0;}scm_publish();scm_restore();return ok;
 }
 fn scm_busy(){let contexts=scm_contexts();let fields=j_value(contexts);let i=0;while i<h_count(fields){if !scm_idle(load64(h_at(fields,i)+8)){return 1;}i=i+1;}return 0;}
-fn scm_step(){let fields=j_value(scm_contexts());let at=0;while at<h_count(fields) && !sv_eof{scm_select(load64(h_at(fields,at)+8));if c_flag(sv_get("login_view"),"running"){sv_dirty=1;}sl_poll();let tasks=sv_tasks();let list=j_value(tasks);let i=0;while i<h_count(list) && !sv_eof{let task=load64(h_at(list,i)+8);if sv_task(cj_int(task,"id"))==task{sv_dirty=1;se=0;st_step(task);}i=i+1;}if !sv_eof && (sv_n("schedule_needed") || (j_count(sv_tasks()) && net_now()>=sv_n("schedule_at"))){se=0;st_schedule(0);if se{sv_notice(se);se=0;}}scm_publish();at=at+1;}scm_restore();return 0;}
+// A device wait can queue navigation and several timing edits together.
+// Let the service apply this chat's edits in order before deciding the
+// outcome of a checkpoint. Other conversations and cancellations proceed.
+fn scm_timing_queued(){
+    let queue=scm_queue();let i=0;
+    while i<j_count(queue){
+        let command=j_at(queue,i);i=i+1;
+        if h_equal(cj_text(command,"kind"),"script_timing"){
+            let id=cj_text(command,"chat_session");if !scm_hub{return 1;}if !h_len(id){id=scm_active();}
+            if h_equal(id,scm_id()){return 1;}
+        }
+    }
+    return 0;
+}
+fn sv_step(){
+    sl_poll();
+    let fields=j_value(sv_tasks());let i=0;
+    while i<h_count(fields) && !sv_eof{
+        let task=load64(h_at(fields,i)+8);
+        if sv_task(cj_int(task,"id"))==task{
+            if cj_int(task,"id") || cj_int(task,"cancelled") || !scm_timing_queued(){se=0;st_step(task);}
+        }
+        i=i+1;
+    }
+    if !sv_eof && (sv_n("schedule_needed") || (j_count(sv_tasks()) && net_now()>=sv_n("schedule_at"))){
+        se=0;st_schedule(0);if se{sv_notice(se);se=0;}
+    }
+    return 0;
+}
+fn scm_step(){
+    let fields=j_value(scm_contexts());let at=0;let stepped=0;
+    while at<h_count(fields) && !sv_eof{
+        let context=load64(h_at(fields,at)+8);
+        // A finished task can still have a scheduler update pending.
+        if !scm_idle(context) || cj_int(context,"schedule_needed"){
+            scm_select(context);sv_step();scm_publish();stepped=1;
+        }
+        at=at+1;
+    }
+    if stepped{scm_restore();}
+    return 0;
+}
 fn scm_shutdown(){
     // EOF may arrive while an engine call polls input. Commit queued drafts
     // before finalizing sessions; do not start queued model work on shutdown.

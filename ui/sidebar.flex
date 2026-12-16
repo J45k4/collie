@@ -50,8 +50,8 @@ view desktop_header_icon(key,source,description,action){
     }
 }
 view desktop_settings_icon(key){
-    stack(key,width:34,height:36,description:"Settings and account",action:"menu",enabled:cm_enabled() || !cu_n("busy"),background:cu_desktop_nav_bg("settings"),focus_background:"#2b3a30",radius:8){
-        image(cu_key(key,"-icon"),source:"resource:collie/settings",width:20,height:20,position:"center");
+    stack(key,width:40,height:42,description:"Settings and account",action:"menu",enabled:cm_enabled() || !cu_n("busy"),radius:10){
+        image(cu_key(key,"-icon"),source:"resource:collie/settings",width:27,height:27,position:"center");
     }
 }
 view desktop_sidebar(){

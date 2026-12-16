@@ -1,9 +1,21 @@
 import "thinking.flex";
+fn cu_history_action(entry){
+    // Reopening the active session would clear its live draft on Android.
+    if cu_single_chat() && cj_int(entry,"current"){return "back";}
+    return "open_session";
+}
+fn cu_history_title(entry){
+    if cu_single_chat() && cj_int(entry,"empty"){
+        if cj_int(entry,"current"){return "Main chat";}
+        return "Untitled";
+    }
+    return cj_text(entry,"title");
+}
 view conversation_row(entry){
     let key=cu_key("session-",cj_text(entry,"id"));let bg=cu_session_bg(entry);
-    column(key,padding:16,gap:9,background:bg,radius:16,border_width:1,border_color:"#2c353b",action:"open_session",description:cj_text(entry,"title")){
+    column(key,padding:16,gap:9,background:bg,radius:16,border_width:1,border_color:"#2c353b",action:cu_history_action(entry),description:cu_history_title(entry)){
         row(cu_key(key,"-heading")){
-            text(cu_key(key,"-title"),text:cj_text(entry,"title"),max_lines:1,font:"medium",size:16,color:"#edf2ed",weight:1);
+            text(cu_key(key,"-title"),text:cu_history_title(entry),max_lines:1,font:"medium",size:16,color:"#edf2ed",weight:1);
             if cj_int(entry,"current"){text(cu_key(key,"-current"),text:"Current",size:10,color:"#c5e3ae");}
         }
         text(cu_key(key,"-preview"),text:cj_text(entry,"preview"),max_lines:2,size:13,color:"#8e9d9f",line_height:3);
@@ -13,11 +25,11 @@ view conversation_row(entry){
 view conversations_screen(){
     let rows=cu_filter_sessions();
     column("conversations",height:-1,background:"#10151a"){
-        use cu_header("conversations","Conversations","Back to conversation");
+        use cu_header("conversations","Chat history","Back to conversation");
         row("conversations-controls",padding_x:18,gap:8){
             input("conversations-query",autocapitalize:"none",text:"Search conversations",description:"Search conversations",value:cu_s("query"),action:"query",weight:1,single_line:1,ime:"done",size:15,color:"#edf2ed",hint_color:"#8e9d9f",padding:12,background:"#191f25",radius:16);
             button("conversations-clear",text:"×",description:"Clear search",action:"clear_search",align:"center",width:42,height:44,color:"#c5e3ae",size:22);
-            button("conversations-new",text:"＋",description:"New conversation",action:"new_session",align:"center",width:44,height:44,color:"#c5e3ae",size:24);
+            if !cu_single_chat(){button("conversations-new",text:"＋",description:"New conversation",action:"new_session",align:"center",width:44,height:44,color:"#c5e3ae",size:24);}
         }
         text("conversations-count",text:cu_session_count(),size:12,color:"#8e9d9f",padding:18);
         scroll("conversations-scroll",weight:1){
@@ -26,7 +38,7 @@ view conversations_screen(){
                 if !load64(rows){
                     if cu_n("sessions_loading"){text("conversations-empty",text:"Loading conversations…",size:20,color:"#edf2ed");}
                     else{if h_len(cu_s("query")){text("conversations-empty",text:"No conversations found",size:20,color:"#edf2ed");text("conversations-empty-detail",text:"Try a different title or message.",size:14,color:"#8e9d9f");}
-                    else{text("conversations-empty",text:"No conversations yet",size:20,color:"#edf2ed");text("conversations-empty-detail",text:"Start a new conversation with the + button.",size:14,color:"#8e9d9f");}}
+                    else{text("conversations-empty",text:"No saved history yet",size:20,color:"#edf2ed");}}
                 }
                 each entry in rows{use conversation_row(entry);}
                 row("conversations-pager",gap:12){
@@ -75,50 +87,45 @@ view workers_screen(){
 }
 view preview_screen(){
     let file=cj_get(cu_state,"preview");let path=cj_text(file,"path");let image=h_len(cj_text(file,"image_id"));
+    let media=h_equal(cj_text(file,"type"),"video") || h_equal(cj_text(file,"type"),"audio");
     column("preview-page",height:-1,background:"#10151a",padding:18,gap:12){
         row("preview-header",gap:10){text("preview-title",text:path,size:18,color:"#edf2ed",weight:1);button("preview-close",text:"Close",description:"Close preview",action:"back",min_height:48,color:"#c5e3ae",size:14);}
+        if media{
+            scroll("preview-clip",weight:1){
+                column("preview-samples",gap:12){
+                    text("preview-explain",text:"Local preview · Up to 10 seconds",size:13,color:"#a5b6bd");
+                    use cu_view_tile("preview-view",file);
+                    if h_len(cu_audio_id(cu_state)) && cu_n("sample_available"){
+                        button("preview-sound",text:cu_sound_action(),action:"media_listen",align:"center",min_height:48,size:15,background:"#c5e3ae",color:"#10151a",radius:12);
+                    }
+                    if h_len(cu_s("sample_error")){text("preview-failure",text:cu_s("sample_error"),size:13,color:"#ffb0ac");}
+                }
+            }
+        }
         if image{
-            text("preview-size",text:m_cat(m_cat(m_int(cj_int(file,"width")),m_cat(" × ",m_int(cj_int(file,"height")))),cu_preview_hint()),size:12,color:"#8e9d9f");
+            text("preview-size",text:cu_preview_caption(file),size:12,color:"#8e9d9f");
             image("preview-image",source:cu_key("preview:",cj_text(file,"image_id")),description:cu_key("Full image: ",path),zoom:1,weight:1);
-        }else{
+        }
+        if !image && !media{
             text("preview-range",text:m_cat(m_cat("Bytes ",m_int(cj_int(file,"offset"))),m_cat("–",m_int(cj_int(file,"offset")+cj_int(file,"bytes")))),size:12,color:"#8e9d9f");
             scroll("preview-scroll",weight:1,selection_scope:1){text("preview-text",text:cj_text(file,"text"),font:"monospace",selectable:1,size:14,color:"#edf2ed",padding_y:16,line_height:4);}
         }
     }
 }
-view model_screen(){
-    column("model-overlay",height:-1,background:cu_overlay_bg()){
-        column("model-spacer",weight:1,action:"back");
-        column("model-panel",padding:20,gap:14,background:"#191f25",radius:24){
-            text("model-title",text:"Choose a model",size:22,font:"medium",color:"#edf2ed");
-            if cu_desktop(){
-                input("model-input",autocapitalize:"none",text:"Search models…",description:"Search models",value:cu_s("model_query"),action:"model_query",single_line:1,ime:"send",color:"#edf2ed",hint_color:"#a4b2b5",size:16,padding:12,background:"#232c33",radius:12,focus_border_width:2,focus_border_color:"#add98f");
-                column("model-options",gap:8){
-                    if cu_model_matches(0){button("model-option-0",text:cu_model_option_label(0),description:"Choose GPT-6.1 Sol",action:"choose_model",action_id:0,min_height:66,padding:12,size:14,color:"#edf2ed",background:cu_model_option_bg(0),radius:10);}
-                    if cu_model_matches(1){button("model-option-1",text:cu_model_option_label(1),description:"Choose GPT-6 Astra",action:"choose_model",action_id:1,min_height:66,padding:12,size:14,color:"#edf2ed",background:cu_model_option_bg(1),radius:10);}
-                    if !cu_model_matches(0) && !cu_model_matches(1){text("model-empty",text:"No matching models",size:14,color:"#a4b2b5",padding:12);}
-                }
-                text("model-desktop-detail",text:"Select a model, or press Enter to choose a match.",size:12,color:"#a4b2b5");
-                button("model-cancel",text:"Cancel",action:"back",min_height:38,align:"center",size:13,color:"#edf2ed",background:"#232c33",radius:9);
-            }else{
-            input("model-input",autocapitalize:"none",text:"Model",description:"Model",value:cu_s("model_input"),action:"model_input",single_line:1,color:"#edf2ed",hint_color:"#8e9d9f",size:16,padding:12,background:"#232c33",radius:12);
-            if h_len(cu_s("model_error")){text("model-error",text:cu_s("model_error"),color:"#f1aaa6",size:13);}
-            text("model-network-label",text:"Model connection",size:14,color:"#8e9d9f");
+view connection_screen(){
+    column("connection-overlay",height:-1,background:cu_overlay_bg()){
+        column("connection-spacer",weight:1,action:"back");
+        column("connection-panel",padding:20,gap:14,background:"#191f25",radius:24){
+            text("connection-title",text:"Chat connection",size:22,font:"medium",color:"#edf2ed");
             text("model-network-detail",text:"Choose the internet connection Collie uses. Programs select their own networks separately.",size:12,color:"#8e9d9f");
             row("model-network-choices",gap:6){
                 button("model-network-default",text:"Auto",action:"model_network",action_id:0,weight:1,min_height:48,color:"#c5e3ae",background:cu_model_network_bg("default"),radius:10,align:"center");
-                if !h_equal(cu_s("platform"),"linux"){
                 button("model-network-wifi",text:"Wi-Fi",action:"model_network",action_id:1,weight:1,min_height:48,color:"#c5e3ae",background:cu_model_network_bg("wifi"),radius:10,align:"center");
                 button("model-network-cellular",text:"Cellular",action:"model_network",action_id:2,weight:1,min_height:48,color:"#c5e3ae",background:cu_model_network_bg("cellular"),radius:10,align:"center");
                 button("model-network-ethernet",text:"Ethernet",action:"model_network",action_id:3,weight:1,min_height:48,color:"#c5e3ae",background:cu_model_network_bg("ethernet"),radius:10,align:"center");
-                }
             }
-            use cu_action("model-save","Save","save_model",0);
-            use cu_action("model-cancel","Cancel","back",0);
-            }
-
+            use cu_action("connection-done","Done","back",0);
         }
-        if cu_desktop(){column("model_screen-desktop-bottom",weight:1);}
     }
 }
 view menu_screen(){
@@ -126,13 +133,14 @@ view menu_screen(){
         column("menu-spacer",weight:1,action:"back");
         column("menu-panel",padding:20,gap:10,background:"#191f25",radius:24){
             text("menu-title",text:"Your workspace",size:22,font:"medium",color:"#edf2ed");
-            if cu_n("authenticated"){text("menu-login",text:m_cat("ChatGPT login saved · ",cu_s("model")),size:13,color:"#8e9d9f");}
+            if cu_n("authenticated"){text("menu-login",text:m_cat("ChatGPT connected · ",collie_model_label()),size:13,color:"#8e9d9f");}
             else{text("menu-login",text:"Connect ChatGPT to start a conversation.",size:13,color:"#8e9d9f");}
             use cu_action("menu-apps","App Gallery","apps",0);
-            use cu_action("menu-new","New conversation","new_session",0);
-            use cu_action("menu-conversations","Conversations","conversations",0);
+            use cu_action("menu-workers","Workers","workers",0);
+            use cu_action("menu-conversations","Chat history","conversations",0);
+            if !cu_desktop(){use cu_action("menu-admin","Desktop approvals","desktop_approvals",0);}
             use cu_action("menu-permissions","Permissions","permissions",0);
-            use cu_action("menu-model",m_cat("Model · ",cu_s("model")),"model",0);
+            use cu_action("menu-connection","Chat connection","connection",0);
             use cu_action("menu-compact","Compact context","compact",0);
             if cu_n("authenticated"){use cu_action("menu-login-button","Update ChatGPT login","import_auth",0);}
             else{use cu_action("menu-login-button","Connect ChatGPT","import_auth",0);}

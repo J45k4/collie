@@ -1,5 +1,7 @@
 import "network.flex";
 import "images.flex";
+import "media.flex";
+import "container.flex";
 global sp_failure_code=0;
 fn sp_fail(code,message){sp_failure_code=code;return sh_fail(message);}
 fn sp_error(code,message){let error=j_object();sh_s(error,"code",code);sh_s(error,"message",message);let out=j_object();j_set(out,"error",error);return out;}
@@ -47,9 +49,11 @@ fn sp_hardware(root,op,args){
     if h_equal(op,"usb_info"){let id=sp_arg(args,0);if !sh_valid(id,64){return sh_fail("Invalid USB device ID");}return sp_metadata(h_join("/sys/bus/usb/devices",id),id,j_parse("[\"idVendor\",\"idProduct\",\"manufacturer\",\"product\",\"serial\",\"busnum\",\"devnum\"]"));}
     return sp_fail("unsupported_operation","This operation has no Linux desktop adapter");
 }
-fn sp_call(root,name,bytes,n){
+fn sp_call(root,workspace,name,bytes,n){
+    if h_equal(name,"vmContainer"){return box_input(root,sj_parse(h_slice(bytes,n)));}
     if h_equal(name,"vmHttpGet"){return sp_http(h_slice(bytes,n),8000,0);}
     if h_equal(name,"vmViewImage"){return si_image(root,bytes,n,2097152);}
-    if h_equal(name,"vmImageBytes"){let key=h_slice(bytes,n);if n!=64 || !sh_valid(key,64){return sh_fail("Invalid image ID");}let raw=sh_read(h_join(h_join(root,"images"),h_cat(key,".jpg")),2097152);return raw;}
+    if h_equal(name,"vmViewMedia"){return sm_view(root,workspace,sj_parse(h_slice(bytes,n)));}
+    if h_equal(name,"vmImageBytes"){return sm_load(root,h_slice(bytes,n));}
     if !h_equal(name,"vmHardware"){return sh_fail("Unknown platform operation");}sp_failure_code=0;let packet=sj_parse(h_slice(bytes,n));if !packet || j_kind(packet)!=4{return sp_error("invalid_argument","Invalid platform request");}let args=sh_array(packet,"args");let value=0;if h_equal(cj_text(packet,"phase"),"permission"){let row=sp_handle(root,sp_arg(args,0));if row{value=j_object();sh_s(value,"permission",cj_text(row,"permission"));sh_s(value,"also","");}}else{value=sp_hardware(root,cj_text(packet,"operation"),args);}if se{let message=se;se=0;let code=sp_failure_code;if !code{code="platform_error";}sp_failure_code=0;return sp_error(code,message);}let out=j_object();j_set(out,"value",value);return out;
 }

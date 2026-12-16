@@ -23,12 +23,16 @@ import org.json.*;
  * runs in its own sandboxed UI VM (nativeUiVmCall), and persists state.json.
  */
 final class MiniAppManager {
-    private static final String[] BUILTIN_IDS = {"notes", "pomodoro", "tally"};
+    private static final String[] BUILTIN_IDS = {"pomodoro", "notes", "tally"};
     private static final String ENTRY_SOURCE = "import \"../_sdk/sdk.flex\";\nimport \"app.flex\";\n";
 
     private final MainActivity host;
+    private final Set<String> stockSources = Collections.synchronizedSet(new HashSet<>());
     final File appsRoot, sdkDir;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private String pendingId;
+    private JSONObject pendingDraft;
+    private final Runnable writeDraft = this::flushDraft;
 
     // Live OS App Host UI (Layer-1 chrome + dedicated UiRenderer)
     private LinearLayout container;
@@ -58,6 +62,14 @@ final class MiniAppManager {
         try {
             syncSdk(stockUiDir);
             seedBuiltinApps();
+            // Compare bytes, not just the built-in flag. The user may already
+            // have customized a bundled app. Never replace those sources.
+            for (String id : BUILTIN_IDS) {
+                try (InputStream in = host.getAssets().open("collie-apps/apps/" + id + "/app.flex")) {
+                    if (Arrays.equals(readStream(in, 65536), readBytes(new File(appDir(id), "app.flex"), 65536)))
+                        stockSources.add(id);
+                } catch (IOException ignored) { /* Custom or missing app */ }
+            }
         } catch (Exception error) {
             android.util.Log.e("Collie", "MiniAppManager init failed", error);
         }
@@ -135,6 +147,7 @@ final class MiniAppManager {
     }
 
     void onPause() {
+        flushDraft();
         stopTicker();
     }
 
@@ -286,6 +299,52 @@ final class MiniAppManager {
         main.postDelayed(tickRunnable, interval);
     }
 
+    private boolean stock(String id) {
+        return stockSources.contains(id) && !host.selfUi.usingCustomUi();
+    }
+
+    synchronized JSONObject stockData(String id) throws Exception {
+        if (!stock(id)) throw new IOException("This app was edited. Reopen it from Apps.");
+        if (id.equals(pendingId)) return pendingDraft;
+        File file = new File(appDir(id), "state.json");
+        return file.isFile() ? new JSONObject(readUtf8(file, 262144)) : new JSONObject();
+    }
+
+    // Typing a note should not fsync the whole state on every keystroke.
+    // Commits supersede pending edits. Flush on backgrounding or switching apps.
+    synchronized void saveStock(String id, JSONObject state, boolean editing) throws Exception {
+        if (!stock(id)) throw new IOException("This app changed. Reopen it from Apps.");
+        if (pendingId != null && !pendingId.equals(id)) flushDraft();
+        main.removeCallbacks(writeDraft);
+        if (editing) {
+            pendingId = id;
+            pendingDraft = state;
+            main.postDelayed(writeDraft, 350);
+        } else {
+            pendingId = null;
+            pendingDraft = null;
+            saveAppState(id, state);
+        }
+    }
+
+    private synchronized void flushDraft() {
+        main.removeCallbacks(writeDraft);
+        String id = pendingId;
+        JSONObject data = pendingDraft;
+        pendingId = null;
+        pendingDraft = null;
+        if (id == null || !stock(id)) return;
+        try { saveAppState(id, data); }
+        catch (IOException error) { host.showNotice("Couldn’t save your draft. " + MainActivity.safe(error)); }
+    }
+
+    void openStock(String id) throws Exception {
+        JSONObject data = stockData(id);
+        JSONObject facts = new JSONObject().put("page", "chat").put("mini_open", id);
+        facts.put("pomodoro".equals(id) ? "focus_timer" : "mini_data", data);
+        host.displayMiniApp(facts);
+    }
+
     JSONArray listApps() {
         JSONArray out = new JSONArray();
         File[] dirs = appsRoot.listFiles(File::isDirectory);
@@ -298,12 +357,17 @@ final class MiniAppManager {
             try {
                 JSONObject meta = readMeta(dir);
                 meta.put("compiled", new File(dir, "app.fui").isFile());
+                meta.put("stock", stock(name));
                 rows.add(meta);
             } catch (Exception ignored) {}
         }
         rows.sort((a, b) -> {
             boolean ba = a.optBoolean("builtin", false), bb = b.optBoolean("builtin", false);
             if (ba != bb) return ba ? 1 : -1; // Custom apps first!
+            if (ba) {
+                List<String> order = Arrays.asList(BUILTIN_IDS);
+                return Integer.compare(order.indexOf(a.optString("id")), order.indexOf(b.optString("id")));
+            }
             return Long.compare(b.optLong("updated_at", 0), a.optLong("updated_at", 0));
         });
         for (JSONObject row : rows) out.put(row);
@@ -371,7 +435,8 @@ final class MiniAppManager {
         String id = signal.getString("app_id");
         JSONObject built = ensureBuilt(id, true);
         if ("app_launch".equals(action)) {
-            launchCompiled(id);
+            if (stock(id)) openStock(id);
+            else launchCompiled(id);
             built.put("launched", true);
         }
         return built;
@@ -452,6 +517,7 @@ final class MiniAppManager {
             .put("builtin", builtin)
             .put("updated_at", System.currentTimeMillis());
         writeAtomic(metaFile, meta.toString().getBytes(StandardCharsets.UTF_8));
+        stockSources.remove(id);
         writeAtomic(new File(dir, "app.flex"), srcBytes);
         writeAtomic(new File(dir, "entry.flex"), ENTRY_SOURCE.getBytes(StandardCharsets.UTF_8));
         new File(dir, ".source.sha256").delete();
@@ -470,6 +536,7 @@ final class MiniAppManager {
         String updated = original.substring(0, first) + replacement + original.substring(first + target.length());
         byte[] bytes = updated.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > 32768) throw new IOException("Updated app.flex exceeds 32 KiB.");
+        stockSources.remove(id);
         writeAtomic(src, bytes);
         new File(dir, ".source.sha256").delete();
         File metaFile = new File(dir, "app.json");
@@ -485,6 +552,7 @@ final class MiniAppManager {
         File dir = appDir(id);
         if (!dir.isDirectory()) throw new IOException("Mini-app not found: " + id);
         if (id.equals(runningId)) closeApp();
+        stockSources.remove(id);
         deleteRecursive(dir);
         host.refreshAppsGallery();
     }
@@ -496,9 +564,9 @@ final class MiniAppManager {
             sdkBytes = readStream(in, 262144);
         }
         writeAtomic(new File(sdkDir, "sdk.flex"), sdkBytes);
-        File srcFlex = new File(stockUiDir, ".flexscript");
+        File srcFlex = new File(stockUiDir, "flexscript");
         File srcLib = new File(stockUiDir, "lib");
-        if (srcFlex.isDirectory()) copyTree(srcFlex, new File(sdkDir, ".flexscript"));
+        if (srcFlex.isDirectory()) copyTree(srcFlex, new File(sdkDir, "flexscript"));
         if (srcLib.isDirectory()) copyTree(srcLib, new File(sdkDir, "lib"));
     }
 
@@ -546,8 +614,9 @@ final class MiniAppManager {
     private void saveAppState(String id, JSONObject state) throws IOException {
         File f = new File(appDir(id), "state.json");
         String text = state == null ? "{}" : state.toString();
-        if (text.length() > 262144) throw new IOException("Mini-app state exceeds 256 KiB.");
-        writeAtomic(f, text.getBytes(StandardCharsets.UTF_8));
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 262144) throw new IOException("Mini-app state exceeds 256 KiB.");
+        writeAtomic(f, bytes);
     }
 
     private String sourceHash(File src) throws Exception {

@@ -73,6 +73,21 @@ public class MainActivity extends Activity {
     private volatile HttpsURLConnection connection;
     private volatile Thread nativeThread, turnThread;
     private CollieUi ui;
+    StreamPlayback streams;
+    JSONObject streamCall(JSONObject request) throws Exception {
+        return stockUiCall(request.put("action",request.has("sdp") ? "stream_offer" : "stream_pairing"));
+    }
+    final ClockActions clockActions = new ClockActions(this);
+    void clockCard(JSONObject value) { ui.update(CollieUi.object("clock_alarm", value)); }
+    void voiceResult(String text, int lane) {
+        if (busy || pendingExecution != null || pendingAttachments.length() > 0 || !ui.acceptsVoice(lane)) return;
+        if (!clockActions.offer(text, lane)) ui.dictation(text);
+        ui.page.post(() -> ui.toBottom(true));
+    }
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) clockActions.resumeVoice();
+    }
     SelfUiManager selfUi;
     MiniAppManager miniApps;
     private FrameLayout navigation;
@@ -83,6 +98,8 @@ public class MainActivity extends Activity {
     private int trialSecondsLeft;
     private WorkerManager workers;
     private String lastWorkers = "";
+    private ApprovalWatcher approvalWatcher;
+    private PhoneControlBar phoneControls;
     private android.window.OnBackInvokedCallback uiBack;
     private JSONObject pendingExecution;
     private JSONObject harness = new JSONObject();
@@ -93,7 +110,7 @@ public class MainActivity extends Activity {
     private volatile JSONObject permissions = new JSONObject();
     private volatile HardwareNetwork.ModelRoute modelRoute;
     private String modelNetwork = "default";
-    private String model = "gpt-6.1-sol", sessionId;
+    private String sessionId;
     private File session;
     private JSONArray messages = new JSONArray(), archive = new JSONArray(),
                       cards = new JSONArray();
@@ -180,7 +197,6 @@ public class MainActivity extends Activity {
     }
     JSONObject workerConfig(File workspace, long id) throws JSONException {
         return new JSONObject()
-            .put("model", model)
             .put("permissions", new JSONObject(permissions.toString()))
             .put("agent_id", id)
             .put("workspace_file", new File(workspace, "agent.flexdb").getAbsolutePath());
@@ -201,7 +217,10 @@ public class MainActivity extends Activity {
     void savePermission(String key,Object value) throws Exception {
         JSONObject previous=permissions;
         try {
-            JSONObject change=engine(8,new JSONObject().put("config",config())
+            // A running program holds ENGINE, possibly while waiting for the
+            // device being revoked. Use the independent, trusted stock host
+            // to evaluate the same policy before cancelling that program.
+            JSONObject change=stockUiCall(new JSONObject()
                 .put("action","permission_update").put("saved",previous)
                 .put("key",key).put("value",value));
             JSONArray revoked=change.getJSONArray("revoked");
@@ -222,10 +241,12 @@ public class MainActivity extends Activity {
     boolean hasAuthentication() {
         return new File(getFilesDir(), "credentials/auth.json").isFile();
     }
+    private static final java.time.format.DateTimeFormatter MESSAGE_TIME =
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT);
     private JSONObject config() throws JSONException {
         return new JSONObject()
-            .put("model", model)
             .put("agent_id", 0)
+            .put("local_stamp", java.time.LocalDateTime.now().format(MESSAGE_TIME))
             .put("permissions", new JSONObject(permissions.toString()))
             .put("workspace_file", new File(session, "agent.flexdb").getAbsolutePath());
     }
@@ -250,6 +271,7 @@ public class MainActivity extends Activity {
         MINI_APPS = miniApps;
         miniApps.init(selfUi.stockDir);
         ui = new CollieUi(this);
+        streams = new StreamPlayback(this, ui);
         navigation = new FrameLayout(this);
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
@@ -266,6 +288,10 @@ public class MainActivity extends Activity {
         selfUiBannerActions.setPadding(0, dp(8), 0, 0);
         selfUiBanner.addView(selfUiBannerActions);
         shell.addView(selfUiBanner, new LinearLayout.LayoutParams(-1, -2));
+        approvalWatcher = new ApprovalWatcher(this);
+        shell.addView(approvalWatcher.banner, new LinearLayout.LayoutParams(-1, -2));
+        phoneControls = new PhoneControlBar(this);
+        shell.addView(phoneControls, new LinearLayout.LayoutParams(-1, -2));
         FrameLayout stage = new FrameLayout(this);
         stage.addView(ui.page, new FrameLayout.LayoutParams(-1, -1));
         stage.addView(miniApps.buildHostView(), new FrameLayout.LayoutParams(-1, -1));
@@ -284,14 +310,16 @@ public class MainActivity extends Activity {
         });
         updateSelfUiBanner();
         ui.page.postDelayed(() -> { if (!destroyed && selfUi != null) selfUi.markHealthy(); }, 3000);
-        model = getPreferences(0).getString("model", "gpt-6.1-sol");
         modelNetwork=getPreferences(0).getString("model_network","default");
         try{modelRoute=new HardwareNetwork.ModelRoute(this,modelNetwork);}catch(Exception error){modelNetwork="default";try{modelRoute=new HardwareNetwork.ModelRoute(this,modelNetwork);}catch(Exception ignored){}}
         try {
             String id=getPreferences(0).getString("session",null);
             if (id==null) newSession(); else loadSession(id);
         } catch(Exception error) { newSession(); showError("Previous session could not be loaded: "+safe(error)); }
+        try { ui.update(CollieUi.object("focus_timer", miniApps.stockData("pomodoro"))); }
+        catch (Exception ignored) { /* Customized timers run inside the mini-app host. */ }
         if (state!=null) {
+            clockActions.restore(state);
             try { String saved=state.getString("ui_navigation"); if(saved!=null) ui.restore(new JSONObject(saved)); }
             catch(JSONException ignored) {}
         }
@@ -313,9 +341,30 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart(){super.onStart();hardwareVisible=true;}
     @Override
-    protected void onResume(){super.onResume();hardwareResumed=true;if(miniApps!=null)miniApps.onResume();}
+    protected void onResume() {
+        super.onResume();
+        hardwareResumed = true;
+        if (approvalWatcher != null) approvalWatcher.resume();
+        if (phoneControls != null) phoneControls.watch();
+        if (miniApps != null) miniApps.onResume();
+        clockActions.publish();
+        clockActions.resumeVoice();
+        if (ui != null) {
+            ui.update(CollieUi.object("local_day", java.time.LocalDate.now().toString()));
+            ui.resumeTimer();
+        }
+    }
     @Override
-    protected void onPause(){hardwareResumed=false;if(miniApps!=null)miniApps.onPause();HardwareHce.hidden();super.onPause();}
+    protected void onPause() {
+        hardwareResumed = false;
+        if (streams != null) streams.pause();
+        if (approvalWatcher != null) approvalWatcher.pause();
+        if (phoneControls != null) phoneControls.stopWatching();
+        if (miniApps != null) miniApps.onPause();
+        if (ui != null) ui.pauseTimer();
+        HardwareHce.hidden();
+        super.onPause();
+    }
     @Override
     protected void onStop(){hardwareVisible=false;VmHardware.appHidden();super.onStop();}
     @Override
@@ -438,6 +487,8 @@ public class MainActivity extends Activity {
             usage = null;
             anchor = 0;
             pendingExecution = null;
+            clockActions.clear();
+            if (streams != null) streams.pause();
             ui.clear();
             ui.continuation(false);
             save();
@@ -481,11 +532,18 @@ public class MainActivity extends Activity {
         }
         if (pendingExecution != null)
             pendingExecution.put("restored", true);
-        runOnUiThread(() -> ui.continuation(pendingExecution != null));
         startWorkers();
         final JSONArray visible = new JSONArray(cards.toString());
         refreshAttachments();
-        runOnUiThread(() -> { ui.clear(); ui.cards(visible); updateUiFacts(); });
+        runOnUiThread(() -> {
+            clockActions.clear();
+            if (streams != null) streams.pause();
+            ui.clear();
+            ui.cards(visible);
+            ui.continuation(pendingExecution != null);
+            ui.update(CollieUi.object("reply_thread", harness.optInt("active_thread")));
+            updateUiFacts();
+        });
         updateContext();
     }
     private void save() throws Exception {
@@ -545,8 +603,12 @@ public class MainActivity extends Activity {
         }
     }
     private void addCard(String kind, String value) {
+        addCard(kind, value, 0);
+    }
+    private void addCard(String kind, String value, int threadId) {
         try {
             JSONObject card = new JSONObject().put("kind", kind).put("text", value);
+            if (threadId > 0) card.put("thread_id", threadId);
             cards.put(card);
             runOnUiThread(() -> renderCard(card));
         } catch (JSONException impossible) {
@@ -579,6 +641,9 @@ public class MainActivity extends Activity {
             throw new IOException("Cancelled.");
     }
     private void begin(Runnable action) {
+        begin(0, action);
+    }
+    private void begin(int threadId, Runnable action) {
         if (busy)
             return;
         VmInternet.begin();
@@ -590,7 +655,12 @@ public class MainActivity extends Activity {
             try {
                 action.run();
             } catch (Exception e) {
-                showError(safe(e));
+                // A failed model transition may already have emitted this card.
+                String message = safe(e);
+                JSONObject last = cards.optJSONObject(cards.length() - 1);
+                if (last == null || !last.optString("kind").equals("error")
+                    || last.optInt("thread_id") != threadId || !last.optString("text").equals(message))
+                    addCard("error", message, threadId);
             } finally {
                 try {
                     save();
@@ -600,16 +670,27 @@ public class MainActivity extends Activity {
                 if (!destroyed)
                     nativeBegin();
                 turnThread = null;
+                ui.continuation(pendingExecution != null);
                 working(false);
                 updateContext();
             }
         });
     }
-    private void submit(String text) {
+    private void submit(String text, int threadId, boolean composer) {
         if (busy || (text.isEmpty() && pendingAttachments.length()==0)) return;
+        if (composer && pendingExecution == null && pendingAttachments.length() == 0 && clockActions.offer(text, threadId)) {
+            hideKeyboard();
+            ui.page.post(() -> ui.toBottom(true));
+            return;
+        }
+        if (!hasAuthentication()) {
+            ui.update(CollieUi.object("draft", text));
+            ui.notice("Import ChatGPT auth.json from Menu first.");
+            return;
+        }
         final JSONArray attached=pendingAttachments;
-        begin(() -> {
-            try { if (pendingExecution!=null) continueTurn(null); turn(text,null,attached); }
+        begin(threadId, () -> {
+            try { if (pendingExecution!=null) continueTurn(null); turn(text,null,attached,threadId); }
             catch(Exception error) { throw new RuntimeException(error); }
         });
     }
@@ -792,7 +873,7 @@ public class MainActivity extends Activity {
                 long n = l.getJSONObject("usage").optLong("total_tokens");
                 boolean estimated = l.getJSONObject("usage").optBoolean("estimated");
                 long total = l.getLong("usable_context_window");
-                runOnUiThread(() -> ui.context(model, n, total, estimated));
+                runOnUiThread(() -> ui.context(n, total, estimated));
             } catch (Exception e) {
                 runOnUiThread(() -> ui.contextUnavailable());
             }
@@ -841,16 +922,16 @@ public class MainActivity extends Activity {
     }
     private void compact() throws Exception { runConversation("compact", new JSONObject(), null); }
     private void turn(String text, JSONArray fixture) throws Exception {
-        turn(text, fixture, new JSONArray());
+        turn(text, fixture, new JSONArray(), 0);
     }
-    private void turn(String text, JSONArray fixture, JSONArray attached) throws Exception {
+    private void turn(String text, JSONArray fixture, JSONArray attached, int threadId) throws Exception {
         if (fixture == null)
             authentication();
         if (attached == pendingAttachments) {
             pendingAttachments = new JSONArray();
             refreshAttachments();
         }
-        runConversation("begin", new JSONObject().put("text", text).put("attachments", attached),
+        runConversation("begin", new JSONObject().put("text", text).put("attachments", attached).put("thread_id", threadId),
                         fixture);
     }
     private void continueTurn(JSONArray fixture) throws Exception {
@@ -1021,11 +1102,14 @@ public class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putString("ui_navigation",ui.navigation().toString());
+        clockActions.save(state);
     }
     void waitingFor(long id) { runOnUiThread(() -> ui.status("Waiting for worker #"+id+"…")); }
     private void resumeMain() {
         if (busy || pendingExecution==null) return;
-        begin(() -> { try { continueTurn(null); } catch(Exception error) { throw new RuntimeException(error); } });
+        begin(harness.optInt("active_thread"), () -> {
+            try { continueTurn(null); } catch(Exception error) { throw new RuntimeException(error); }
+        });
     }
     private void startWorkers() {
         if (workers!=null) workers.close();
@@ -1045,17 +1129,25 @@ public class MainActivity extends Activity {
             JSONObject facts = new JSONObject()
                 .put("policy",permissions)
                 .put("authenticated",hasAuthentication())
-                .put("model",model)
+                .put("login_restored_through",harness.optInt("login_restored_through"))
                 .put("model_network",modelNetwork);
             if (selfUi != null) {
                 facts.put("custom", selfUi.loadCustomState())
                      .put("self_ui_mode", selfUi.modeName());
             }
+            if (streams != null && !selfUi.usingCustomUi()) {
+                facts.put("streams_ready",true).put("media_sources",streams.sources());
+            } else facts.put("streams_ready",false).put("media_sources",new JSONArray());
             if (miniApps != null) {
-                facts.put("apps", miniApps.listApps());
+                facts.put("apps", miniApps.listApps()).put("clock_ready", !selfUi.usingCustomUi());
             }
             ui.update(facts);
         } catch(JSONException error) { throw new IllegalArgumentException(error); }
+    }
+    void displayMiniApp(JSONObject facts) {
+        runOnUiThread(() -> {
+            if (!destroyed && ui != null) { hideKeyboard(); ui.update(facts); }
+        });
     }
     void refreshAppsGallery() {
         if (destroyed || ui == null || miniApps == null) return;
@@ -1066,7 +1158,7 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             try {
                 ui.update(new JSONObject().put("page", "chat").put("draft", text));
-                ui.page.post(() -> ui.page.focus("composer-draft"));
+                ui.page.post(ui::focusComposer);
             } catch (JSONException ignored) {}
         });
     }
@@ -1075,20 +1167,34 @@ public class MainActivity extends Activity {
         ui.notice(text);
     }
     // Android services execute effects chosen by the shared UI reducer.
-    void uiEffect(JSONObject command) {
+    void uiEffect(JSONObject command) { uiEffect(command, false); }
+    void uiEffect(JSONObject command, boolean composer) {
         try {
             if(command.optString("keyboard").equals("hide")) hideKeyboard();
             switch(command.optString("kind")) {
             case "none": return;
             case "hide_keyboard": hideKeyboard(); return;
+            case "desktop_approvals": hideKeyboard(); startActivity(new Intent(this, DesktopApprovals.class)); return;
             case "exit": finish(); return;
             case "focus": ui.page.focus(command.getString("key")); return;
-            case "submit": submit(command.getString("text")); return;
+            case "submit": submit(command.getString("text"), command.optInt("thread_id"), composer); return;
+            case "retry_reply": {
+                int threadId = command.getInt("thread_id");
+                JSONObject input = new JSONObject().put("thread_id", threadId)
+                        .put("card_id", command.getInt("card_id"));
+                begin(threadId, () -> {
+                    try { runConversation("retry_reply", input, null); }
+                    catch (Exception error) { throw new RuntimeException(error); }
+                });
+                return;
+            }
             case "cancel": cancel(); return;
             case "new_session": newSession(); return;
             case "open_session": loadSession(command.getString("id")); return;
             case "load_sessions": hideKeyboard(); loadConversationEntries(); return;
             case "load_apps": hideKeyboard(); refreshAppsGallery(); return;
+            case "load_mini": miniApps.openStock(command.getString("id")); return;
+            case "save_mini": miniApps.saveStock(command.getString("id"), command.getJSONObject("state"), command.optBoolean("editing")); return;
             case "launch_app": hideKeyboard(); if (miniApps != null) miniApps.launchAsync(command.getString("id")); return;
             case "delete_app":
                 if (miniApps != null) { miniApps.deleteApp(command.getString("id")); refreshAppsGallery(); }
@@ -1113,11 +1219,6 @@ public class MainActivity extends Activity {
                 String next=command.getString("network");HardwareNetwork.ModelRoute route=new HardwareNetwork.ModelRoute(this,next);
                 if(!getPreferences(0).edit().putString("model_network",next).commit()){route.close();throw new IOException("Cannot save model network preference.");}
                 HardwareNetwork.ModelRoute old=modelRoute;modelRoute=route;modelNetwork=next;if(old!=null)old.close();updateUiFacts();return;
-            }
-            case "save_model": {
-                String next=command.getString("model");
-                if (!getPreferences(0).edit().putString("model",next).commit()) throw new IOException("Cannot save model preference.");
-                model=next; updateUiFacts(); updateContext(); return;
             }
             case "copy":
                 ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE))
@@ -1214,6 +1315,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (streams != null && streams.result(requestCode, resultCode, data)) return;
+        if (clockActions.result(requestCode, resultCode, data)) return;
         if(hardwareConsent.activityResult(requestCode,resultCode,data))return;
         if (requestCode == 4) {
             String name = getPreferences(0).getString("camera_file", null);
@@ -1250,10 +1353,13 @@ public class MainActivity extends Activity {
                     if (!dir.isDirectory() && !dir.mkdirs())
                         throw new IOException("Cannot create credential directory.");
                     atomic(new File(dir, "auth.json"), text);
-                    addCard("info", "ChatGPT login imported into private app storage.");
+                    // Keep the failed turn last so the shared engine can validate a retry.
+                    harness.put("login_restored_through", cards.length());
                     updateUiFacts();
+                    runOnUiThread(() -> android.widget.Toast.makeText(this, "ChatGPT login updated",
+                            android.widget.Toast.LENGTH_SHORT).show());
                 } catch (Exception e) {
-                    throw new RuntimeException(e);
+                    ui.notice(safe(e));
                 }
             });
         }
@@ -1371,11 +1477,13 @@ public class MainActivity extends Activity {
     }
     @Override
     protected void onDestroy() {
+        if (streams != null) streams.close();
         destroyed = true;
         stopTrialTimer();
         if (SELF_UI == selfUi) SELF_UI = null;
         if (MINI_APPS == miniApps) MINI_APPS = null;
         if (miniApps != null) miniApps.onPause();
+        if (approvalWatcher != null) approvalWatcher.close();
         hardwareConsent.close();
         if (activeTask != null)
             activeTask.close();

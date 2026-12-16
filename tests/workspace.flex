@@ -1,5 +1,5 @@
 import "../core/cli.flex";
-import "../.flexscript/scripts/lib/harness.flex";
+import "../flexscript/scripts/lib/harness.flex";
 
 fn ct_workspace_codec() {
     t_assert(h_equal(cg_source(),h_read("guest/runtime.flex")),"embedded guest SDK matches its source");

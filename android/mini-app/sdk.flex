@@ -2,7 +2,7 @@
 // A Mini-App only needs to define:
 //   view app_view() { ... }
 //   fn app_event(action, key, type, value, id) { ... return app_none(); }
-import ".flexscript/libs/ui/runtime.flex";
+import "flexscript/libs/ui/runtime.flex";
 import "lib/state.flex";
 
 global app_state=0;

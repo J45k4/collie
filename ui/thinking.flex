@@ -1,4 +1,5 @@
 import "components.flex";
+import "threads.flex";
 fn cu_activity(card){let k=cj_text(card,"kind");return h_equal(k,"thinking") || h_equal(k,"source") || h_equal(k,"result") || h_equal(k,"worker_result") || h_equal(k,"progress") || h_equal(k,"feedback");}
 fn cu_live_activity(live){return cj_int(live,"active") || j_count(cu_array(live,"summaries")) || h_len(cj_text(live,"source")) || h_len(cj_text(live,"feedback"));}
 fn cu_chat_live(){let live=cu_copy(cj_get(cu_state,"live"));if cu_n("busy"){j_set(live,"active",j_int(1));j_set(live,"status",j_string(cu_s("status")));}return live;}
@@ -30,12 +31,15 @@ view cu_activity_card(key,card){
     }else{if h_equal(cj_text(card,"kind"),"worker_result"){use cu_fold(cu_key(key,"-result"),"Show result",cj_text(card,"text"),0);}else{use cu_card(key,card);}}
     }
 }
+fn cu_thinking_title(live){if cj_int(live,"active"){return "Thinking";}return "Activity";}
 view cu_thinking_panel(panel){
     let key=cj_text(panel,"key");let live=cj_get(panel,"live");let preview=cu_thinking_preview(panel);
-    column(key,padding:12,gap:12,background:"#191f25",radius:16,border_width:1,border_color:"#2c353b"){
-        column(cu_key(key,"-toggle"),gap:6,min_height:44,action:"fold",description:cu_thinking_description(key)){
-            row(cu_key(key,"-heading")){text(cu_key(key,"-title"),text:"Thinking",size:14,font:"medium",color:"#c5e3ae",weight:1);text(cu_key(key,"-arrow"),text:cu_thinking_chevron(key),size:20,color:"#8e9d9f");}
-            text(cu_key(key,"-preview"),text:preview,runs:cu_text_runs(preview),size:13,color:"#8e9d9f",max_lines:2,line_height:3);
+    column(key,gap:10,padding_x:6){
+        row(cu_key(key,"-toggle"),gap:11,padding_x:6,min_height:44,radius:9,action:"fold",description:cu_thinking_description(key)){
+            if cj_int(live,"active"){column(cu_key(key,"-active"),width:8,height:8,background:"#bdea9f",radius:4);}
+            text(cu_key(key,"-title"),text:cu_thinking_title(live),size:14,font:"medium",color:"#b9c9c4");
+            text(cu_key(key,"-preview"),text:preview,runs:cu_text_runs(preview),weight:1,size:14,color:"#94a7b3",max_lines:1,line_height:3);
+            text(cu_key(key,"-arrow"),text:cu_thinking_chevron(key),size:21,color:"#a6b8bf");
         }
         if cu_expanded(cu_key(key,"-toggle")){
             if cj_int(live,"active") && !j_count(cu_array(live,"summaries")) && !h_len(cj_text(live,"source")) && !h_len(cj_text(live,"feedback")) && !h_len(cj_text(panel,"latest")){
@@ -51,8 +55,9 @@ view cu_thinking_panel(panel){
         }
     }
 }
+fn cu_timeline_gap(prefix){if cu_desktop() && h_equal(prefix,"card-"){return 10;}return 16;}
 view cu_timeline(cards,start,limit,live,prefix){
-    column(cu_key(prefix,"timeline"),gap:16){
+    column(cu_key(prefix,"timeline"),gap:cu_timeline_gap(prefix)){
     each entry in cu_timeline_items(cards,start,limit,live,prefix){
         if h_equal(cj_text(entry,"kind"),"panel"){use cu_thinking_panel(entry);}else{use cu_card(cj_text(entry,"key"),j_need(entry,"card"));}
     }

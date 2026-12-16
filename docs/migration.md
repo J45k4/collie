@@ -4,7 +4,10 @@ The application was extracted from Flexscript revision `d98c05f3a7de693442c5ea53
 `source-map.json` records each original path, destination and the SHA-256 of its
 working-tree bytes. The pending change in `adapters/workspace.flex` was carried
 across unchanged except for its SDK import path. The extraction preserves the original Flexscript history; this repository
-records the source paths and working-tree hashes for provenance.
+records the source paths and working-tree hashes for provenance. The source
+map is a historical record. Its Python paths refer to the extraction snapshot.
+The current app, tests, demo and tooling use compiled entry points. Run
+`./build.sh tools` to build the commands documented in this checkout.
 
 ## Ownership
 
@@ -18,11 +21,11 @@ Generic JSON fixture utilities and neutral image fixtures now live in Flexscript
 
 ## Dependency and build contract
 
-`flexscript.lock` pins the SDK Git revision. `configure` accepts a separate source
-root, checks that revision, and creates the ignored `.flexscript` link. Changing
-SDK branches requires an explicit `--allow-sdk-mismatch`; dirty SDK content is
-reported, not reverted. The pin identifies the baseline revision, not a hash of
-uncommitted SDK edits. CI checks out the pin independently.
+`flexscript.lock` pins the SDK Git revision. `./configure` checks the ignored
+`flexscript/` checkout in place or links an external checkout selected with
+`--sdk PATH`. Use `--allow-sdk-mismatch` to select a different revision.
+The script reports local SDK edits and leaves them intact. CI checks out
+the pinned revision directly in `flexscript/`.
 
 The CLI and embedded desktop/Android engines consume the same SDK. Source
 assembly still flattens the compiler and adapts its allocation, cancellation and
@@ -35,6 +38,21 @@ remain Flexscript, and the packaged desktop works without Python or shell launch
 The Android package ID remains `org.flexscript.collie`; this migration does not
 install an APK or change signing credentials or user data.
 
+## Native commands
+
+Run `./build.sh tools` after changing a test or helper. Each entry point in
+`scripts/` and `scripts/fixtures/` produces an executable of the same name
+under `build/tools/`. Shared support stays in `scripts/lib/`. The PTY suite
+builds as `test-tui`, and the recording example builds as `collie-linux-demo`.
+The shared thread checks use `test-collie-threads`. Use
+`test-collie-threads-desktop` for rendered conversations and draft recovery.
+
+The desktop tests now drive the compiled service directly. The standalone
+test rebuilds the package with only the native compiler toolchain in its
+search path and runs it from a temporary directory. The disposable desktop
+uses the compiled `container-start` and the [version 2 image](../desktop/README.md#container-desktop).
+Android's [virtual peers](../android/README.md) run on the host.
+
 ## Subsequent SDK work
 
 This is the repository extraction, not a new embedding ABI. A follow-up should
@@ -45,7 +63,7 @@ from its current application package and callbacks. Those adapters remain with
 Collie in this first pass to preserve the existing runtime behavior. Compiler,
 VM and existing reusable libraries have not been forked into this repository.
 
-## Validation and existing failure
+## Validation at extraction
 
 The extraction was checked with the CLI suite, shared UI/core tests, Android
 ARM64 native builds and QEMU worker/continuation tests, desktop workspace/docking
@@ -55,8 +73,7 @@ The separate repository also builds its desktop and all 76 tools against the
 pinned SDK revision in a separate checkout with no `apps/collie` source directory.
 The offline PTY suite passes from the new repository.
 
-The full CLI `--vm` suite also exposes an existing database-program failure
-(`exit_code: 4`). It reproduces in the original checkout with the same compiler
-and pending workspace-adapter edit. This extraction preserves that edit rather
-than silently changing its behavior. Bubblewrap tests need a host environment
-where user namespaces are available.
+At extraction, the CLI `--vm` suite exposed a database-program failure
+(`exit_code: 4`) in both checkouts. On 2026-12-16 the current native CLI
+passed all 177 checks with `--vm`, and the native PTY suite passed too.
+Bubblewrap tests need a host environment where user namespaces are available.

@@ -5,17 +5,28 @@ with ordinary Flexscript functions, first-use Collie/Android permissions and
 minimal platform transport code. This file is a completion checklist, not a
 claim that all listed features already work.
 
-Current build and tooling (2026-10-26): compile
-`scripts/build-collie-android.flex` and run the resulting executable. Source
-assembly, pinned SDK dependency preparation, ZIP/APK handling and the separate
-UI-probe builder now use Flexscript. Native ZIP/dependency/APK/core/thinking
-checks replace the corresponding Python drivers. All Android scenario drivers,
-portable UI/web-asset checks and desktop render checks now use Flexscript too;
-compile them through `.flexscript/scripts/build-tools.flex` and run `build/tools/NAME`.
-The six external Bumble fixtures retain their independent Bluetooth protocol
-oracles; the legacy desktop PTY suite is tracked in [README.md](README.md).
-Historical Python commands below describe the original evidence and should
-not be used for new builds or test invocations.
+## Current tools (2026-12-16)
+
+Run `./build.sh tools` in the Collie checkout. The Android builder, scenario
+drivers, virtual Bluetooth peers, probes and desktop PTY checks compile from
+Flexscript into `build/tools/`. They require no virtual environment. The
+commands below use these binaries. Older measurements and hashes still refer
+to the versions used for the original runs.
+
+Use an owned, unlocked Android emulator. Give a managed peer the emulator's
+`grpc.port` with `--netsim-port`. The peer matches it against `netsim.ini`
+and uses the corresponding loopback HCI port. Set `COLLIE_NETSIM_INI` to
+choose a specific file. Otherwise the peer checks the temporary directory
+and then `XDG_RUNTIME_DIR`. For examples with `--peer-state`, start the
+virtual peer in a separate terminal, use a fresh state path and leave it
+running while the scenario driver runs.
+
+The native peers passed BLE, advertising, GATT, RFCOMM, HID controls and
+both HID lifecycle scenarios on API 36. The strict HID reports check still
+fails when Android omits its public unplug callback even though the peer sees
+the unplug packet and both channels close. Physical radio checks remain open.
+
+## Earlier migration checkpoint (2026-10-26)
 
 The migrated drivers were checked against the same frozen API36 debug APK:
 camera/manual controls, HCE, cellular, Wi-Fi, VPN, hardware, lazy permissions,
@@ -130,9 +141,9 @@ Hardware output: `build/android-hardware`; compiler: `build/flex-hardware`.
 ```sh
 build/flex-hardware tests/hardware-core.flex -o build/test-hardware-core
 build/test-hardware-core
-python3 scripts/build-collie-android.py --compiler build/flex-hardware \
+build/tools/build-collie-android --compiler build/flex-hardware \
   --out build/android-hardware --debug --java-home /path/to/jdk-17
-python3 scripts/test-collie-hardware-android.py --out build/android-hardware \
+build/tools/test-collie-hardware-android --out build/android-hardware \
   --serial emulator-5580
 ```
 
@@ -430,9 +441,9 @@ Repeatable checks after installing the debug APK on the headless test emulator:
 
 ```sh
 /opt/android-sdk/platform-tools/adb -s emulator-5580 shell cmd wifi connect-network AndroidWifi open
-python3 scripts/test-collie-hardware-android.py --out build/android-hardware --serial emulator-5580
-python3 scripts/test-collie-vpn-android.py --out build/android-hardware --serial emulator-5580
-python3 scripts/test-collie-android-packaging.py \
+build/tools/test-collie-hardware-android --out build/android-hardware --serial emulator-5580
+build/tools/test-collie-vpn-android --out build/android-hardware --serial emulator-5580
+build/tools/test-collie-android-packaging \
   --debug build/android-hardware/collie.apk \
   --release build/android-hardware-release/collie.apk
 ```
@@ -496,7 +507,7 @@ The adapter provides no phone calls, SMS, SIM modification or raw modem control.
 Physical radio/multi-SIM behavior remains a device-verification gate.
 
 ```sh
-python3 scripts/test-collie-cellular-android.py \
+build/tools/test-collie-cellular-android \
   --out build/android-hardware --serial emulator-5580
 ```
 
@@ -616,7 +627,7 @@ and need an AP-capable fixture. This Wi-Fi-only snapshot predates the Direct and
 RTT additions described below. The Aware adapter was added after this snapshot; see its separate audit below.
 
 ```sh
-python3 scripts/test-collie-wifi-android.py \
+build/tools/test-collie-wifi-android \
   --out build/android-hardware --serial emulator-5580
 ```
 
@@ -672,10 +683,10 @@ a successful registration/discovery request is not treated as received data.
 UPnP/raw response exchange and physical peers also remain unverified.
 
 ```sh
-python3 scripts/test-collie-p2p-android.py --out build/android-hardware \
+build/tools/test-collie-p2p-android --out build/android-hardware \
   --serial emulator-5580 --peer emulator-5582
 # Independent service diagnosis, still requiring real received PTR and TXT:
-python3 scripts/test-collie-p2p-android.py --out build/android-hardware \
+build/tools/test-collie-p2p-android --out build/android-hardware \
   --serial emulator-5580 --peer emulator-5582 --services-only --query-all
 ```
 
@@ -722,7 +733,7 @@ the watcher, and structured denial on the next program. It preserves the origina
 conversation and permissions and needs no location/runtime grants:
 
 ```sh
-python3 scripts/test-collie-revocation-android.py \
+build/tools/test-collie-revocation-android \
   --out build/android-hardware --serial emulator-5580
 ```
 
@@ -811,7 +822,7 @@ not advertise `android.hardware.wifi.aware`; unsupported results are not counted
 as radio proof. Wi-Fi Direct DNS-SD/TXT exchange also remains unresolved.
 
 ```sh
-python3 scripts/test-collie-aware-android.py \
+build/tools/test-collie-aware-android \
   --out build/android-hardware --serial emulator-5580
 ```
 
@@ -879,9 +890,8 @@ and revocation/reopen. It preserves the original conversation, grants and radio
 state. The shared native tests additionally exercise Bluetooth first-use denial
 and separate Bluetooth/Location checkpoints.
 
-The controlled peer fixture uses Google's `bumble[android]==0.0.236` stack
-through the SDK's local Netsim. It is a host-only test dependency and adds no
-Python or libraries to the APK. Outgoing secure and insecure RFCOMM each
+The host-only peer connects to the SDK's local Netsim controller and uses
+the HCI, L2CAP, SDP and RFCOMM protocols directly. Outgoing secure and insecure RFCOMM each
 transferred 32768 bytes in both directions. The VM and independent peer byte
 oracle validate the payload. Secure-mode verification also observes actual
 link encryption. A real empty read timeout closes the SDK stream and reaches
@@ -897,16 +907,15 @@ HID remain separate pending adapters. P2P DNS-SD/TXT and Aware radio gates remai
 open as documented above.
 
 ```sh
-python3 scripts/test-collie-bluetooth-android.py \
+build/tools/test-collie-bluetooth-android \
   --out build/android-hardware --serial emulator-5580
 # Read the running emulator's grpc.port from $XDG_RUNTIME_DIR/netsim.ini.
-# In a separate host virtual environment: pip install 'bumble[android]==0.0.236'
 # Start a fresh uniquely named peer for each --secure 0 / --secure 1 run:
-python scripts/fixtures/collie-bluetooth-peer.py \
+build/tools/collie-bluetooth-peer \
   --transport android-netsim:127.0.0.1:PORT,name=collie-test-UNIQUE \
   --out build/android-hardware/bluetooth-peer.json \
   --uuid ed079c58-e558-4256-b89b-69adadbfdf8c
-python3 scripts/test-collie-bluetooth-peer-android.py \
+build/tools/test-collie-bluetooth-peer-android \
   --out build/android-hardware --serial emulator-5580 \
   --peer-state build/android-hardware/bluetooth-peer.json --secure 1
 ```
@@ -959,7 +968,7 @@ The BLE debug APK is
 (**6,620,098 bytes**). Packaging checks passed with test fixtures excluded.
 
 On this exact debug build, **12 BLE transport checks passed**. A controlled
-host-only Bumble/Netsim peer emits an independently constructed raw packet
+host-only Netsim peer emits an independently constructed raw packet
 containing zero/high-bit service-data bytes; Flexscript checks the actual SDK
 scan payload. The peer separately parses Collie's actual outgoing UUID/data
 advertisement and verifies that its packets stop after close. Tests also cover
@@ -983,14 +992,13 @@ above remains a separate APK, not a claim about these current bytes.
 The Classic CI run `39959157664` timed out during dependency installation before
 compiler tests ran: Azure's package mirror spent over11 minutes fetching the
 61.2MB CJK font archive. CI now selects Ubuntu's main archive on mirrorlist-based
-runners, retaining all packages and checks. The replacement run `39962130928` passed on the BLE commit `d608635`, including the full .flexscript/compiler/application suite. The GATT additions below require their own CI run.
+runners, retaining all packages and checks. The replacement run `39962130928` passed on the BLE commit `d608635`, including the full flexscript/compiler/application suite. The GATT additions below require their own CI run.
 
 ```sh
-# Use a separate virtual environment with bumble[android]==0.0.236.
-python scripts/fixtures/collie-ble-peer.py \
+build/tools/collie-ble-peer \
   --transport android-netsim:127.0.0.1:PORT,name=collie-test-UNIQUE \
   --out build/android-ble/ble-peer.json
-python3 scripts/test-collie-ble-android.py \
+build/tools/test-collie-ble-android \
   --out build/android-ble --serial emulator-5580 \
   --peer-state build/android-ble/ble-peer.json
 ```
@@ -1065,7 +1073,7 @@ The GATT debug APK is
 (**6,636,482 bytes**). Packaging checks passed with debug fixtures excluded.
 On these exact debug bytes, **26 Android checks passed**:14 GATT client plus12
 scan/advertising regressions. The GATT peer is a controlled host-only
-Bumble/Netsim server, with no Python added to the APK. It independently verifies
+Netsim server. It independently verifies
 512-byte acknowledged/no-response writes, emits matching notifications and
 confirmed indications, serves binary descriptors and duplicate-UUID values,
 returns a real ATT authorization error8 and deliberately delays a read. Tests
@@ -1087,11 +1095,10 @@ periodic advertising and the rest of the hardware inventory also remain open.
 This client batch does not complete the BLE family or the overall objective.
 
 ```sh
-# Host-only venv dependency: bumble[android]==0.0.236.
-python scripts/fixtures/collie-gatt-peer.py \
+build/tools/collie-gatt-peer \
   --transport android-netsim:127.0.0.1:PORT,name=collie-test-UNIQUE \
   --out build/android-gatt/gatt-peer.json
-python3 scripts/test-collie-gatt-android.py \
+build/tools/test-collie-gatt-android \
   --out build/android-gatt --serial emulator-5580 \
   --peer-state build/android-gatt/gatt-peer.json
 ```
@@ -1177,7 +1184,7 @@ cancels it through another accessor call; server registration and client
 connection tests remain usable beyond their15-second connection/registration
 deadlines. Wi-Fi and cellular regressions cover other users of this handler.
 
-The independent server fixture uses a host-only Bumble client and localhost
+The independent server fixture uses a host-only Flexscript client and localhost
 Netsim. It discovers the Android advertisement from actual raw packets and
 uses real ATT requests to verify512-byte long reads before MTU negotiation,
 duplicate UUIDs, binary descriptors, prepared commit/cancel, invalid fragments,
@@ -1223,10 +1230,9 @@ advertising, Bluetooth HID and all other unfinished inventory families remain
 in scope. This server batch does not complete BLE or the hardware objective.
 
 ```sh
-python3 scripts/test-collie-gatt-server-android.py \
+build/tools/test-collie-gatt-server-android \
   --out build/android-gatt-server --serial emulator-5580 \
   --netsim-port PORT
-# Uses build/bluetooth-fixture-env/bin/python (bumble[android]==0.0.236).
 # The script owns its uniquely named local peer and cleans it up afterward.
 ```
 
@@ -1313,7 +1319,7 @@ control/interrupt channels,510-byte feature/output/input reports, explicit
 SET_REPORT acknowledgements, error handshakes, replay/invalid-argument checks,
 boot/report protocol changes, disconnect/reconnect with expired peer IDs,
 actual foreground cleanup and conversation/permission/pairing restoration.
-The tests use a controlled localhost Netsim/Bumble host and vendor reports;
+The tests use a controlled localhost Netsim host and vendor reports;
 no reports are injected into the user's desktop. Application values stay in
 Flexscript/DB between bounded VM batches. Runtime SCAN/ADVERTISE and Location
 remain denied throughout. Shared32 KiB codec/registry,12 native lazy-permission
@@ -1390,7 +1396,7 @@ requirements above stay open.
 
 The same current debug APK above passes **13 control/lifecycle groups** using
 `--scenario controls` on the owned API36 emulator. The existing localhost
-Bumble fixture supplies actual encrypted HID packets; the real Flexscript VM
+Flexscript fixture supplies actual encrypted HID packets; the real Flexscript VM
 owns request tokens, error handling and reopening. No production Java/guest
 runtime source, APK, dependency or Python file is added by this test extension.
 
@@ -1424,7 +1430,7 @@ fixture additionally checks that neither failed transaction returns report
 data. CI syntax-checks the two existing host fixture files.
 
 ```sh
-python3 scripts/test-collie-hid-android.py --out build/android-hid-controls \
+build/tools/test-collie-hid-android --out build/android-hid-controls \
   --serial emulator-5582 --netsim-port PORT --scenario controls
 # The default scenario retains the full original strict callback gate.
 ```
@@ -1587,10 +1593,10 @@ exited; no phone deployment or desktop worktree change is included.
 
 ```sh
 # Positive, explicitly host-initiated secured recovery.
-python3 scripts/test-collie-hid-android.py --out build/android-hid-lifecycle \
+build/tools/test-collie-hid-android --out build/android-hid-lifecycle \
   --serial emulator-5584 --netsim-port PORT --scenario lifecycle --host-reconnect
 # Separate strict Android-initiated reconnect; currently exits1 on this API35 fixture.
-python3 scripts/test-collie-hid-android.py --out build/android-hid-passive \
+build/tools/test-collie-hid-android --out build/android-hid-passive \
   --serial emulator-5584 --netsim-port PORT --scenario lifecycle
 ```
 
@@ -1605,8 +1611,7 @@ Primary contracts: [HID device API](https://developer.android.com/reference/andr
 and [Android16 HID transport constants](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/heads/android16-release/system/internal_include/bt_target.h).
 
 ```sh
-# Host-only fixture dependency: bumble[android]==0.0.236, excluded from the APK.
-python3 scripts/test-collie-hid-android.py \
+build/tools/test-collie-hid-android \
   --out build/android-hid --serial emulator-5580 --netsim-port PORT
 # Strict: remains nonzero if Android omits its public unplug callback.
 # hid-android-report.json records partial passes with ok=false and missing_gates.
@@ -1678,7 +1683,7 @@ build/test-collie-nfc
 build/flex-hardware run --interpret --fuel=10000000 tests/nfc.flex
 build/flex-hardware scripts/test-collie-hardware-reference.flex -o build/test-collie-hardware-reference
 build/test-collie-hardware-reference --out build/android-nfc
-python3 scripts/test-collie-nfc-android.py --out build/android-nfc \
+build/tools/test-collie-nfc-android --out build/android-nfc \
   --serial emulator-5580
 ```
 
@@ -1783,7 +1788,7 @@ substitute for those physical checks. The full hardware objective remains open,
 including the earlier separate strict HID missing-unplug-callback failure.
 
 ```sh
-python3 scripts/test-collie-input-android.py --out build/android-input \
+build/tools/test-collie-input-android --out build/android-input \
   --serial emulator-5580
 # gcc is used only for the emulator fixture; no C helper ships in the APK.
 ```
@@ -1869,10 +1874,10 @@ emulator evidence do not prove physical fingerprint/face/iris behavior, vendor
 confirmation UI, real lockout, Identity Check policy or older-SDK compatibility.
 
 ```sh
-python3 scripts/test-collie-biometrics-android.py --out build/android-biometrics \
+build/tools/test-collie-biometrics-android --out build/android-biometrics \
   --serial emulator-5580
 # Only for the separately owned, already enrolled test AVD:
-python3 scripts/test-collie-biometrics-android.py --out build/android-biometrics \
+build/tools/test-collie-biometrics-android --out build/android-biometrics \
   --serial emulator-5582 --enrolled --fixture-pin 135790
 ```
 
@@ -2073,10 +2078,10 @@ peer keeps measuring; no third physical device is claimed.
 build/flex-hardware tests/uwb.flex -o build/test-collie-uwb
 build/test-collie-uwb
 build/flex-hardware run --interpret --fuel=10000000 tests/uwb.flex
-python3 scripts/test-collie-uwb-android.py --out build/android-uwb \
+build/tools/test-collie-uwb-android --out build/android-uwb \
   --serial emulator-5580
 # Separately owned peer AVD, already unlocked and installed with the same APK:
-python3 scripts/test-collie-uwb-peer-android.py --out build/android-uwb \
+build/tools/test-collie-uwb-peer-android --out build/android-uwb \
   --serial emulator-5580 --peer-serial emulator-5582
 # Strict peer suite remains nonzero until its effective-interval gate passes.
 ```
@@ -2535,7 +2540,7 @@ actual camera/microphone and shared system-consent behavior. Every report guards
 the installed APK and restores original conversation/permission choices. NFC and
 OMAPI radio/applet flags remain unverified as in their original suites.
 
-Initial HCE .flexscript/compiler/application CI
+Initial HCE flexscript/compiler/application CI
 [40044700977](https://github.com/J45k4/flexscript/actions/runs/40044700977) passed
 for `7b4a8d2fbdb54dca49397677c08ff29d523dd696`. A verification follow-up strengthens
 the two older Android permission/VPN scripts: they previously recorded only the
@@ -2674,8 +2679,8 @@ accessibility, BLE extensions and privileged/vendor reporting remain open.
 Repeat the screen checks on an explicitly owned, unlocked headless emulator:
 
 ```sh
-python3 scripts/test-collie-screen-android.py --out build/android-projection --serial emulator-5582
-python3 scripts/test-collie-android-packaging.py --debug build/android-projection/collie.apk --release build/android-projection-release/collie.apk
+build/tools/test-collie-screen-android --out build/android-projection --serial emulator-5582
+build/tools/test-collie-android-packaging --debug build/android-projection/collie.apk --release build/android-projection-release/collie.apk
 ```
 
 The screen script uses the owned biometric emulator's public fixture PIN135790
@@ -2684,7 +2689,7 @@ Do not target a personal physical phone with that fixture. The emulator's
 reported success remains emulator evidence, not physical-device verification.
 
 
-MediaProjection .flexscript/compiler/application CI
+MediaProjection flexscript/compiler/application CI
 [40050271595](https://github.com/J45k4/flexscript/actions/runs/40050271595) passed
 for `2e4c022fa463071c025b51df06b9be28aa2a1991`; this is separate from all remaining
 screen/hardware/device gates.
@@ -2700,6 +2705,13 @@ No secure setting is written, service manually bound or Android approval
 manufactured by the application. The actual user must enable **Collie device
 control** in Android Settings and accept the system confirmation. Returning
 without enabling it resumes the original VM call as a remembered Collie denial.
+
+While a session is open, a native status bar above the Collie UI offers
+**Take control**. This closes all current Collie accessibility sessions and
+persists a pause on this phone. New session registration fails with
+`user_control` until the user chooses **Allow again**. An in-flight gesture
+may finish while the old session closes. Releasing the pause leaves the
+previous sessions closed and preserves the Android service setting.
 
 `accessibility_info` reports actual enabled-service membership, connection and
 SDK capabilities. `accessibility_open(mask,packages,notification_timeout_ms)`
@@ -2839,9 +2851,9 @@ Remaining accessibility requirements are open:
 Repeat on the explicitly owned, unlocked headless emulator:
 
 ```sh
-python3 scripts/build-collie-ui-probe.py --out build/android-accessibility --java-home /path/to/jdk17
-python3 scripts/test-collie-accessibility-android.py --out build/android-accessibility --serial emulator-5582
-python3 scripts/test-collie-android-packaging.py --debug build/android-accessibility/collie.apk --release build/android-accessibility-release/collie.apk
+build/tools/build-collie-ui-probe --out build/android-accessibility --java-home /path/to/jdk17
+build/tools/test-collie-accessibility-android --out build/android-accessibility --serial emulator-5582
+build/tools/test-collie-android-packaging --debug build/android-accessibility/collie.apk --release build/android-accessibility-release/collie.apk
 ```
 
 No phone deployment or physical accessibility proof is claimed. The complete
@@ -2952,17 +2964,16 @@ open; the lifecycle follow-up below addresses several of them:
       manager; no hidden-API substitute is exposed.
 - [ ] Older legacy/GATT lifecycle and physical gates listed above remain open.
 
-Repeat on the owned unlocked headless emulator, with host-only
-`bumble[android]==0.0.236`:
+On the owned unlocked headless emulator, run the following checks.
 
 ```sh
-python scripts/fixtures/collie-ble-sets-peer.py \
+build/tools/collie-ble-sets-peer \
   --transport android-netsim:127.0.0.1:PORT,name=collie-test-UNIQUE \
   --out build/android-ble-sets/peer-state.json
-python3 scripts/test-collie-ble-sets-android.py \
+build/tools/test-collie-ble-sets-android \
   --out build/android-ble-sets --serial emulator-5582 \
   --peer-state build/android-ble-sets/peer-state.json
-python3 scripts/test-collie-android-packaging.py \
+build/tools/test-collie-android-packaging \
   --debug build/android-ble-sets/collie.apk \
   --release build/android-ble-sets-release/collie.apk
 ```
@@ -3077,13 +3088,13 @@ regressions remain separate from physical RF and unverified inventory gates.
 Repeat on the owned, unlocked headless emulator:
 
 ```sh
-python scripts/fixtures/collie-ble-sets-peer.py \
+build/tools/collie-ble-sets-peer \
   --transport android-netsim:127.0.0.1:PORT,name=collie-test-UNIQUE \
   --out build/android-ble-lifecycle/peer-state.json
-python3 scripts/test-collie-ble-lifecycle-android.py \
+build/tools/test-collie-ble-lifecycle-android \
   --out build/android-ble-lifecycle --serial emulator-5582 \
   --peer-state build/android-ble-lifecycle/peer-state.json
-python3 scripts/test-collie-android-packaging.py \
+build/tools/test-collie-android-packaging \
   --debug build/android-ble-lifecycle/collie.apk \
   --release build/android-ble-lifecycle-release/collie.apk
 ```
@@ -3169,9 +3180,9 @@ Artifacts and regressions:
 Repeat with the owned unlocked headless emulator:
 
 ```sh
-python3 scripts/test-collie-hce-android.py \
+build/tools/test-collie-hce-android \
   --out build/android-hce-polling --serial emulator-5582
-python3 scripts/test-collie-android-packaging.py \
+build/tools/test-collie-android-packaging \
   --debug build/android-hce-polling/collie.apk \
   --release build/android-hce-polling-release/collie.apk
 ```
@@ -3308,13 +3319,13 @@ reports verify the installed APK before/after and match the digest above.
 Repeat with the owned unlocked headless emulator:
 
 ```sh
-python3 scripts/test-collie-hce-android.py \
+build/tools/test-collie-hce-android \
   --out build/android-hce-controls --serial emulator-5582 --controls
-python3 scripts/test-collie-hce-android.py \
+build/tools/test-collie-hce-android \
   --out build/android-hce-controls --serial emulator-5582
-python3 scripts/test-collie-nfc-android.py \
+build/tools/test-collie-nfc-android \
   --out build/android-hce-controls --serial emulator-5582
-python3 scripts/test-collie-android-packaging.py \
+build/tools/test-collie-android-packaging \
   --debug build/android-hce-controls/collie.apk \
   --release build/android-hce-controls-release/collie.apk
 ```
@@ -3419,10 +3430,10 @@ Verified checkpoint (headless Android36 emulator, no phone deployment):
   verifies its installed APK before and after execution.
 
 ```sh
-python3 scripts/test-collie-hardware-access-android.py \
+build/tools/test-collie-hardware-access-android \
   --out build/android-hardware-access --serial emulator-5582
-python3 scripts/test-collie-lazy-permissions.py --out build/android-hardware-access
-python3 scripts/test-collie-android-packaging.py \
+build/tools/test-collie-lazy-permissions --out build/android-hardware-access
+build/tools/test-collie-android-packaging \
   --debug build/android-hardware-access/collie.apk \
   --release build/android-hardware-access-release/collie.apk
 ```
@@ -3530,9 +3541,9 @@ Verification on one frozen Android36 headless-emulator APK:
   from nondebug; artifacts/signing keys/raw reports remain uncommitted.
 
 ```sh
-python3 scripts/test-collie-camera-android.py \
+build/tools/test-collie-camera-android \
   --out build/android-camera-physical --serial emulator-5582
-python3 scripts/test-collie-android-packaging.py \
+build/tools/test-collie-android-packaging \
   --debug build/android-camera-physical/collie.apk \
   --release build/android-camera-physical-release/collie.apk
 ```
@@ -3552,7 +3563,7 @@ unplug and the full inventory remain open. No phone deployment or merge is made.
 ### Browser CI transport follow-up
 
 Physical-camera commit `384e38e063f9bdca3e438b31891e1111d5a81fdf` passed
-.flexscript/compiler/bootstrap, Collie, ARM64 worker/VM and WebAssembly checks in
+flexscript/compiler/bootstrap, Collie, ARM64 worker/VM and WebAssembly checks in
 [CI40077145068](https://github.com/J45k4/flexscript/actions/runs/40077145068),
 but its installed-library/Monolith browser stage failed with only
 `Flexscript tool:` and no diagnostic. The unchanged CDP HTTP helper treated
@@ -5427,7 +5438,7 @@ it does not invent a stronger hardware memory-ordering contract.
 The platform CPU-read bridge is **4016 bytes** and links only Android's system
 `libandroid.so`. Full APK builds now require public NDK headers/link interfaces
 (`--ndk`, `ANDROID_NDK_HOME`, or SDK `ndk;27.3.13750724`). The freestanding
-.flexscript/compiler/VM, static ARM64 QEMU host and native-only CI require no NDK. No NDK or
+flexscript/compiler/VM, static ARM64 QEMU host and native-only CI require no NDK. No NDK or
 new language runtime is bundled. The JNI method accepts a Java HardwareBuffer,
 validates BLOB dimensions/copy bounds, locks/copies/unlocks with public APIs,
 and returns a bounded byte array; no native address is exposed to the VM.
@@ -5728,7 +5739,7 @@ Reproduce the separate provider with:
 build/flex-hardware scripts/build-collie-uwb-provider.flex -o build/uwb-provider-builder
 build/uwb-provider-builder --out build/uwb-provider --collie-out build/android-uwb-aosp/check2-debug --protocol build/android-uwb-aosp/check2-debug/dependencies/35/classes.jar
 # Install only on an owned emulator, then run each SDK separately:
-python3 scripts/test-collie-uwb-gms-android.py --out build/android-uwb-aosp/check2-debug --serial emulator-5582 --aosp
+build/tools/test-collie-uwb-gms-android --out build/android-uwb-aosp/check2-debug --serial emulator-5582 --aosp
 # Non-debug policy proof uses the same-certificate separate fixture instrumentation:
 adb -s emulator-5582 shell am instrument -w androidx.core.uwb.backend/.fixture.ReleaseUwbProbe
 ```
@@ -6141,7 +6152,7 @@ build/flex-hardware scripts/test-collie-document-provider-android.flex -o build/
 build/test-document-provider --self-test
 # --out contains the exact installed collie.apk; the fixture package is separate.
 build/test-document-provider --out build/document-check --serial emulator-5584 --fixture-apk build/document-provider/provider.apk
-python3 scripts/test-collie-documents-android.py --out build/document-check --serial emulator-5584
+build/tools/test-collie-documents-android --out build/document-check --serial emulator-5584
 ```
 
 Use a configured JDK supported by the Android build tools for the provider
@@ -6285,8 +6296,8 @@ The existing public Android listener binding now has actual incoming byte-I/O
 and accepted-child lifetime evidence. New test orchestration, the independent
 loopback byte oracle and the restricted VM program are all Flexscript. No new
 production Java, public operation, Python source/dependency or APK payload is
-introduced. The peer is the already installed `bumble-rfcomm-bridge` CLI from
-`bumble[android]==0.0.236`, connected only to the owned local Netsim controller.
+introduced. The current driver starts the bundled `collie-rfcomm-bridge`
+on the owned local Netsim controller.
 The host TCP endpoint is fixed to127.0.0.1; it is not a substitute Bluetooth socket.
 
 Each final case verifies:
@@ -6342,7 +6353,7 @@ Android grant flag, radio state and scan mode. Both owned headless emulators
 synchronize and exit successfully. Earlier failed attempts remain distinct.
 The SDK36 host source is archived before the SDK35-only cleanup selector/recovery
 changes; `source-hashes-sdk36.json` and `source-hashes-sdk35.json` pin their exact
-host executables/sources, common VM source/native oracle and .flexscript/compiler/bridge.
+host executables/sources, common VM source/native oracle and flexscript/compiler/bridge.
 
 All four cases use the same8468343-byte debug APK:
 `4ac2ca626a6481423ceea877dd5338361235eb3a762bf4b6805a871f93391a05`.
@@ -6362,13 +6373,14 @@ From the repository root, with an identically installed current debug APK copied
 into each fresh `--out` directory and the existing compatible peer CLI:
 
 ```sh
-build/flex-hardware scripts/fixtures/collie-rfcomm-probe.flex -o build/rfcomm-probe
-build/rfcomm-probe --self-test
-build/flex-hardware scripts/test-collie-bluetooth-incoming-android.flex -o build/rfcomm-incoming
-build/rfcomm-incoming --self-test
-# Read the currently owned emulator's grpc.port from $XDG_RUNTIME_DIR/netsim.ini.
-# Run once per listener mode0/1 in separate fresh directories.
-build/rfcomm-incoming --out build/incoming-case --serial emulator-5586 --bridge /path/to/existing/bumble-rfcomm-bridge --probe build/rfcomm-probe --netsim-port PORT --secure MODE --peer-authenticate 1 --peer-encrypt 1
+./build.sh tools
+build/tools/collie-rfcomm-probe --self-test
+build/tools/test-collie-bluetooth-incoming-android --self-test
+# Use grpc.port from the owned emulator's netsim.ini.
+# Run once per listener mode 0/1 in separate fresh directories.
+build/tools/test-collie-bluetooth-incoming-android \
+  --out build/incoming-case --serial emulator-5586 --netsim-port PORT \
+  --secure MODE --peer-authenticate 1 --peer-encrypt 1
 ```
 
 Pass `--peer-authenticate 1 --peer-encrypt 1` as separate argument/value pairs.

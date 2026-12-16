@@ -17,13 +17,13 @@ backend, or `FLEX_GUI_BACKEND=wayland` to require native Wayland explicitly.
 An explicit `SDL_VIDEODRIVER`/`SDL_VIDEO_DRIVER` also selects compatibility unless
 `FLEX_GUI_BACKEND` overrides it. A native initialization error is reported; it
 never silently changes rendering backend. See
-[the correctness acceptance report](../.flexscript/docs/sdl-migration-correctness-2026-10-27.md)
+[the correctness acceptance report](../flexscript/docs/sdl-migration-correctness-2026-10-27.md)
 for validation and platform limits.
 
 Build in this worktree using a full Flexscript compiler:
 
 ```sh
-flexscript .flexscript/compiler/main.flex -o build/flex-collie-desktop
+flexscript flexscript/compiler/main.flex -o build/flex-collie-desktop
 build/flex-collie-desktop desktop/build.flex -o build/build-collie-desktop
 build/build-collie-desktop --compiler build/flex-collie-desktop
 build/collie-desktop/collie
@@ -37,13 +37,14 @@ replacement is involved. The Flexscript build driver links the same shared
 Android engine and bounded broker; its native syscall ABI, native callbacks, platform services
 and application bootstrap change. Android sources are not modified by building.
 
-The desktop application and its build driver are Flexscript. Python and Pillow
-are not needed to build or run Collie. Native Wayland dependencies are
+Collie uses Flexscript for the app, container launcher, build drivers and tests.
+Build the test executables from the repository root with `./build.sh tools`. Native Wayland dependencies are
 libwayland-client/libwayland-egl/libwayland-cursor, EGL/OpenGL 3.3, xkbcommon,
 Fontconfig, FreeType and HarfBuzz, plus system sans/monospace fonts. SDL2 2.26+
 and SDL2_ttf are needed only for compatibility. Both paths use libpng16,
 libturbojpeg, libwebp (libwebpdemux for animated WebP) and OpenSSL 3
-libssl/libcrypto. A C compiler builds the existing small native broker.
+libssl/libcrypto. A C compiler and OpenSSL development headers build the native
+adapters, including the unprivileged sudo broker and askpass helper.
 Install `zenity` or `kdialog` for file selection. `ffmpeg` enables one-shot Linux
 V4L2 camera attachments; camera access remains subject to actual OS/device
 permissions. Missing dialogs, cameras and platform adapters return actionable
@@ -62,28 +63,232 @@ feeds all stream events back through the shared provider validator.
 build/collie-desktop/collie --data /path/to/private/collie --auth /path/to/auth.json
 ```
 
-The sidebar switches between **Chats**, **Files**, and **Git**. Chats has
-**Projects** and **Timeline** modes. Projects groups chats under
-collapsible project headings, with a chat count and a **+** to start a chat in
-that project. Timeline shows every project's chats and personal chats in saved
-activity order, with project labels and dates. Search covers all conversations
-and project names in either mode and reveals matching collapsed groups. The
-mode and collapsed groups survive chat switches and restart.
+The default view shows the main conversation. **Reply in thread** opens the
+selected message and its replies on the right, or full screen in a narrow pane.
+Use **Threads** to find recent replies. Escape or **×** returns to the main chat
+and restores its draft.
 
-Configure the external Flexscript SDK first with `./configure --sdk ../flexscript`.
+Open the workspace with **☰** or **Ctrl+B**. The sidebar contains **Threads**,
+**Files**, and **Git**. Pick a message under **Threads** to read its replies.
+Choose **Main chat** to return to the conversation. File panels keep their
+positions when you return to chat. Open a shell from **Apps → Terminal**.
+
+Use **Settings → Model & context → Chat history** or **Ctrl+K** to find
+older conversations in the project. Choosing one replaces the displayed
+conversation. Collie keeps each session's messages, thread drafts and
+permissions separate. On upgrade, a layout with several chat tabs reopens
+only the active chat. Other session files stay on disk.
+
+Run `./configure` from the repository root to verify the Flexscript SDK.
 The repository-level `./build.sh desktop` builds this target.
 Legacy compiler paths in the detailed examples can be replaced with `build/compiler`.
 
+## Script timing
+
+On Linux, open **Settings → Model & context → Script timing** or choose
+**Timing** on a running or paused script. **Per script** lets Astra choose
+the interval and action for each Flexscript call. Without a declaration the
+script pauses after 30 seconds.
+
+Choose **Pause**, **Stop** or **Ask Astra** to override script declarations
+in this chat. Enter a whole number of milliseconds or seconds, such as
+`750ms` or `5s`, and choose **Apply**. The range is 250 ms to 5 minutes.
+The override persists when you reopen the chat. Choose **Per script** to
+clear it. Changes during execution take effect at the next checkpoint.
+
+- **Pause** saves the program and shows the latest output. Choose **Resume**
+  to continue with a fresh interval or **Stop** to discard the saved program.
+  Collie saves the program's memory across restarts. A live connection to a
+  device or socket may need to be reopened after a restart.
+- **Stop** ends the script and the current reply. Earlier effects remain.
+- **Ask Astra** uses one additional model request at each interval. Astra
+  receives the program, its bounded output and progress, and conversation
+  context. The review has no tools and can only continue, pause or stop.
+  It requires **Model tools and workers** access. Missing access, an
+  unavailable model or an unclear reply leaves the script paused. After
+  eight automatic reviews, the next interval needs a manual resume.
+
+The clock counts running time, including device waits. Waiting for permission
+or a model reply does not count. A device operation or transaction can finish
+before a pause or stop takes effect. The 40-second watchdog still applies to
+each engine call. Collie saves checkpoints at safe points about every 10 seconds
+during longer intervals, without asking the model for another turn. VM memory,
+fuel, CPU and permission limits still apply. This setting covers main scripts
+in desktop chats and message threads. Workers keep their existing limits.
+
+See the [Flexscript timing syntax](../guest/README.md#script-timing-on-linux).
+
+## Apps and clocks
+
+Open **Apps** in the main chat to find **Alarms & Timers**, **Focus Timer**,
+**Quick Notes** and **Tally Counters**. Apps open to the right of the chat
+or fill the conversation area in a narrow window. Closing an app returns to
+your draft. Notes, counters and clocks are local to the desktop data folder.
+
+Send a complete English request in the main chat to start a clock immediately.
+For example, try **Set a timer for five minutes and ten seconds**, **Wake me
+at 7:30 AM**, `/timer 90s` or `/alarm 07:30`. A bare hour like **seven**
+needs AM or PM. Use local time for alarms and a duration between one second
+and 24 hours for timers. You can also enter **07:30** or **15 minutes** in
+**Apps → Alarms & Timers**. Use **All clocks** to cancel an alert or dismiss
+one that has fired. Closing its chat card leaves the clock running.
+
+Keep Collie running and the computer awake for timely alerts. Collie saves
+deadlines and shows overdue clocks after a restart. It uses the desktop
+notification service and the system sound theme when available.
+
+**Start a 25-minute focus session** or `/focus 25` opens an inline countdown.
+Expand it to see the dial, switch to a break or unpin it. Use a regular timer
+when you want an alert.
+
+## Administrator commands
+
+Ask Collie in a desktop chat to do something that needs sudo. The proposal shows
+the Linux account and host, the reason and the exact list of arguments. Review
+every argument, especially shell scripts and paths that could change before a
+command starts. **Approve once** authorizes just this invocation. **Deny** or
+Escape declines it. Every proposal needs a new decision, including identical
+commands and commands covered by a passwordless sudo rule. Auto-review cannot
+approve one.
+
+If sudo asks for a password, enter it in **Administrator approval** on the
+device where you approved. Never put it in a message, script or command argument.
+Collie passes it to sudo through a private askpass channel. The command itself
+has no interactive input. Its output can contain private information and is
+shared with the model and saved in the desktop chat.
+
+The [desktop guest API](../guest/README.md#administrator-commands-on-linux)
+accepts any absolute executable path with literal arguments. Collie starts
+`/usr/bin/sudo -k -A -u root --` with that argument list, an explicit environment
+and working directory `/`. System sudo rules still apply. The adapter needs
+Linux procfs, locked memory, and the matching `admin.so` and `collie-askpass`
+from the desktop package. Keep the installation outside writable agent projects.
+Restart Collie after upgrading either file.
+
+Only one proposal can be pending. Review expires after five minutes. A password
+challenge expires after 110 seconds and accepts one response of up to 255 UTF-8 bytes. A second factor,
+an interactive terminal or a password retry requires handling outside this flow.
+The execution timeout is two minutes. Cancelling a running process cannot undo
+changes. Check the machine before retrying an interrupted operation. Resuming a
+saved program never repeats an unresolved administrator command automatically.
+
+## Container desktop
+
+In the Linux main chat, open **Apps → Container desktop → Start desktop**.
+Then send a message such as “Open Firefox in this container and play Noisestorm’s
+Crab Rave on YouTube. Stay signed out and decline optional cookies.” The button
+**Draft a YouTube request** puts an editable example in an empty composer.
+
+- **Sound** plays the container’s own audio. Playback starts muted.
+- **Take control** cancels the current turn and blocks model input and screenshots.
+  Click the preview to use your mouse and keyboard. Typing supports printable
+  ASCII, common shortcuts and navigation keys. There is no host clipboard bridge.
+- **Give to Collie** returns control. Send a new message to continue.
+- **Stop**, closing the panel, leaving the chat or quitting Collie deletes the
+  container. Each session lasts up to one hour. Screenshots requested by the
+  model are sent with the next turn and remain in chat history. Avoid sensitive data.
+
+Each start creates a rootless Podman container with its own X11 display, Firefox
+profile and virtual audio output. There is no host display socket, home directory
+mount or published control port. The browser has network access through pasta.
+The model uses [Flexscript desktop controls](../guest/README.md#container-desktop-on-linux).
+The Linux host requires Podman with crun and pasta, plus `pacat` for sound.
+The packaged `container-device` and `container-start` run inside the image.
+Rebuild the local image once when upgrading from `:1`. The current launcher
+uses JWM and requires the `:2` image. Collie only runs a locally built image.
+
+```sh
+podman build -t localhost/collie-youtube-demo:2 -f examples/linux-desktop/Containerfile examples/linux-desktop
+```
+
+For an offline check with a temporary chat, run
+`build/tools/test-collie-container --audio`. It uses a local Firefox page
+and a second isolated audio sink. No account or physical audio device is needed.
+
+## Live streams
+
+The optional `collie-stream` worker publishes or receives WebRTC video and audio.
+[Set up Streams](../docs/streams.md) to watch a window, monitor, webcam or RTSP
+camera in the chat's side panel. Capture starts only for subscribed tracks.
+The worker uses a bounded anonymous frame buffer. Playback alone sends no media
+to the model. **Attach 5s** saves an explicit sample in the current workspace
+and puts it in the composer. Open it to review the sampled frames or listen
+locally. You can also use **+ → Files** for an existing recording. See
+[media sharing and limits](../docs/streams.md#ask-collie-about-a-clip) and the
+[restricted Linux desktop demo](../examples/linux-desktop/README.md).
+
+## Phone approvals
+
+Phone access is optional and disabled by default. Keep the Linux desktop app
+running on the computer that will execute commands. Use the same Collie version
+on Android. The phone can inspect and answer a pending approval. This connection
+does not provide remote chat or a shell.
+
+1. On the computer, choose a **new private directory outside the workspace**.
+   The packaged `collie-pair` tool uses the OpenSSL command-line tools. Run one
+   of the following options as your regular Linux user.
+
+   **SSH tunnel** — create a loopback profile and forward port 48743 in your
+   existing SSH client on the phone.
+
+   ```sh
+   build/collie-desktop/collie-pair "$HOME/.collie-approvals"
+   ```
+
+   For an SSH client with a command line, run this on the phone and keep it open.
+
+   ```sh
+   ssh -N -L 127.0.0.1:48743:127.0.0.1:48743 user@desktop
+   ```
+
+   **Tailscale** — connect both devices to your tailnet. Use the desktop's
+   Tailscale IPv4 address on `tailscale0` and allow only the intended phone
+   to reach this port in your tailnet policy.
+
+   ```sh
+   build/collie-desktop/collie-pair "$HOME/.collie-approvals" "$(tailscale ip -4)"
+   ```
+
+2. Start the desktop with this profile. If another Collie instance already has
+   the same data directory open, close it first.
+
+   ```sh
+   build/collie-desktop/collie --approvals "$HOME/.collie-approvals"
+   ```
+
+3. Transfer **only** `$HOME/.collie-approvals/phone.collie` privately to your
+   phone. In Android Collie, open **⋮ → Desktop approvals → Choose pairing file**.
+   Import only a file you created on the intended desktop. Delete the transfer
+   copies on both devices after import. Keep the desktop profile and its other
+   files private. Anyone holding a copy of the pairing file can decide requests
+   while this profile is enabled.
+
+4. With Collie open on the phone, tap the **Review** banner when it appears or
+   open **Desktop approvals** directly. Check the machine, reason and arguments
+   before approving. You can return to chat while waiting for the next request.
+   There are no background notifications.
+
+The pairing file contains the endpoint, the desktop certificate fingerprint and
+a random client key. The Android app checks the pinned TLS certificate before
+sending the key or a password. It encrypts the saved pairing with Android
+Keystore. The sudo password is separate from the pairing and is never saved.
+
+If the phone is lost or the pairing file is exposed, close the desktop and
+restart it without `--approvals` to revoke access. To re-enable access, make
+a fresh profile in another directory and import it on the trusted phone.
+**Forget desktop** deletes the local phone pairing only. Repeat pairing after
+the one-year certificate expires.
+
 ## Dockable workspace
 
-Chat, file editors, Git diffs and terminals share a workspace with tabs and nested
-horizontal/vertical splits. Drag a tab onto another panel: its centre joins the
-tab group, and its left/right/top/bottom edges create a split. The highlighted
+Chat, file editors and Git diffs share a workspace with tabs and nested
+horizontal and vertical splits. Drag a tab onto the centre of another panel
+to join its tab group or onto an edge to create a split. The highlighted
 drop region previews the result. Drag a divider to resize either direction. A
 wider grab area, a highlighted divider and a resize cursor help you find it.
 Click a divider and use the arrow keys for smaller adjustments. The **⋯** menu offers Move left/right/above/below, Join another
-tab group, and Reset layout. Moving a panel preserves its buffer and terminal
-process. Reset layout joins the existing panels without discarding their data.
+tab group, and Reset layout. Moving a panel preserves its buffer. Reset layout
+joins the existing panels without discarding their data.
 
 **Files** browses the selected project folder, expands directories, and opens
 UTF-8 files up to 256 KiB. Editors have line numbers, syntax colours, indentation,
@@ -97,41 +302,53 @@ preserves its executable permissions. A failed save keeps the buffer open.
 Choosing a change opens a read-only diff tab. Refresh reloads the file tree and
 Git status. These controls do not stage, commit or push changes.
 
-**Ctrl+J** opens or hides the terminal. A new terminal starts below the workspace
-in the project folder, using `$SHELL` (falling back to `/bin/sh`) and a real Linux
-PTY. The terminal supports colours, cursor movement, scrollback, alternate-screen
-applications, Unicode, paste, resize, and Ctrl+C for interrupting foreground jobs.
-The **+** opens another terminal tab. Hiding keeps the shell and jobs alive;
-closing a terminal tab or exiting Collie closes that terminal session. The VT
-implementation is bounded and does not implement every xterm extension.
-
-Selecting a conversation in the sidebar opens a chat panel, or focuses its
-existing panel. **Ctrl+N** opens another new chat. Each chat has its own draft,
-messages, model, permissions and response stream; several replies can run at
-once. Chat tabs can be moved, docked, resized and closed like other panels.
-Closing a chat panel lets its response finish in the background; opening that
-conversation again restores its result. Up to eight chats can be open.
+For the previous multi-chat workspace, launch with `--multi-chat`. In that
+mode, the **Chats** sidebar groups conversations by project or lists them by
+recent activity. Selecting one opens or focuses its panel. **Ctrl+N** opens
+another chat. Up to eight chat panels can run independently. Closing one
+lets its response finish in the background.
 
 The desktop layout, open files, unsaved contents, and bounded editor history are
 saved in `DATA/workspaces/desktop.json`. The first run imports the previous
 project/personal layout while keeping its original file. Each conversation saves
-its own draft and history in its session directory. Files and terminals retain
-their original folder when another chat becomes active. Terminal processes last
-for the current Collie run; restoring a terminal panel starts a fresh shell when
-displayed. Up to 24 panels, six split levels, and eight live terminals are supported.
+its own draft and history in its session directory. Files retain their original
+folder when another chat becomes active. The workspace supports up to 24 panels
+and six split levels.
 
 Below 680 pixels of workspace width, the saved splits are displayed as a single
 tab group. Expanding the window restores the splits. Narrow windows expose Files
 and Git through the workspace toolbar and a dismissible sidebar drawer.
 
+## Terminal app
+
+Open **Apps → Terminal** or press **Ctrl+J**. The app appears beside the
+workspace, or fills a narrow window. It opens a local shell in the selected
+project folder using `$SHELL` (falling back to `/bin/sh`) and a Linux PTY.
+For a separate Linux desktop with its own browser, use **Apps → Container
+desktop**.
+
+Choose **+ New** to start another shell. Use the shell selector to switch
+between up to eight sessions. **×** or **Ctrl+J** hides the app and keeps
+your jobs running. Reopening it brings back a shell for the current project.
+To stop a shell and its jobs, choose **End shell** and confirm. Use **Close**
+to dismiss a shell that already exited.
+
+Quitting Collie ends these sessions. Shells and their output stay out of chat
+history and saved layouts. When Collie opens an older layout it removes the
+old terminal tabs and keeps your file edits and chat panels.
+
+The terminal supports colours, cursor movement, scrollback, alternate-screen
+applications, Unicode, paste, resize, and Ctrl+C to interrupt foreground jobs.
+It implements a subset of the xterm control sequences.
+
 Run the native workspace integration checks headlessly after building:
 
 ```sh
-python3 scripts/test-collie-workspace.py --out build/collie-desktop
-python3 scripts/test-collie-docking.py --out build/collie-desktop
-python3 scripts/test-collie-multichat.py --out build/collie-desktop
+build/tools/test-collie-workspace --out build/collie-desktop
+build/tools/test-collie-docking --out build/collie-desktop
+build/tools/test-collie-multichat --out build/collie-desktop
 # Use the same checks on an explicitly selected private headless Wayland display:
-# python3 scripts/test-collie-multichat.py --wayland-session PATH/TO/session.json
+# build/tools/test-collie-multichat --wayland-session PATH/TO/session.json
 ```
 
 The checks replay normalized GUI pointer/key/text events, project file writes,
@@ -141,22 +358,24 @@ The docking checks compare live native widgets with a fresh declarative tree
 after repeated edge moves, joins, nested splits and reset, including promotion
 of an existing panel out of a removed outer split.
 
-The top speech-bubble icon starts a **New chat** in the current project. The adjacent
-**New project** icon, or the **+** beside the Projects heading, opens a host
-folder chooser. The folder name becomes the project name. Use the project groups
-or Timeline to open a conversation, and each group's **+** to start a chat there.
-When the sidebar is hidden, the header's project button opens a project picker.
-Choosing an existing project there opens its latest conversation. Adding a project starts a
-separate conversation and leaves existing conversation files in place. Personal
-chats keep their own private files.
+Select **Personal** or the project name at the bottom of **Threads** to
+choose a project. **Choose folder…** adds a project named after the folder.
+Choosing an existing project opens its latest conversation. Each project
+keeps its own files and history.
 
 The gear opens a dedicated **Settings** page with **Model & context**,
 **Permissions**, and **Account** navigation. Wide windows use a navigation
 column; narrow windows use tabs. Workspace permissions apply to the current
-conversation and its workers. Model selection returns to Settings when opened
-there, and login import leaves the Account section open. Back or Escape returns
+conversation and its workers. **Model & context** shows the fixed model and
+lets you compact the conversation. Login import leaves the Account section open. Back or Escape returns
 to the conversation with its draft intact. The sidebar footer contains Workers
 and the settings gear.
+
+If ChatGPT rejects a login, choose **Sign in again** in the notice or under
+the failed message. Finish sign-in in your browser. Refreshing the selected
+account returns you to the same chat or thread and preserves your draft.
+Choose **Retry message** to request the missing reply. This action is available
+only for the last message when no tools or partial replies intervened.
 
 Account lists saved OpenAI logins by name, email and plan when available. Choose
 **Add OpenAI account…** to start browser sign-in through the installed Codex CLI.
@@ -185,13 +404,19 @@ and [official authentication documentation](https://learn.chatgpt.com/docs/auth)
 The CLI also supports API keys and enterprise access tokens; Collie's current
 Codex transport uses the browser and device-code ChatGPT login methods.
 
-The existing login migrates automatically into private storage, without changing
-its original file. Credentials are saved with mode 0600 under `accounts/` in
-Collie's data folder; `accounts.json` stores the registry and selection. A matching
-refresh in the original Codex file updates that account's private copy. Signing
-into a different account in Codex does not silently change Collie's selection.
-There is no automatic fallback to another account if the selected login is
-missing or rejected. An explicit `--auth` selects that supplied login.
+Collie checks `~/.codex/auth.json` at startup, when you open Account and
+before model requests. If `CODEX_HOME` is set, it checks that directory
+instead. With no saved accounts, the first available Codex login becomes
+the selected account. If you have already signed in through Collie, a newer
+Codex login for the same user and account can refresh the saved credentials.
+Expired files and other identities cannot replace a working login. After a
+refresh, choose **Retry message** to resend an eligible failed message.
+Collie does not resend it automatically.
+
+Collie leaves the original files unchanged and stores private copies with mode
+0600 under `accounts/` in its data folder. `accounts.json` stores the registry
+and selection. An explicit `--auth` selects the supplied login and disables
+automatic Codex discovery for that run.
 
 Opening Account refreshes display details. Credentials stay in the host, and
 account metadata stays out of saved conversation history and guest inputs.
@@ -216,7 +441,7 @@ relevant display settings, selected GUI backend and video driver.
 
 The desktop UI supports streaming replies and public thinking summaries,
 collapsible source/results, text selection and clipboard, multiline Unicode
-editing, searchable/paged conversations, new/open/resume, model selection,
+editing, searchable chat history, message threads,
 manual/automatic compaction, per-conversation Ask/Allow/Deny, progress and model
 feedback, durable workers and journals, named VM state, cross-chat recall, file
 and image attachments, image previews with zoom/pan, and text previews. Enter
@@ -240,14 +465,13 @@ workspace permissions. Conversations are ordered by saved message activity;
 opening or reading one, editing a draft, and saving settings keep its position.
 Vertical scrollbars widen when the pointer approaches the edge. Drag the thumb
 to scroll directly, or click the track to page up/down.
-The sidebar chat list has its own visible scrollbar at the panel's right edge;
-dragging it scrolls only the list while search, mode controls and tools stay fixed.
+The sidebar scrolls independently while the mode controls and tools stay fixed.
 Drag the divider at the sidebar's right edge to resize it. Its width is saved
 across conversations and restarts. The sidebar stays between 220 and 520 pixels,
 and shrinks temporarily on smaller windows to leave at least 520 pixels for the
 main pane; the preferred width returns when the window is widened.
 When the divider has keyboard focus, Left/Right adjusts the width in 16-pixel steps.
-Clicking a sidebar conversation paints its selected highlight before processing
+In `--multi-chat` mode, clicking a sidebar conversation paints its highlight before processing
 message Markdown or loading engine state. The title and a loading pane follow;
 the selected conversation's messages and draft appear when ready. Rapid clicks
 keep the latest selection, and completed older loads cannot replace it.
@@ -270,18 +494,16 @@ or the current personal conversation's `files` folder, stored under
 `~/.local/share/collie/sessions/SESSION/files`). Merely displaying a message never
 opens a link. Raw HTML is displayed as text. Pipe tables are bounded to 16 columns and 256
 rows per table.
-The model button opens a searchable picker for GPT-6.1 Sol (`gpt-6.1-sol`) and
-GPT-6 Astra (`gpt-6-astra`). Search by name or ID, then click a result or press
-Enter. The choice is saved for new replies. Settings dialogs provide automatic
-field focus and Tab navigation restricted to the dialog.
+All conversations, threads, and workers use **GPT-6.3 Astra · Persistent**.
+Older saved model choices are ignored. Press Ctrl+, to see the model and
+manage context in Settings. Stop ends the current run.
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+N | New conversation |
-| Ctrl+K | Search conversations |
-| Ctrl+B | Toggle sidebar or open compact conversation navigation |
+| Ctrl+K | Search chat history |
+| Ctrl+B | Toggle the workspace sidebar |
 | Ctrl+O | Attach a file |
-| Ctrl+, | Choose a model |
+| Ctrl+, | Open Settings |
 | Ctrl+L | Focus the composer |
 | Ctrl+Q | Quit and save |
 | Escape | Close the current panel or return to the composer |
@@ -295,10 +517,10 @@ its current executable. Close and reopen Collie to load a rebuilt desktop UI.
 
 The native Flexscript UI owns presentation; a separate compiled Flexscript
 service owns OS lifecycle, TLS, file choosers and platform adapters. HTTPS uses
-the native [Flexscript HTTP library](../.flexscript/libs/http/README.md) with verified
+the native [Flexscript HTTP library](../flexscript/libs/http/README.md) with verified
 OpenSSL TLS, incremental streaming, bounded responses, deadlines and cancellation.
 There is no curl executable or libcurl dependency. The native
-[Flexscript image library](../.flexscript/libs/image/README.md) owns PNG/JPEG/WebP
+[Flexscript image library](../flexscript/libs/image/README.md) owns PNG/JPEG/WebP
 decoding adapters, EXIF orientation, alpha-correct resizing and JPEG snapshots,
 without GDK Pixbuf or Pillow. Codec libraries remain runtime dependencies.
 Snapshots fit within 1536 pixels and 512 KiB, trying JPEG quality 85, 70 and 50.
@@ -348,12 +570,12 @@ The initial provider is `codex`, using
 `https://chatgpt.com/backend-api/codex/images/generations`, verified against the
 installed Codex client and a live request. This is a Codex backend endpoint,
 whose contract can change independently of the public OpenAI API. It uses the
-Codex server's default image model; it does not use the selected chat model.
+Codex server's default image model independently of the chat model.
 Private `settings.json` can set `image_provider` (default `codex`),
 `image_size` (default `1024x1024`), `image_quality` (default `auto`),
 `image_background` (default `auto`) and optionally `image_model`.
 
-`imagegen.py` isolates provider transport from VM and file handling. Future
+[`host/imagegen.flex`](host/imagegen.flex) isolates provider transport from VM and file handling. Future
 adapters register through `ImageGenerators.register(name, provider)` and implement
 `generate(prompt, options, task, transport, request_id)`, returning PNG bytes.
 Only the Codex adapter receives Codex credentials; another provider must supply
@@ -381,30 +603,39 @@ as Linux support merely because its permission is allowed.
 
 ## Headless checks
 
+Run `build/tools/test-collie-admin --out build/collie-desktop` with a JDK,
+OpenSSL, and loopback networking available. It exercises the real desktop UI and
+Android transport against a fake sudo process. The production broker disables
+privileged operations for headless, fixture and event replay runs.
+
 ```sh
-build/flex-collie-desktop scripts/test-collie-core.flex -o build/test-collie-core
-build/flex-collie-desktop scripts/test-collie-thinking.flex -o build/test-collie-thinking
-python3 .flexscript/scripts/test-native-callback.py --compiler build/flex-collie-desktop
-python3 scripts/test-collie-desktop-launch.py --out build/collie-desktop
-python3 scripts/test-collie-desktop-layout.py --out build/collie-desktop
-build/test-collie-core --desktop --out build/collie-desktop
+./build.sh tools
+build/tools/test-collie-desktop --out build/collie-desktop
+build/tools/test-collie-desktop-launch --out build/collie-desktop
+build/tools/test-collie-desktop-layout --out build/collie-desktop
+build/tools/test-collie-threads-desktop --out build/collie-desktop
+build/tools/test-collie-account --out build/collie-desktop
+build/tools/test-collie-login --out build/collie-desktop
+build/tools/test-collie-relogin --out build/collie-desktop
+build/tools/test-collie-imagegen --out build/collie-desktop
+build/tools/test-collie-core --desktop --out build/collie-desktop
 build/tools/test-collie-signals --desktop --out build/collie-desktop
 build/tools/test-collie-workers --desktop --out build/collie-desktop
 build/tools/test-collie-lazy-permissions --desktop --out build/collie-desktop
 build/tools/test-collie-recall --desktop --out build/collie-desktop
-build/test-collie-thinking --desktop --out build/collie-desktop
-python3 scripts/test-collie-native.py --out build/collie-desktop --compiler build/flex-collie-desktop
-python3 scripts/test-collie-native-platform.py --out build/collie-desktop --compiler build/flex-collie-desktop
-python3 scripts/test-collie-no-python.py --out build/collie-desktop --compiler build/flex-collie-desktop
+build/tools/test-collie-thinking --desktop --out build/collie-desktop
+build/tools/test-collie-native --out build/collie-desktop --compiler build/compiler
+build/tools/test-collie-native-platform --out build/collie-desktop --compiler build/compiler
+build/tools/test-collie-standalone --out build/collie-desktop --compiler build/compiler
 ```
 
 The desktop suite uses fixture model responses and real native VM/database/
 checkpoint processes. It unsets DISPLAY/WAYLAND_DISPLAY, uses SDL's dummy video
 driver, disables camera/dialog access, and captures actual rendered chat and
 permissions PNGs under `build/collie-desktop/`. It needs private local socket IPC
-and local fixture servers. Python is used only by the test harnesses; the app
-processes are compiled Flexscript. The previous Python host lives exclusively
-in `tests/collie/reference_host/` as a behavior reference. The native binary accepts `--hidden --frames N --width W
+and local fixture servers. The login tests use synthetic accounts and the
+loopback callback port 1455. Run them sequentially. The tests drive the
+compiled service and its native adapters. The desktop executable accepts `--hidden --frames N --width W
 --height H --capture FILE.rgba --dump-state FILE.json` for bounded headless
 checks. `--events FILE.json` supplies timed shared UI requests for deterministic
 end-to-end tests. Ordinary startup does not print the conversation to stdout.
@@ -421,9 +652,29 @@ The presentation binary opts into `--native-literals shared`; GUI literals are
 immutable metadata, while engine/guest and ordinary compiler builds retain
 writable literal storage.
 
-`FLEX_COMPILER=build/flex python3 .flexscript/scripts/test-ui-desktop-profile.py` compares
-portable and specialized patch traces, property order/types, escaping and
-native/interpreter/JIT output.
+The private compositor tests use the stock UI and a separate headless Sway
+session. They require a GPU render node, Sway, D-Bus, Fcitx5 with Pinyin,
+wtype and the Wayland development libraries. Install grim for compositor
+screenshots. From the repository root run
+
+```sh
+./build.sh tools
+export FLEXSCRIPT_LIB="$PWD/flexscript/libs"
+build/tools/build-ui-benchmark --compiler build/compiler --out build/migration
+build/compiler flexscript/tests/ui/wayland-ime.flex -o build/wayland-ime
+build/compiler flexscript/tests/ui/wayland-wait.flex -o build/wayland-wait
+build/compiler flexscript/tests/ui/idle-focus.flex -o build/idle-focus
+build/tools/test-wayland-ime-session --binary build/wayland-ime \
+  --collie build/collie-desktop/collie --wait-fixture build/wayland-wait \
+  --benchmark build/migration/ui-benchmark --benchmark-feedback \
+  --paired-benchmark build/migration/ui-benchmark --idle-focus build/idle-focus
+```
+
+Add `--paired-performance` for seven paired runs of each primary workload.
+The shorter presentation checks establish correctness only. The optional
+`--typing-protocol-trace build/migration/ui-benchmark` records synthetic
+text input on this disposable display. The harness stops the compositor
+and removes its runtime directory on exit.
 
 ### Chat-switch responsiveness checks
 
@@ -436,7 +687,7 @@ frame arena. Workspace modal/focus guards use scalar state instead of reparsing
 all open chats for every platform event.
 
 ```sh
-python3 scripts/test-collie-chat-switch.py --package build/collie-desktop --out build/chat-switch-check
+build/tools/test-collie-chat-switch --package build/collie-desktop --out build/chat-switch-check
 ```
 
 The test sends 120 rapid tab requests followed immediately by typing, checks the
@@ -445,3 +696,15 @@ render. Add `--session PRIVATE_SESSION.json` for an already isolated Wayland
 session. Its time bound is a liveness regression, not physical input latency.
 `COLLIE_TRACE_UI=1` enables opt-in reducer/apply/serialization/effect timings,
 queue byte counts and service command timings on stderr, without message text.
+
+### Idle service memory
+
+The desktop service keeps the shared field list in its chat state and skips
+idle chats unless a scheduler update is pending. Every 32 polls it checks
+arena growth, even if the UI has sent no commands. More than 8 MiB of growth
+since the last compaction triggers another compaction.
+
+`build/tools/test-collie-native` opens six synthetic chats in the same service
+mode as the desktop app. It measures anonymous memory plus swap while idle,
+then verifies that the service responds to a command. This check covers the
+service process independently of the renderer.

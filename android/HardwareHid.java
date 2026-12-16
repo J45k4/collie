@@ -48,6 +48,10 @@ final class HardwareHid {
         final VmHardware.Context context;final Context app;final BluetoothAdapter adapter;final BluetoothHidDeviceAppSdpSettings sdp;final BluetoothHidDeviceAppQosSettings incoming,outgoing;final int timeout;
         final BluetoothProfile.ServiceListener listener;final BluetoothHidDevice.Callback callback;final BroadcastReceiver radio;
         final LinkedHashMap<String,Peer> peers=new LinkedHashMap<>();final LinkedHashMap<String,Request> requests=new LinkedHashMap<>();
+        // Android can dispatch DISCONNECTED before onVirtualCableUnplug.
+        // Keep only the identity for the following notification. No former
+        // peer or pending request stays usable after the disconnect.
+        String disconnectedAddress,disconnectedId;
         BluetoothHidDevice proxy;boolean watching,registrationSent,retiring,teardownConfirmed;String state="pending";JSONObject lastResult;
         final Runnable deadline=()->{synchronized(Endpoint.this){if(state.equals("pending")||state.equals("registering"))fail("timeout","Android did not register the HID application before its deadline.");}};
         final Runnable retireDeadline=()->{synchronized(Endpoint.this){if(retiring&&!teardownConfirmed){event("cleanup_unconfirmed","message","Android did not confirm HID unregistration; a new Collie HID registration remains blocked until confirmation or app restart.");closeProxy();}}};
@@ -62,7 +66,7 @@ final class HardwareHid {
                 public void onSetReport(BluetoothDevice device,byte type,byte id,byte[] bytes){request(device,"set_report",type&255,id&255,0,snapshot(bytes));}
                 public void onInterruptData(BluetoothDevice device,byte id,byte[] bytes){interrupt(device,id&255,snapshot(bytes));}
                 public void onSetProtocol(BluetoothDevice device,byte protocol){protocol(device,protocol&255);}
-                public void onVirtualCableUnplug(BluetoothDevice device){synchronized(Endpoint.this){if(closed||retiring)return;Peer peer=device==null?null:peers.get(device.getAddress());event("virtual_cable_unplug","peer",peer==null?JSONObject.NULL:peer.id,"address",device==null?JSONObject.NULL:device.getAddress());}}
+                public void onVirtualCableUnplug(BluetoothDevice device){unplug(device);}
             };
         }
         byte[] snapshot(byte[] bytes){return bytes==null?null:Arrays.copyOf(bytes,Math.min(bytes.length,513));}
@@ -91,7 +95,7 @@ final class HardwareHid {
         void finishRetire(){HardwareSensors.events().removeCallbacks(retireDeadline);registrationSent=false;teardownConfirmed=true;closeProxy();relinquish(this);}
         void retire(){
             if(retiring)return;retiring=true;HardwareSensors.events().removeCallbacks(deadline);
-            for(Peer peer:peers.values())if(peer.deadline!=null)HardwareSensors.events().removeCallbacks(peer.deadline);for(Request r:requests.values())HardwareSensors.events().removeCallbacks(r.deadline);peers.clear();requests.clear();
+            for(Peer peer:peers.values())if(peer.deadline!=null)HardwareSensors.events().removeCallbacks(peer.deadline);for(Request r:requests.values())HardwareSensors.events().removeCallbacks(r.deadline);peers.clear();requests.clear();disconnectedAddress=disconnectedId=null;
             if(watching){watching=false;try{app.unregisterReceiver(radio);}catch(RuntimeException ignored){}}
             if(proxy!=null&&registrationSent){HardwareSensors.events().postDelayed(retireDeadline,10000);try{proxy.unregisterApp();}catch(RuntimeException ignored){}return;}
             finishRetire();
@@ -108,12 +112,36 @@ final class HardwareHid {
             try{if(!proxy.connect(device)){peers.remove(device.getAddress());HardwareSensors.events().removeCallbacks(value.deadline);throw new VmHardware.Failure("platform_error","Android refused the HID connection command.");}return value.id;}catch(VmHardware.Failure error){throw error;}catch(RuntimeException error){fail("platform_error",MainActivity.safe(error));throw error;}
         }
         void arm(Peer value){if(value.deadline!=null)HardwareSensors.events().removeCallbacks(value.deadline);value.deadline=()->{synchronized(Endpoint.this){if(peers.get(value.sdk.getAddress())==value&&(value.state==BluetoothProfile.STATE_CONNECTING||value.state==BluetoothProfile.STATE_DISCONNECTING))fail("timeout","Android HID connection state did not complete before its deadline.");}};HardwareSensors.events().postDelayed(value.deadline,timeout);}
+        synchronized void unplug(BluetoothDevice device){
+            if(closed||retiring||!state.equals("registered"))return;
+            String address=device==null?null:device.getAddress();
+            Peer active=peers.get(address);
+            String id=active==null?null:active.id;
+            if(address!=null&&address.equals(disconnectedAddress)){
+                id=disconnectedId;
+                disconnectedAddress=disconnectedId=null;
+            }
+            event("virtual_cable_unplug","peer",id==null?JSONObject.NULL:id,
+                    "address",address==null?JSONObject.NULL:address);
+        }
         synchronized void connection(BluetoothDevice device,int next){
             if(closed||retiring||!state.equals("registered"))return;if(device==null){fail("callback_mismatch","Android omitted the HID callback peer.");return;}Peer value=peers.get(device.getAddress());
-            if(next==BluetoothProfile.STATE_DISCONNECTED){if(value==null)return;if(value.deadline!=null)HardwareSensors.events().removeCallbacks(value.deadline);peers.remove(device.getAddress());for(Request r:new ArrayList<>(requests.values()))if(r.peer==value){HardwareSensors.events().removeCallbacks(r.deadline);requests.remove(r.token);}event("disconnected","peer",value.id,"address",device.getAddress(),"state",next);return;}
+            if(next==BluetoothProfile.STATE_DISCONNECTED){
+                if(value==null)return;
+                if(value.deadline!=null)HardwareSensors.events().removeCallbacks(value.deadline);
+                peers.remove(device.getAddress());
+                for(Request r:new ArrayList<>(requests.values()))if(r.peer==value){
+                    HardwareSensors.events().removeCallbacks(r.deadline);
+                    requests.remove(r.token);
+                }
+                disconnectedAddress=device.getAddress();
+                disconnectedId=value.id;
+                event("disconnected","peer",value.id,"address",disconnectedAddress,"state",next);
+                return;
+            }
             if(next!=BluetoothProfile.STATE_CONNECTING&&next!=BluetoothProfile.STATE_CONNECTED&&next!=BluetoothProfile.STATE_DISCONNECTING){fail("callback_failed","Android reported an invalid HID connection state.");return;}
             if(value==null){if(peers.size()>=8){fail("resource_limit","Android reported more than eight HID peers.");return;}value=new Peer(device,next);peers.put(device.getAddress(),value);}value.state=next;
-            if(next==BluetoothProfile.STATE_CONNECTED){if(value.deadline!=null)HardwareSensors.events().removeCallbacks(value.deadline);value.deadline=null;}else arm(value);
+            if(next==BluetoothProfile.STATE_CONNECTED){disconnectedAddress=disconnectedId=null;if(value.deadline!=null)HardwareSensors.events().removeCallbacks(value.deadline);value.deadline=null;}else arm(value);
             event(next==BluetoothProfile.STATE_CONNECTED?"connected":"connection_state","peer",value.id,"address",device.getAddress(),"state",next);
         }
         synchronized Object peers(int offset,int limit)throws Exception{ready();List<Peer> rows=new ArrayList<>(peers.values());JSONArray result=new JSONArray();for(int i=offset;i<Math.min(offset+limit,rows.size());i++)result.put(rows.get(i).info());return VmHardware.object("peers",result,"total",rows.size(),"next",offset+result.length()<rows.size()?offset+result.length():-1);}

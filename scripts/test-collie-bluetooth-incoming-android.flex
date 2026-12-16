@@ -37,19 +37,35 @@ fn ri_bridge_text(){if !h_exists(ri_bridge_log){return "";}return h_read(ri_brid
 fn ri_wait_bridge(marker,timeout){let end=net_now()+timeout;while net_now()<end{h_pump(ri_bridge_process,0);let text=ri_bridge_text();if h_has(text,marker){return text;}h_assert(h_status(ri_bridge_process)==-999,h_cat("Installed local RFCOMM bridge exited; inspect ",ri_bridge_log));h_sleep(20);}h_die(h_cat("Actual bridge event deadline: ",marker));return "";}
 fn ri_notice(xml){let rest=xml;let i=0;while i<2048{let at=h_find(rest,"<node ");if at<0{return 0;}rest=rest+at;let size=h_find(rest,">");h_assert(size>=0,"Malformed owned pairing notification");let node=h_slice(rest,size+1);if h_equal(ut_attr(node,"package"),"com.android.systemui")&&h_has(ut_attr(node,"text"),ri_peer){return node;}rest=rest+size+1;i=i+1;}return 0;}
 fn ri_pair(){
+    // The unpaired case cannot grant pairing, even if Android prompts.
+    if !ri_authenticate{return ri_wait_bridge("Bluetooth connection encrypted",40000);}
     let end=net_now()+40000;let expanded=0;
     while net_now()<end{
-        h_pump(ri_bridge_process,0);let text=ri_bridge_text();let ready="@@@ Bluetooth connection: ";if ri_authenticate{ready="Bluetooth connection authenticated";}if ri_encrypt{ready="Bluetooth connection encrypted";}if h_has(text,ready){ut_ok(ut_args("shell","cmd","statusbar","collapse",0,0),"");if ri_secure{h_assert(h_has(text,"Bluetooth connection authenticated")&&h_has(text,"Bluetooth connection encrypted"),"Secure peer requires actual completed authentication/encryption");}return 0;}
-        h_assert(h_status(ri_bridge_process)==-999,"Local RFCOMM bridge ended before channel setup");let xml=ri_xml();
-        if h_has(xml,ri_peer){let pair=ri_node(xml,"text","Pair");if pair{ut_tap(pair);ut_ok(ut_args("shell","cmd","statusbar","collapse",0,0),"");}else{let notice=ri_notice(xml);if notice{ut_tap(notice);}}}
-        else if !expanded{ut_ok(ut_args("shell","cmd","statusbar","expand-notifications",0,0),"");expanded=1;}
+        h_pump(ri_bridge_process,0);let text=ri_bridge_text();
+        if h_has(text,"Bluetooth connection encrypted"){
+            h_assert(h_has(text,"Bluetooth connection authenticated"),"The requested HCI authentication did not complete");
+            ut_ok(ut_args("shell","cmd","statusbar","collapse",0,0),"");
+            return 0;
+        }
+        h_assert(h_status(ri_bridge_process)==-999,"Local RFCOMM bridge ended before channel setup");
+        let xml=ri_xml();
+        if h_has(xml,ri_peer){
+            let pair=ri_unique_node(xml,"text","Pair");
+            if pair{
+                ut_tap(pair);ut_ok(ut_args("shell","cmd","statusbar","collapse",0,0),"");
+            }else{
+                let notice=ri_notice(xml);if notice{ut_tap(notice);}
+            }
+        }else if !expanded{
+            ut_ok(ut_args("shell","cmd","statusbar","expand-notifications",0,0),"");expanded=1;
+        }
         h_sleep(50);
     }
     h_die("No actual incoming channel/pairing for the uniquely named owned virtual peer");return 0;
 }
 fn ri_bridge_exec(argc,argv){
     h_assert(argc==13,"Invalid private bridge invocation");let log=load64(argv+16);let cli=load64(argv+24);let peer=load64(argv+32);let grpc=h_number(load64(argv+40));let port=h_number(load64(argv+48));let target=load64(argv+56);let service=load64(argv+64);let name=load64(argv+72);let encrypt=h_number(load64(argv+80));let authenticate=h_number(load64(argv+88));
-    h_assert(grpc>0&&grpc<=65535&&port>=1024&&port<=65535&&ri_mac(target)&&h_len(service)==36&&h_starts(name,"collie-test-bt-in-")&&(encrypt==0||encrypt==1)&&(authenticate==0||authenticate==1)&&(!encrypt||authenticate)&&h_equal(load64(argv+96),"owned"),"Bridge is restricted to the owned local Netsim controller");
+    h_assert(grpc>0&&grpc<=65535&&port>=1024&&port<=65535&&ri_mac(target)&&h_len(service)==36&&h_starts(name,"collie-test-bt-in-")&&encrypt==1&&(authenticate==0||authenticate==1)&&h_equal(load64(argv+96),"owned"),"Bridge is restricted to the owned local Netsim controller");
     let fd=syscall(2,log,0xa02c1,384,0,0,0);h_assert(fd>=0,"Cannot exclusively open owned bridge log");h_assert(syscall(33,fd,1,0,0,0,0)==1&&syscall(33,fd,2,0,0,0,0)==2,"Cannot capture installed bridge output");h_close(fd);
     let args=h_args(cli,"--name",peer,"--transport",h_cat3("android-netsim:127.0.0.1:",h_int(grpc),h_cat(",name=",name)),"--uuid");
     h_add(args,service);h_add(args,"--target");h_add(args,target);h_add(args,"--tcp-port");h_add(args,h_int(port));
@@ -58,6 +74,50 @@ fn ri_bridge_exec(argc,argv){
 }
 fn ri_proc(pid){let path=h_cat3("/proc/",h_int(pid),"/stat");if !h_exists(path){return 0;}let raw=h_read(path);let at=h_find(raw,") ");h_assert(at>=0,"Malformed owned process status");let rest=raw+at+2;let state=load8(rest);let field=3;while field<22{let n=h_find(rest," ");h_assert(n>=0,"Incomplete owned process status");rest=rest+n+1;field=field+1;}let n=h_find(rest," ");h_assert(n>0,"Missing owned process start time");let value=j_object();j_set(value,"state",j_int(state));j_set(value,"start_ticks",j_string(h_slice(rest,n)));return value;}
 fn ri_end_peers(){let path=h_join(ut_out,"worker-processes.json");if !h_exists(path){return 0;}let owner=c_json(h_read(path));let names=h_args("bridge","probe",0,0,0,0);let i=0;while i<2{let kind=h_at(names,i);let pid=cj_int(owner,h_cat(kind,"_pid"));let tick=cj_text(owner,h_cat(kind,"_start_ticks"));if pid>0{h_assert(h_len(tick),"Missing exact virtual-peer process identity; preserve recovery evidence");let current=ri_proc(pid);if current&&h_equal(cj_text(current,"start_ticks"),tick)&&cj_int(current,"state")!=90&&cj_int(current,"state")!=88{h_assert(syscall(62,pid,9,0,0,0,0)==0,"Cannot stop the exact still-live owned virtual peer");let end=net_now()+3000;while current&&h_equal(cj_text(current,"start_ticks"),tick)&&cj_int(current,"state")!=90&&cj_int(current,"state")!=88&&net_now()<end{h_sleep(20);current=ri_proc(pid);}h_assert(!current||!h_equal(cj_text(current,"start_ticks"),tick)||cj_int(current,"state")==90||cj_int(current,"state")==88,"Owned virtual peer is still live; preserve its existing process and evidence");}}i=i+1;}let result=j_object();j_set(result,"original_owned_processes_terminal",j_bool(1));j_save(h_join(ut_out,"peer-cleanup-audit.json"),result);return 0;}
+fn ri_link_ok(link,target,authenticate){
+    let encrypted=cj_get(link,"encrypted");
+    if !h_equal(cj_text(link,"peer"),target) || !encrypted || j_kind(encrypted)!=5 || !j_value(encrypted){return 0;}
+    let requested=cj_get(link,"authentication_requested");
+    let completed=cj_get(link,"authentication_complete_observed");
+    if !requested || !completed || j_kind(requested)!=5 || j_kind(completed)!=5{return 0;}
+    if j_value(requested)!=authenticate || j_value(completed)!=authenticate{return 0;}
+    if authenticate{return cj_int(link,"host_security_completed");}
+    return !cj_get(link,"link_key_type") && !cj_int(link,"host_security_completed");
+}
+fn ri_live_link(remote,result){
+    let state=c_json(h_read(h_cat(ri_bridge_log,".json")));
+    let links=cj_get(state,"acl_links");
+    h_assert(h_equal(cj_text(state,"address"),remote) && links && j_kind(links)==3 && j_count(links)==1,"Expected the single active controller link for this Android socket");
+    let link=j_at(links,0);
+    h_assert(ri_link_ok(link,ri_target,ri_authenticate),"Observed HCI events do not match the requested encrypted peer mode");
+    let addresses=h_trim(cj_text(ri_vm("ri_bonds(\"\")"),"stdout"));
+    let paired=h_equal(addresses,remote);
+    h_assert(!h_len(addresses)||paired,"Unexpected device in the initially empty bond set");
+    h_assert(paired==ri_authenticate,"Android's bond state differs from the requested peer mode");
+    j_set(result,"bonded_during_exchange",j_bool(paired));
+    if !paired{
+        ri_vm(h_cat3("ri_unpaired(",ri_q(remote),")"));
+        ri_pass("Android reports BOND_NONE during the encrypted exchange and the virtual controller saw no authentication or link-key event");
+    }else{
+        let bonded=h_trim(cj_text(ri_vm(h_cat3("ri_bonds(",ri_q(ri_peer),")")),"stdout"));
+        h_assert(h_equal(bonded,remote),"Expected the accepted peer to be bonded to this Android device");
+        ri_pass("Android confirms the paired peer and the controller completed authentication and encryption");
+    }
+    return link;
+}
+fn ri_link_test(){
+    let link=c_json("{\"peer\":\"target\",\"encrypted\":true,\"authentication_requested\":false,\"authentication_complete_observed\":false}");
+    h_assert(ri_link_ok(link,"target",0) && !ri_link_ok(link,"other",0) && !ri_link_ok(link,"target",1),"Wrong controller identity or policy");
+    h_assert(!ri_link_ok(c_json("{\"peer\":\"target\",\"encrypted\":true}"),"target",0),"Missing controller observations cannot prove an unpaired link");
+    j_set(link,"encrypted",j_bool(0));
+    h_assert(!ri_link_ok(link,"target",0),"Plaintext links must be rejected");
+    j_set(link,"encrypted",j_bool(1));j_set(link,"link_key_type",j_int(4));
+    h_assert(!ri_link_ok(link,"target",0),"A new key cannot prove the no-pairing path");
+    j_set(link,"authentication_requested",j_bool(1));j_set(link,"authentication_complete_observed",j_bool(1));
+    j_set(link,"host_security_completed",j_bool(1));
+    h_assert(ri_link_ok(link,"target",1) && !ri_link_ok(link,"target",0),"Authenticated exchange requires the corresponding HCI events");
+    h_print(1,"PASS distinguish unpaired and authenticated encrypted controller links\n");return 0;
+}
 fn ri_worker(){
     ri_checks=j_array();let setup=j_object();let grants=j_object();j_set(grants,"bluetooth",j_string("ask"));j_set(grants,"db_read",j_bool(1));j_set(grants,"db_write",j_bool(1));j_set(setup,"initial_permissions",grants);j_set(setup,"prompt",j_string("Open the owned incoming RFCOMM test listener"));
     let call=h_cat3("ri_setup(",ri_q(ri_peer),",");call=h_cat3(call,ri_q(ri_uuid),",");call=h_cat3(call,h_int(ri_secure),")");let code=h_cat3(ri_source,"\nfn main(){return ",h_cat(call,";}"));j_set(setup,"responses",ut_responses(code));let setup_case=ut_start(ut_prefix,setup);j_save(h_join(ut_out,h_cat3("request-",setup_case,".json")),setup);ri_consent(setup_case);let baseline=c_json(h_read(h_join(ut_out,"baseline.json")));let initial_package=cj_text(baseline,"package");let current_package=ri_package();h_assert(h_equal(ri_permission_line(initial_package,"android.permission.ACCESS_FINE_LOCATION"),ri_permission_line(current_package,"android.permission.ACCESS_FINE_LOCATION"))&&h_equal(ri_permission_line(initial_package,"android.permission.ACCESS_COARSE_LOCATION"),ri_permission_line(current_package,"android.permission.ACCESS_COARSE_LOCATION")),"Incoming RFCOMM must preserve both independent Location grant flags");ri_pass("actual Android Nearby/radio consent opens the VM RFCOMM listener without a Location grant");
@@ -73,6 +133,7 @@ fn ri_worker(){
     ri_vm("ri_close_listener()");ri_pass("closing the parent listener releases its UUID for re-registration while its accepted SDK child stays connected");
     ri_vm(h_cat3("ri_exchange(",h_int(ri_seed),")"));let end=net_now()+5000;let exchanged=0;while !exchanged&&net_now()<end{h_pump(probe,1);if h_exists(probe_report){let row=c_json(h_read(probe_report));exchanged=h_equal(cj_text(row,"phase"),"exchanged")&&cj_int(row,"sent")==32791&&cj_int(row,"received")==32791&&cj_int(row,"pid")==load64(probe)&&cj_int(row,"seed")==ri_seed;}if !exchanged{h_sleep(10);}}
     h_assert(exchanged&&h_status(probe)==-999,"Independent native peer did not confirm the complete bidirectional payload before either endpoint closed");ri_pass("32791 unique binary bytes cross actual incoming RFCOMM both ways after parent closure, verified independently by the VM and native peer");
+    let result=j_object();let link=ri_live_link(remote,result);
     if h_equal(ri_finish_mode,"deadline"){
         let request=j_object();j_set(request,"hardware_tests",j_bool(1));j_set(request,"hardware_bluetooth_deadline_tests",j_bool(1));let name=ut_start(ut_prefix,request);j_save(h_join(ut_out,h_cat3("request-",name,".json")),request);let tested=ut_result(name);let receipt=cj_get(tested,"hardware");h_assert(receipt&&cj_int(receipt,"ok"),j_dump(tested));j_save(h_join(ut_out,"byte-deadline-report.json"),receipt);
     }else if h_equal(ri_finish_mode,"cancel")||h_equal(ri_finish_mode,"revoke"){
@@ -80,7 +141,19 @@ fn ri_worker(){
     }else if h_equal(ri_finish_mode,"peer-forget")||h_equal(ri_finish_mode,"radio-off"){ri_loss(remote);}else{ri_vm("ri_close_stream()");}
     ri_wait_bridge("*** RFCOMM channel closed",8000);h_assert(h_status(probe)==-999,"The host TCP peer must remain live until the actual SDK child-close callback");if h_equal(ri_finish_mode,"deadline"){ri_pass("a real blocked VM read times out independently of the held callback Handler, closes its SDK socket and reaches the remote RFCOMM-close callback while TCP stays open");}else if h_equal(ri_finish_mode,"cancel")||h_equal(ri_finish_mode,"revoke"){ri_pass(h_cat3("the real UI ",ri_finish_mode," action cancels an observed native SDK read, closes its socket/receiver and reaches the remote RFCOMM-close callback while TCP stays open"));}else if h_equal(ri_finish_mode,"peer-forget")||h_equal(ri_finish_mode,"radio-off"){ri_pass(h_cat3("actual ",ri_finish_mode," interrupts an observed SDK read with EOF/disconnected, independent real SDK loss events and a remote RFCOMM-close callback while TCP remains open"));}else{ri_pass("explicit VM child close invalidates its handle and reaches the real remote RFCOMM callback while TCP is still open");}
     h_save(probe_stop,"stop");h_check(h_wait(probe),0,0);h_pump(ri_bridge_process,10);h_stop(ri_bridge_process);
-    let result=j_object();j_set(result,"complete",j_bool(1));j_set(result,"checks",ri_checks);j_set(result,"count",j_int(j_count(ri_checks)));j_set(result,"secure",j_bool(ri_secure));j_set(result,"finish_mode",j_string(ri_finish_mode));j_set(result,"epoch",j_int(ri_seed));j_set(result,"service_uuid",j_string(ri_uuid));j_set(result,"peer_name",j_string(ri_peer));j_set(result,"android_address",j_string(ri_target));j_set(result,"peer_authentication_requested",j_bool(ri_authenticate));j_set(result,"peer_encryption_requested",j_bool(ri_encrypt));let auth=cj_null();if h_has(ri_bridge_text(),"Bluetooth connection authenticated"){auth=j_bool(1);}let encryption=cj_null();if h_has(ri_bridge_text(),"Bluetooth connection encrypted"){encryption=j_bool(1);}j_set(result,"authenticated",auth);j_set(result,"encrypted",encryption);j_set(result,"peer_address",j_string(remote));j_set(result,"physical_radio_verified",j_bool(0));j_set(result,"bytes_each_direction",j_int(32791));j_save(h_join(ut_out,"incoming-worker-report.json"),result);return 0;
+    j_set(result,"complete",j_bool(1));j_set(result,"checks",ri_checks);j_set(result,"count",j_int(j_count(ri_checks)));
+    j_set(result,"secure",j_bool(ri_secure));j_set(result,"finish_mode",j_string(ri_finish_mode));
+    j_set(result,"epoch",j_int(ri_seed));j_set(result,"service_uuid",j_string(ri_uuid));
+    j_set(result,"peer_name",j_string(ri_peer));j_set(result,"android_address",j_string(ri_target));
+    j_set(result,"peer_authentication_requested",j_bool(ri_authenticate));j_set(result,"peer_encryption_requested",j_bool(ri_encrypt));
+    // Legacy authenticated denotes completion of the HCI procedure, not
+    // MITM protection. A controller that never supplied a key has no key type.
+    let auth=cj_null();if cj_int(link,"host_security_completed"){auth=j_bool(1);}
+    j_set(result,"authenticated",auth);j_set(result,"encrypted",cj_get(link,"encrypted"));
+    j_set(result,"controller_link",link);
+    j_set(result,"peer_address",j_string(remote));j_set(result,"physical_radio_verified",j_bool(0));
+    j_set(result,"bytes_each_direction",j_int(32791));
+    j_save(h_join(ut_out,"incoming-worker-report.json"),result);return 0;
 }
 fn ri_package(){return h_out(ut_ok(ut_args("shell","dumpsys","package","org.flexscript.collie",0,0),""));}
 fn ri_flags(package){let result=h_buffer();let rest=package;while load8(rest){let n=h_find(rest,"\n");if n<0{n=h_len(rest);}let row=h_trim(h_slice(rest,n));if h_has(row,"granted="){h_append(result,row,h_len(row));h_append(result,"\n",1);}rest=rest+n;if load8(rest){rest=rest+1;}}return h_data(result);}
@@ -92,20 +165,39 @@ fn ri_restore_permissions(package){
     while i<3{let name=h_at(names,i);let row=ri_permission_line(package,name);let action="revoke";if h_has(row,": granted=true"){action="grant";}ut_ok(ut_args("shell","pm",action,"org.flexscript.collie",name,0),"");ut_ok(ut_args("shell","pm","clear-permission-flags","org.flexscript.collie",name,"user-set"),"");ut_ok(ut_args("shell","pm","clear-permission-flags","org.flexscript.collie",name,"user-fixed"),"");if h_has(row,"USER_SET"){ut_ok(ut_args("shell","pm","set-permission-flags","org.flexscript.collie",name,"user-set"),"");}if h_has(row,"USER_FIXED"){ut_ok(ut_args("shell","pm","set-permission-flags","org.flexscript.collie",name,"user-fixed"),"");}i=i+1;}return 0;
 }
 fn ri_unique_node(xml,key,value){let rest=xml;let found=0;let i=0;while i<2048{let at=h_find(rest,"<node ");if at<0{return found;}rest=rest+at;let size=h_find(rest,">");h_assert(size>=0,"Malformed owned device settings hierarchy");let node=h_slice(rest,size+1);if h_equal(ut_attr(node,"enabled"),"true")&&h_equal(ut_attr(node,key),value){if found{return 0;}found=node;}rest=rest+size+1;i=i+1;}return 0;}
+fn ri_settings_target(xml){
+    // Settings moves a disconnected device from "Other devices" to
+    // "Saved devices". Never reuse the old screen coordinates after a move.
+    let gear=ri_unique_node(xml,"content-desc",h_cat(ri_peer,". Configure device detail."));
+    if gear{return gear;}
+    let row=ri_unique_node(xml,"text",ri_peer);
+    if !row{return 0;}
+    let button=ri_unique_node(xml,"resource-id","com.android.settings:id/settings_button");
+    if button{return button;}
+    return row;
+}
 fn ri_device_page(address){
-    ri_details();let end=net_now()+20000;let retry=net_now()+2000;
+    let end=net_now()+40000;let last=0;let tapped=0;
     while net_now()<end{
-        let xml=ri_xml();if h_has(xml,ri_peer) && h_has(xml,address) && ri_node(xml,"text","Forget"){return xml;}
-        // Settings can drop the first tap while the device list is updating.
-        if net_now()>=retry{
-            let gear=ri_unique_node(xml,"content-desc",h_cat(ri_peer,". Configure device detail."));
-            if gear{ut_tap(gear);retry=net_now()+2000;}
+        let xml=ri_xml();
+        if h_has(xml,ri_peer) && h_has(xml,address) && ri_unique_node(xml,"text","Forget"){return xml;}
+        let scan=ri_unique_node(xml,"content-desc","Pair new device");
+        if scan && h_equal(ut_attr(scan,"package"),"com.android.settings"){
+            // A list update can put the scan row under the moving control.
+            // Recovery may also open Settings on this page from a prior run.
+            ut_ok(ut_args("shell","input","keyevent","KEYCODE_BACK",0,0),"");
+            tapped=0;last=0;
+        }else{
+            let node=ri_settings_target(xml);let bounds=0;
+            if node && h_equal(ut_attr(node,"package"),"com.android.settings"){bounds=ut_attr(node,"bounds");}
+            if bounds && h_equal(bounds,last) && net_now()>=tapped+1800{
+                ut_tap(node);tapped=net_now();last=0;
+            }else{last=bounds;}
         }
         h_sleep(150);
     }
     h_die("Settings did not show the owned peer name and address together");return 0;
 }
-fn ri_details(){let end=net_now()+20000;while net_now()<end{let xml=ri_xml();let node=ri_node(xml,"content-desc",h_cat(ri_peer,". Configure device detail."));if !node&&h_has(xml,ri_peer){node=ri_unique_node(xml,"resource-id","com.android.settings:id/settings_button");}if !node{node=ri_unique_node(xml,"text",ri_peer);}if node{return ut_tap(node);}h_sleep(50);}h_die("Owned peer settings control is absent or ambiguous; retain recovery evidence");return 0;}
 fn ri_set_radio(on){
     let command="disable";let expected="state: OFF";if on{command="enable";expected="state: ON";}
     ut_ok(ut_args("shell","svc","bluetooth",command,0,0),"");let end=net_now()+15000;
@@ -166,10 +258,19 @@ fn ri_parent(){
 fn main(argc,argv){
     h_environment(argc,argv);ri_finish_mode="close";h_timeout=45000;ut_adb="/opt/android-sdk/platform-tools/adb";ri_executable=h_real(load64(argv));
     if argc>1&&h_equal(load64(argv+8),"--bridge-exec"){return ri_bridge_exec(argc,argv);}
-    if argc==2&&h_equal(load64(argv+8),"--self-test"){h_assert(ri_mac("01:00:00:BB:BB:BB")&&!ri_mac("XX:XX:XX:XX:BB:BB")&&!ri_mac("01:00:00:BB:BB:BCjunk"),"Exact unredacted owned adapter address required");let xml="<hierarchy><node enabled=\"false\" text=\"Pair\"/><node enabled=\"true\" text=\"Pairing\"/><node enabled=\"true\" text=\"Pair\" bounds=\"[1,2][10,20]\"/></hierarchy>";h_assert(h_equal(ut_attr(ri_node(xml,"text","Pair"),"bounds"),"[1,2][10,20]")&&!ri_node(xml,"text","Forget"),"Only exact enabled actual UI controls may be selected");let settings="<hierarchy><node enabled=\"true\" resource-id=\"com.android.settings:id/settings_button\"/></hierarchy>";h_assert(ri_unique_node(settings,"resource-id","com.android.settings:id/settings_button"),"Android15 unique device settings control must be usable");h_assert(!ri_unique_node(h_cat(settings,settings),"resource-id","com.android.settings:id/settings_button"),"Multiple generic settings controls must be rejected");h_print(1,"PASS native incoming driver rejects redacted addresses and ambiguous/disabled consent targets\n");h_print(1,"PASS Android15 settings fallback requires exactly one observed device control\n");return 0;}
+    if argc==2&&h_equal(load64(argv+8),"--self-test"){ri_link_test();h_assert(ri_mac("01:00:00:BB:BB:BB")&&!ri_mac("XX:XX:XX:XX:BB:BB")&&!ri_mac("01:00:00:BB:BB:BCjunk"),"Exact unredacted owned adapter address required");let xml="<hierarchy><node enabled=\"false\" text=\"Pair\"/><node enabled=\"true\" text=\"Pairing\"/><node enabled=\"true\" text=\"Pair\" bounds=\"[1,2][10,20]\"/></hierarchy>";h_assert(h_equal(ut_attr(ri_node(xml,"text","Pair"),"bounds"),"[1,2][10,20]")&&!ri_node(xml,"text","Forget"),"Only exact enabled actual UI controls may be selected");let settings="<hierarchy><node enabled=\"true\" resource-id=\"com.android.settings:id/settings_button\"/></hierarchy>";h_assert(ri_unique_node(settings,"resource-id","com.android.settings:id/settings_button"),"Android15 unique device settings control must be usable");h_assert(!ri_unique_node(h_cat(settings,settings),"resource-id","com.android.settings:id/settings_button"),"Multiple generic settings controls must be rejected");h_print(1,"PASS native incoming driver rejects redacted addresses and ambiguous/disabled consent targets\n");h_print(1,"PASS Android15 settings fallback requires exactly one observed device control\n");return 0;}
     let worker=0;let recover=0;let guest=0;let i=1;while i<argc{let key=load64(argv+i*8);if h_equal(key,"--worker"){worker=1;}else if h_equal(key,"--recover"){recover=1;}else{i=i+1;h_assert(i<argc,"Missing incoming RFCOMM argument value");let value=load64(argv+i*8);if h_equal(key,"--out"){ut_out=h_real(value);}else if h_equal(key,"--serial"){ut_serial=value;}else if h_equal(key,"--bridge"){ri_bridge=h_real(value);}else if h_equal(key,"--probe"){ri_probe=h_real(value);}else if h_equal(key,"--netsim-file"){h_setenv("COLLIE_NETSIM_INI",h_real(value));}else if h_equal(key,"--netsim-port"){ri_netsim=h_number(value);}else if h_equal(key,"--finish"){ri_finish_mode=value;}else if h_equal(key,"--secure"){ri_secure=h_number(value);}else if h_equal(key,"--peer-authenticate"){ri_authenticate=h_number(value);}else if h_equal(key,"--peer-encrypt"){ri_encrypt=h_number(value);}else if h_equal(key,"--prefix"){ut_prefix=value;}else if h_equal(key,"--uuid"){ri_uuid=value;}else if h_equal(key,"--seed"){ri_seed=h_number(value);}else if h_equal(key,"--peer-name"){ri_peer=value;}else if h_equal(key,"--target"){ri_target=value;}else if h_equal(key,"--guest"){guest=h_real(value);}else{h_die(h_cat("Unknown incoming RFCOMM option: ",key));}}i=i+1;}
     if !ri_bridge{ri_bridge=h_join(h_dir(ri_executable),"collie-rfcomm-bridge");}
     if !ri_probe{ri_probe=h_join(h_dir(ri_executable),"collie-rfcomm-probe");}
-    h_assert(h_equal(ri_finish_mode,"close")||h_equal(ri_finish_mode,"deadline")||h_equal(ri_finish_mode,"cancel")||h_equal(ri_finish_mode,"revoke")||h_equal(ri_finish_mode,"peer-forget")||h_equal(ri_finish_mode,"radio-off"),"--finish must be close, deadline, cancel, revoke, peer-forget or radio-off");if ri_authenticate<0{ri_authenticate=ri_secure;}if ri_encrypt<0{ri_encrypt=ri_secure;}ut_validate_serial();h_assert((ri_authenticate==0||ri_authenticate==1)&&(ri_encrypt==0||ri_encrypt==1)&&(!ri_encrypt||ri_authenticate)&&(!ri_secure||(ri_authenticate&&ri_encrypt)),"Secure peer must authenticate; peer policy must be explicit 0/1");h_assert(ut_out&&ri_bridge&&ri_probe&&ri_netsim>0&&ri_netsim<=65535&&(ri_secure==0||ri_secure==1),"Provide --out, owned --serial, --netsim-port and --secure 0/1");if !guest{guest=h_real("tests/bluetooth-incoming.flex");}ri_source=h_read(guest);
+    h_assert(h_equal(ri_finish_mode,"close")||h_equal(ri_finish_mode,"deadline")||h_equal(ri_finish_mode,"cancel")||h_equal(ri_finish_mode,"revoke")||h_equal(ri_finish_mode,"peer-forget")||h_equal(ri_finish_mode,"radio-off"),"--finish must be close, deadline, cancel, revoke, peer-forget or radio-off");
+    if ri_authenticate<0{ri_authenticate=ri_secure||h_equal(ri_finish_mode,"peer-forget");}
+    if ri_encrypt<0{ri_encrypt=1;}
+    if !recover{
+        h_assert(ri_encrypt==1,"Android's modern RFCOMM links require encryption. Use --secure 0 --peer-authenticate 0 --peer-encrypt 1 for an unpaired link.");
+        h_assert(ri_authenticate||!h_equal(ri_finish_mode,"peer-forget"),"Forgetting a bond requires --peer-authenticate 1");
+    }
+    ut_validate_serial();
+    h_assert((ri_authenticate==0||ri_authenticate==1)&&(ri_encrypt==0||ri_encrypt==1)&&(!ri_secure||(ri_authenticate&&ri_encrypt)),"A secure listener requires an authenticated peer. Select 0 or 1 for peer policy.");
+    h_assert(ut_out&&ri_bridge&&ri_probe&&ri_netsim>0&&ri_netsim<=65535&&(ri_secure==0||ri_secure==1),"Provide --out, owned --serial, --netsim-port and --secure 0/1");if !guest{guest=h_real("tests/bluetooth-incoming.flex");}ri_source=h_read(guest);
     if recover{h_assert(!worker,"Recovery cannot replay an incoming worker");let lock=ut_lock();ri_finish(c_json(h_read(h_join(ut_out,"baseline.json"))));h_close(lock);h_print(1,"PASS recovery-only cleanup restored original state; the interrupted attempt remains failed\n");return 0;}if worker{h_assert(ut_name(ut_prefix)&&h_starts(ut_prefix,"bt-in-")&&ri_mac(ri_target)&&h_len(ri_uuid)==36&&ri_seed>0&&ri_peer,"Invalid private incoming worker arguments");return ri_worker();}return ri_parent();
 }

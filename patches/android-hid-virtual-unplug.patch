@@ -1,0 +1,91 @@
+diff --git a/system/stack/hid/hidd_conn.cc b/system/stack/hid/hidd_conn.cc
+--- a/system/stack/hid/hidd_conn.cc
++++ b/system/stack/hid/hidd_conn.cc
+@@ -390,8 +390,8 @@
+     p_hcon->conn_state = HID_CONN_STATE_UNUSED;
+
+     if (hd_cb.pending_vc_unplug) {
+-      hd_cb.callback(hd_cb.device.addr, HID_DHOST_EVT_VC_UNPLUG, p_hcon->disc_reason, NULL);
+       hd_cb.pending_vc_unplug = FALSE;
++      hd_cb.callback(hd_cb.device.addr, HID_DHOST_EVT_VC_UNPLUG, p_hcon->disc_reason, NULL);
+     } else {
+       hd_cb.callback(hd_cb.device.addr, HID_DHOST_EVT_CLOSE, p_hcon->disc_reason, NULL);
+     }
+@@ -533,10 +533,9 @@
+           break;
+
+         case HID_PAR_CONTROL_VIRTUAL_CABLE_UNPLUG:
+-          hidd_conn_disconnect();
+-
+-          // set flag so we can notify properly when disconnected
++          // Disconnect can synchronously dispatch the final HID event.
+           hd_cb.pending_vc_unplug = TRUE;
++          hidd_conn_disconnect();
+           break;
+       }
+
+diff --git a/system/stack/test/hid/stack_hid_test.cc b/system/stack/test/hid/stack_hid_test.cc
+--- a/system/stack/test/hid/stack_hid_test.cc
++++ b/system/stack/test/hid/stack_hid_test.cc
+@@ -16,9 +16,13 @@
+
+ #include <gmock/gmock.h>
+ #include <gtest/gtest.h>
++#include <vector>
+
+ #include "common/message_loop_thread.h"
++#include "osi/include/allocator.h"
++#include "stack/hid/hidd_int.h"
+ #include "stack/hid/hidh_int.h"
++#include "stack/include/hiddefs.h"
+ #include "stack/include/acl_api.h"
+ #include "stack/include/hci_error_code.h"
+ #include "stack/include/main_thread.h"
+@@ -66,4 +70,47 @@
+   l2cap_callbacks.pL2CA_Error_Cb(123, static_cast<uint16_t>(tL2CAP_CONN::L2CAP_CONN_NO_RESOURCES));
+ }
+
++TEST_F(StackHidTest, remote_unplug_precedes_close_and_does_not_leak_to_next_link) {
++  tL2CAP_APPL_INFO callbacks{};
++  EXPECT_CALL(l2cap_interface_, L2CA_RegisterWithSecurity(_, _, _, _, _, _, _))
++          .Times(2)
++          .WillRepeatedly(DoAll(SaveArg<1>(&callbacks), ReturnArg<0>()));
++  EXPECT_CALL(l2cap_interface_, L2CA_SetIdleTimeoutByBdAddr(_, _, _))
++          .Times(2)
++          .WillRepeatedly(Return(true));
++  EXPECT_CALL(l2cap_interface_, L2CA_DisconnectReq(0x40)).Times(2).WillRepeatedly(Return(true));
++  EXPECT_CALL(l2cap_interface_, L2CA_DisconnectReq(0x41)).Times(2).WillRepeatedly(Return(true));
++  EXPECT_CALL(l2cap_interface_, L2CA_Deregister(_)).Times(2);
++  ASSERT_EQ(HID_SUCCESS, hidd_conn_reg());
++  ASSERT_NE(nullptr, callbacks.pL2CA_DataInd_Cb);
++
++  static std::vector<uint8_t> events;
++  events.clear();
++  hd_cb = {};
++  hd_cb.callback = [](const RawAddress&, uint8_t event, uint32_t, BT_HDR*) {
++    events.push_back(event);
++    EXPECT_FALSE(hd_cb.pending_vc_unplug);
++  };
++  auto open_link = [] {
++    hd_cb.device.state = HIDD_DEV_CONNECTED;
++    hd_cb.device.conn.conn_state = HID_CONN_STATE_CONNECTED;
++    hd_cb.device.conn.ctrl_cid = 0x40;
++    hd_cb.device.conn.intr_cid = 0x41;
++  };
++
++  open_link();
++  auto* packet = static_cast<BT_HDR*>(osi_calloc(sizeof(BT_HDR) + 1));
++  packet->len = 1;
++  packet->data[0] = HID_BUILD_HDR(HID_TRANS_CONTROL, HID_PAR_CONTROL_VIRTUAL_CABLE_UNPLUG);
++  callbacks.pL2CA_DataInd_Cb(0x40, packet);
++  EXPECT_EQ(HID_CONN_STATE_UNUSED, hd_cb.device.conn.conn_state);
++  EXPECT_THAT(events, ::testing::ElementsAre(HID_DHOST_EVT_VC_UNPLUG));
++
++  open_link();
++  EXPECT_EQ(HID_SUCCESS, hidd_conn_disconnect());
++  EXPECT_THAT(events, ::testing::ElementsAre(HID_DHOST_EVT_VC_UNPLUG, HID_DHOST_EVT_CLOSE));
++  hidd_conn_dereg();
++  hd_cb = {};
++}
++
+ }  // namespace

@@ -11,8 +11,20 @@ fn rp_payload(seed){
 fn rp_match(actual,expected,offset,size){let i=0;while i<size{if load8(actual+i)!=load8(expected+offset+i){return 0;}i=i+1;}return 1;}
 fn rp_record(path,phase,seed,sent,received){
     let row=j_object();j_set(row,"phase",j_string(phase));j_set(row,"seed",j_int(seed));
-    j_set(row,"pid",j_int(syscall(39,0,0,0,0,0,0)));j_set(row,"sent",j_int(sent));j_set(row,"received",j_int(received));
-    j_set(row,"bluetooth_proven",j_bool(0));j_set(row,"monotonic_ms",j_int(net_now()));j_save(path,row);return 0;
+    let pid=syscall(39,0,0,0,0,0,0);
+    j_set(row,"pid",j_int(pid));j_set(row,"sent",j_int(sent));j_set(row,"received",j_int(received));
+    j_set(row,"bluetooth_proven",j_bool(0));j_set(row,"monotonic_ms",j_int(net_now()));
+    // The parent polls during the transfer. Replace the directory entry
+    // only after the next complete receipt is ready on the same filesystem.
+    let next=h_cat3(path,".tmp-",h_int(pid));
+    let bytes=h_cat(j_dump(row),"\n");let size=h_len(bytes);
+    let fd=syscall(2,next,0xa00c1,384,0,0,0);
+    h_assert(fd>=0,"Cannot exclusively create the next probe result");
+    let written=h_write(fd,bytes,size);let closed=syscall(3,fd,0,0,0,0,0);
+    if written!=size || closed || syscall(82,next,path,0,0,0,0){
+        syscall(87,next,0,0,0,0,0);h_die("Cannot publish the complete probe result");
+    }
+    return 0;
 }
 fn rp_run(port,seed,report,stop){
     h_assert(port>=1024&&port<=65535&&seed>0&&seed<=2147483647,"Invalid loopback probe port/epoch");
@@ -30,8 +42,21 @@ fn rp_run(port,seed,report,stop){
     tcp_close(fd);rp_record(report,"stopped",seed,32791,at);return 0;
 }
 fn rp_port(listener){let address=h_zero(h_take(16),16);let size=h_take(8);store64(size,16);h_assert(syscall(51,listener,address,size,0,0,0)==0,"Cannot read owned loopback port");return load8(address+2)*256+load8(address+3);}
+fn rp_publication(root,seed){
+    let path=h_join(root,"snapshot.json");
+    rp_record(path,"sent",seed,32791,0);
+    let fd=syscall(2,path,0x80000,0,0,0,0);
+    h_assert(fd>=0,"Cannot open previous probe result");
+    rp_record(path,"exchanged",seed,32791,32791);
+    let old=h_take(512);let n=syscall(0,fd,old,511,0,0,0);h_close(fd);
+    h_assert(n>0&&n<511,"Expected a complete previous probe result");
+    store8(old+n,0);
+    h_assert(h_equal(cj_text(c_json(old),"phase"),"sent")&&h_equal(cj_text(c_json(h_read(path)),"phase"),"exchanged"),"An active reader must retain the previous complete report");
+    return 0;
+}
 fn rp_self(executable){
     let root=h_temp();let report=h_join(root,"probe.json");let stop=h_join(root,"stop");let seed=1892564371;
+    rp_publication(root,seed);
     let listener=tcp_listen("127.0.0.1","0",1);h_assert(listener>=0,"Cannot open native probe self-test listener");
     let child=h_spawn(h_args(executable,h_int(rp_port(listener)),h_int(seed),report,stop,0),"",0);
     let fd=tcp_accept(listener,net_now()+5000);h_assert(fd>=0,"Probe self-test accept failed");tcp_close(listener);
@@ -42,6 +67,6 @@ fn rp_self(executable){
     h_assert(exchanged,"Native probe did not confirm its actual segmented TCP exchange");h_save(stop,"stop");h_check(h_wait(child),0,0);tcp_close(fd);
     let last=c_json(h_read(report));h_assert(h_equal(cj_text(last,"phase"),"stopped")&&!cj_int(last,"bluetooth_proven"),"TCP-only self-test cannot claim Bluetooth proof");
     store8(reply+271,load8(reply+271)^1);h_assert(!rp_match(reply,rp_payload(seed^1515870810),0,32791),"Native oracle must reject a changed byte");h_remove(root);
-    h_print(1,"PASS native probe transfers32791 independent bytes both ways across segmented loopback TCP and rejects corruption\n");return 0;
+    h_print(1,"PASS probe publishes atomic snapshots, transfers 32791 bytes each way and rejects corruption\n");return 0;
 }
 fn main(argc,argv){h_environment(argc,argv);if argc==2&&h_equal(load64(argv+8),"--self-test"){return rp_self(h_real(load64(argv)));}h_assert(argc==5,"Probe PORT EPOCH REPORT STOP, or --self-test");return rp_run(h_number(load64(argv+8)),h_number(load64(argv+16)),load64(argv+24),load64(argv+32));}

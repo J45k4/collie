@@ -59,7 +59,15 @@ Collie uses the Flexscript compiler, VM, FlexDB and UI, network and image
 libraries from the Git-ignored `flexscript/` directory. This can be a checkout
 at the revision in `flexscript.lock` or a symlink to an external checkout.
 
-Install a native Flexscript compiler, then run from this repository:
+Install a native Flexscript compiler. For a fresh checkout, fetch the
+pinned SDK from the Collie repository root.
+
+```sh
+git clone --no-checkout https://github.com/J45k4/flexscript.git flexscript
+git -C flexscript checkout --detach "$(cat flexscript.lock)"
+```
+
+Then configure and build Collie.
 
 ```sh
 ./configure
@@ -72,6 +80,10 @@ Install a native Flexscript compiler, then run from this repository:
 `./configure` checks the local `flexscript/` checkout first. If it is absent,
 the script links `../flexscript` by default. Use `./configure --sdk PATH` to
 link a different checkout. The script never replaces a real directory.
+
+The pinned SDK includes the fix for hidden Wayland windows and scaled
+texture readback. See the [graphics checks](patches/README.md#flexscript-graphics)
+for verification.
 
 Set `FLEXSCRIPT_COMPILER=/path/to/compiler` to choose the bootstrap compiler.
 `build.sh` compiles the selected SDK into `build/compiler` before building the

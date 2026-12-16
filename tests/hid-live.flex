@@ -11,7 +11,10 @@ fn handle(h,e){
  if eq(e,"event","error"){let m=device_field(e,"message");db_io(0,2,db_word(m),db_bytes(m));return 0;}
  if eq(e,"event","connected"){state_set("connected",db_int(1));}
  if eq(e,"event","disconnected"){state_set("disconnected",db_int(1));}
- if eq(e,"event","virtual_cable_unplug"){state_set("unplug",db_int(1));}
+ if eq(e,"event","virtual_cable_unplug"){
+    if !eq(e,"peer",db_word(state_get("peer"))) || db_word(state_get("unplug")){return 0;}
+    state_set("unplug",db_int(1));
+ }
  if eq(e,"event","protocol"){if db_word(device_field(e,"protocol"))==0{state_set("boot",db_int(1));}else{state_set("report",db_int(1));}}
  if eq(e,"event","output_report"){let b=device_field(e,"value");if db_word(device_field(e,"report_id"))!=1 || db_bytes(b)!=510{return 0;}state_set("output",b);state_set("interrupt",db_int(1));return hid_send(h,db_word(device_field(e,"peer")),1,b);}
  if eq(e,"event","request"){
@@ -40,9 +43,9 @@ fn hid_live_registration(){if db_word(device_field(cap(),"registration_busy")){r
 fn hid_live_unpaired(){let d=bt_device("02:00:00:00:00:FA");state_set("unpaired",d);let h=open_hid();if !h || !registered(db_word(h)){return 9;}if hid_connect(db_word(h),db_word(d)){return 10;}if !worker_equal(db_word(db_at(device_error(),0)),"not_paired"){return 11;}if !device_close(db_word(h)) || !idle(0){return 12;}return device_close(db_word(d))-1;}
 fn hid_live_bond(fixture_address){let d=bt_device(fixture_address);if !d{return 1;}state_set("device",d);return db_word(bt_bond(db_word(d)))-1;}
 fn hid_live_bonded(){let d=db_word(state_get("device"));let i=0;while i<20{if db_word(device_field(device_info(d),"bond_state"))==12{return 0;}device_wait(d,500);i=i+1;}return 1;}
-fn hid_live_reports_open(){let h=open_hid();if !h || !registered(db_word(h)){return 1;}state_set("hid",h);let b=alloc(510);let i=0;while i<510{store8(b+i,i%256);i=i+1;}state_set("initial",db_blob(b,510));state_set("output",db_blob(b,510));let peer=hid_connect(db_word(h),db_word(state_get("device")));if !peer{return 2;}state_set("peer",peer);state_set("disconnected",db_int(0));return 0;}
+fn hid_live_reports_open(){let h=open_hid();if !h || !registered(db_word(h)){return 1;}state_set("hid",h);let b=alloc(510);let i=0;while i<510{store8(b+i,i%256);i=i+1;}state_set("initial",db_blob(b,510));state_set("output",db_blob(b,510));let peer=hid_connect(db_word(h),db_word(state_get("device")));if !peer{return 2;}state_set("peer",peer);state_set("disconnected",db_int(0));state_set("unplug",db_int(0));return 0;}
 fn hid_live_disconnect(){let h=db_word(state_get("hid"));if !hid_disconnect(h,db_word(state_get("peer"))){return 1;}let i=0;while i<15 && !db_word(state_get("disconnected")){let e=device_wait(h,1000);if db_kind(e)==5 && !handle(h,e){return 2;}i=i+1;}return !db_word(state_get("disconnected"));}
-fn hid_live_reconnect(){let h=db_word(state_get("hid"));let old=db_word(state_get("peer"));if hid_send(h,old,1,db_blob("x",1)){return 1;}if !worker_equal(db_word(db_at(device_error(),0)),"stale_peer"){return 2;}let next=hid_connect(h,db_word(state_get("device")));if !next || worker_equal(old,db_word(next)){return 3;}state_set("peer",next);return 0;}
+fn hid_live_reconnect(){if db_word(state_get("unplug")){return 4;}let h=db_word(state_get("hid"));let old=db_word(state_get("peer"));if hid_send(h,old,1,db_blob("x",1)){return 1;}if !worker_equal(db_word(db_at(device_error(),0)),"stale_peer"){return 2;}let next=hid_connect(h,db_word(state_get("device")));if !next || worker_equal(old,db_word(next)){return 3;}state_set("peer",next);return 0;}
 fn hid_live_reports_finish(){let h=db_word(state_get("hid"));let i=0;while i<10 && (!db_word(state_get("unplug")) || db_word(device_field(hid_peers(h,0,8),"total"))){let e=device_wait(h,1000);if db_kind(e)==5 && !handle(h,e){return 1;}i=i+1;}if db_word(state_get("unplug")){db_io(0,1,"observed",8);}else{db_io(0,1,"missing",7);}if !db_word(state_get("boot")){return 21;}if !db_word(state_get("report")){return 22;}if !db_word(state_get("invalid_checked")){return 23;}if !db_word(state_get("replay_checked")){return 24;}if !db_word(state_get("interrupt")){return 25;}if db_word(device_field(hid_requests(h,0,8),"total")){return 3;}if !device_close(h) || !idle(0){return 4;}return 0;}
 fn hid_live_foreground(){let h=open_hid();if !h || !registered(db_word(h)){return 1;}state_set("foreground",h);return 0;}
 fn hid_live_background_closed(){if device_info(db_word(state_get("foreground"))){return 1;}let e=device_error();if !worker_equal(db_word(db_at(e,0)),"disconnected") && !worker_equal(db_word(db_at(e,0)),"stale_handle"){return 2;}if !idle(0){return 3;}let h=open_hid();if !h || !registered(db_word(h)){return 4;}if !device_close(db_word(h)) || !idle(0){return 5;}return 0;}

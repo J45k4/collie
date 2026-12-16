@@ -26,6 +26,56 @@ both HID lifecycle scenarios on API 36. The strict HID reports check still
 fails when Android omits its public unplug callback even though the peer sees
 the unplug packet and both channels close. Physical radio checks remain open.
 
+### Incoming RFCOMM
+
+`--secure 0` now tests an **unpaired, encrypted** incoming connection by
+default. The virtual peer requests encryption before opening RFCOMM. It
+does not initiate authentication or accept a pairing prompt. The driver
+checks the actual controller events, Android's `BOND_NONE` for the accepted
+address, the complete empty bond set and 32,791 bytes in each direction.
+The [Android listener contract](https://developer.android.com/reference/android/bluetooth/BluetoothAdapter#listenUsingInsecureRfcommWithServiceRecord(java.lang.String,%20java.util.UUID))
+requires encryption on modern Classic links. An explicit `--peer-encrypt 0`
+now fails before the driver touches the device.
+
+`--secure 1` uses the paired listener. To test a paired peer on the insecure
+listener, pass `--secure 0 --peer-authenticate 1 --peer-encrypt 1`. The
+`peer-forget` scenario needs a bond and defaults to a paired peer.
+`controller_link` records the HCI events and any reported key type, never
+the key. The legacy `authenticated` field denotes a completed HCI procedure.
+It stays null if the procedure was absent. It makes no claim about protection
+against an active intermediary.
+
+On the API 35 and 36 emulators both listener modes completed the full
+bidirectional transfer and restored the original state. The API 36 checks
+also covered the blocked-read deadline and forgetting a connected peer.
+
+Use the matching installed debug APK in each fresh output directory.
+
+```sh
+build/tools/test-collie-bluetooth-incoming-android --out "$OUT" \
+  --serial "$SERIAL" --netsim-port "$PORT" --secure 0
+```
+
+### HID virtual cable unplug
+
+The Android adapter immediately invalidates a disconnected peer and its
+requests. It retains the ID and address so a following
+[`onVirtualCableUnplug`](https://developer.android.com/reference/android/bluetooth/BluetoothHidDevice.Callback#onVirtualCableUnplug(android.bluetooth.BluetoothDevice))
+can still identify that peer. The callback consumes the saved ID. A new
+connection or closing the endpoint clears it. An ordinary disconnect alone
+never reports an unplug.
+
+Use `test-collie-hid-android --scenario adapter --serial "$SERIAL" --out "$OUT"`
+for the isolated debug callback test. It exercises both notification orders
+without registering a live HID endpoint. The independent `--scenario reports`
+test still requires a genuine unplug callback for the reconnected peer. It
+exits nonzero on the stock API 35 and 36 images. The 17 other groups pass on
+each image.
+
+The [Android Bluetooth module patch](../patches/android-hid-virtual-unplug.patch)
+and [build instructions](../patches/README.md) address the synchronous
+disconnect in AOSP. Installing a Collie APK cannot replace that system module.
+
 ## Earlier migration checkpoint (2026-10-26)
 
 The migrated drivers were checked against the same frozen API36 debug APK:
@@ -1613,8 +1663,8 @@ and [Android16 HID transport constants](https://android.googlesource.com/platfor
 ```sh
 build/tools/test-collie-hid-android \
   --out build/android-hid --serial emulator-5580 --netsim-port PORT
-# Strict: remains nonzero if Android omits its public unplug callback.
-# hid-android-report.json records partial passes with ok=false and missing_gates.
+# The strict test exits nonzero if Android omits the public unplug callback.
+# hid-reports-emulator-5580-report.json records ok=false and missing_gates.
 ```
 
 ## NFC reader, portable NDEF and OMAPI
@@ -6322,8 +6372,9 @@ Each final case verifies:
   its name and actual address match in Android's device-details UI.
 
 `secure` records which Android listener API was selected. Peer authentication
-and encryption requests and observations are separate fields. Both final modes
-use an explicitly authenticated/encrypted virtual peer. Insecure listener mode
+and encryption requests and observations are separate fields. Both modes in
+this October run used a paired, encrypted peer. The [current driver](#incoming-rfcomm)
+also verifies an unpaired encrypted link. Insecure listener mode
 does not imply an unencrypted modern link: Android's Bluetooth2.1+ API contract
 requires encryption. The weaker-link attempts remain failed evidence and do not
 prove an unprotected or legacy-link path. Unobserved security fields are null,

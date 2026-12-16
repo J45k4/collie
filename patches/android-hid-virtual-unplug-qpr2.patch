@@ -1,0 +1,66 @@
+diff --git a/system/stack/hid/hidd_conn.cc b/system/stack/hid/hidd_conn.cc
+--- a/system/stack/hid/hidd_conn.cc
++++ b/system/stack/hid/hidd_conn.cc
+@@ -390,8 +390,8 @@
+     p_hcon->conn_state = HID_CONN_STATE_UNUSED;
+
+     if (hd_cb.pending_vc_unplug) {
+-      hd_cb.callback(hd_cb.device.addr, HID_DHOST_EVT_VC_UNPLUG, p_hcon->disc_reason, NULL);
+       hd_cb.pending_vc_unplug = FALSE;
++      hd_cb.callback(hd_cb.device.addr, HID_DHOST_EVT_VC_UNPLUG, p_hcon->disc_reason, NULL);
+     } else {
+       hd_cb.callback(hd_cb.device.addr, HID_DHOST_EVT_CLOSE, p_hcon->disc_reason, NULL);
+     }
+@@ -533,10 +533,9 @@
+           break;
+
+         case HID_PAR_CONTROL_VIRTUAL_CABLE_UNPLUG:
+-          hidd_conn_disconnect();
+-
+-          // set flag so we can notify properly when disconnected
++          // Disconnect can synchronously dispatch the final HID event.
+           hd_cb.pending_vc_unplug = TRUE;
++          hidd_conn_disconnect();
+           break;
+       }
+
+diff --git a/system/stack/test/hid/stack_hid_test.cc b/system/stack/test/hid/stack_hid_test.cc
+--- a/system/stack/test/hid/stack_hid_test.cc
++++ b/system/stack/test/hid/stack_hid_test.cc
+@@ -369,15 +369,33 @@
+   hd_cb.device.conn.conn_flags |= HID_CONN_FLAGS_CONGESTED;
+   hd_cb.pending_vc_unplug = false;
+
++  static int unplug_events;
++  unplug_events = 0;
+   hd_cb.callback = [](const RawAddress& bd_addr, uint8_t event, uint32_t, BT_HDR*) {
+-    ASSERT_EQ(bd_addr, kRawAddress);
+-    ASSERT_EQ(HID_DHOST_EVT_CLOSE, event);
++    EXPECT_EQ(bd_addr, kRawAddress);
++    EXPECT_EQ(HID_DHOST_EVT_VC_UNPLUG, event);
++    EXPECT_FALSE(hd_cb.pending_vc_unplug);
++    ++unplug_events;
+   };
+
+   EXPECT_CALL(l2cap_interface_, L2CA_SetIdleTimeoutByBdAddr(_, _, _)).WillRepeatedly(Return(true));
+   EXPECT_CALL(l2cap_interface_, L2CA_DisconnectReq(_)).WillRepeatedly(Return(true));
+   l2cap_callbacks.pL2CA_DataInd_Cb(cid, p_msg);
+-  ASSERT_EQ(true, hd_cb.pending_vc_unplug);
++  EXPECT_EQ(1, unplug_events);
++  EXPECT_FALSE(hd_cb.pending_vc_unplug);
++
++  // The next ordinary disconnect must not inherit the previous unplug.
++  hd_cb.device.conn.conn_state = HID_CONN_STATE_CONNECTED;
++  hd_cb.device.conn.ctrl_cid = cid;
++  hd_cb.device.conn.intr_cid = cid + 1;
++  static int close_events;
++  close_events = 0;
++  hd_cb.callback = [](const RawAddress&, uint8_t event, uint32_t, BT_HDR*) {
++    EXPECT_EQ(HID_DHOST_EVT_CLOSE, event);
++    ++close_events;
++  };
++  EXPECT_EQ(HID_SUCCESS, hidd_conn_disconnect());
++  EXPECT_EQ(1, close_events);
+ }
+
+ TEST_F(StackHidTest, hd_conn_ind_psm_intr) {

@@ -44,7 +44,14 @@ fn rb_connect(target,authenticate){
     qa_line(h_cat3("@@@ Bluetooth connection: ",target,h_cat(" self_address=",hc_addr)));
     if authenticate{
         br_secure();while !br_authenticated{rb_tick(end);}qa_line("Bluetooth connection authenticated");
-        if br_encrypt{while !br_encrypted{rb_tick(end);}qa_line("Bluetooth connection encrypted");}
+    }else if br_encrypt && !br_encrypted{
+        // Modern Android requires encryption before opening RFCOMM even on
+        // an insecure listener. Request only encryption on the Netsim link.
+        br_cmd(0x0413,h_cat(hc_word(lc_handle),"01"));
+    }
+    if br_encrypt{
+        while !br_encrypted{rb_tick(end);}
+        qa_line("Bluetooth connection encrypted");
     }
     // Android also discovers services immediately after pairing. Complete
     // that SDP transaction before initiating the reverse search.
@@ -59,7 +66,7 @@ fn main(argc,argv){
     let peer=qa_opt("--name","");let target=qa_opt("--target","");let port=h_number(qa_opt("--tcp-port","0"));let id=qa_opt("--uuid","");
     h_assert(h_starts(peer,"Collie RFCOMM inbound bt-in-") && h_len(peer)<100 && h_len(target)==17 && port>=1024 && port<=65535,"Use the private incoming RFCOMM driver");
     h_assert(h_len(h_replace(target,":",""))==12,"Expected a test adapter address");hc_wire(id);rb_uuid=h_replace(id,"-","");
-    br_encrypt=qa_arg("--encrypt");let auth=qa_arg("--authenticate");h_assert(auth || !br_encrypt,"Encryption requires authentication");
+    br_encrypt=qa_arg("--encrypt");let auth=qa_arg("--authenticate");br_nonbonding=!auth;
     hc_connect(c_json("{\"ready\":false}"),240000);br_init(peer,0);
     let listener=tcp_listen("127.0.0.1",h_int(port),1);hc_require(listener>=0,"Cannot listen for local probe");
     hc_ready();qa_line(h_cat("Listening for TCP connections on port ",h_int(port)));

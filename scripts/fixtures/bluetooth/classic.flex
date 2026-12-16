@@ -1,5 +1,5 @@
-// BR/EDR for the private Android Emulator controller. Only the single
-// simulator peer is paired. A temporary link key lives in memory until exit.
+// BR/EDR for a single peer on the private Android emulator controller.
+// When pairing is requested the link key stays in memory until exit.
 import "acl.flex";
 global br_channels=0;
 global br_key=0;
@@ -14,6 +14,7 @@ global br_link=0;
 global br_role=1;
 global br_trace=0;
 global br_hid=0;
+global br_nonbonding=0;
 
 fn br_et(name){
     if br_trace{qa_line(h_cat3("HCI ",name,h_cat(" ",cj_text(hc_state,"phase"))));}
@@ -121,7 +122,9 @@ fn br_connect(address){
 }
 fn br_secure(){
     if !br_encrypted && !br_auth{
-        br_auth=1;br_cmd(0x0411,hc_word(lc_handle));
+        br_auth=1;
+        qa_flag(br_link,"authentication_requested",1);hc_save();
+        br_cmd(0x0411,hc_word(lc_handle));
     }
 }
 fn br_connected(p){
@@ -129,6 +132,8 @@ fn br_connected(p){
     lc_up(hc_u16(p+1),p+3);br_device=lc_peer;br_encrypted=load8(p+10)!=0;br_auth=0;br_authenticated=br_encrypted;
     qa_flag(hc_state,"acl_connected",1);let address=hc_address(p+3);let peers=cj_array(hc_state,"acl_peers");j_push(peers,j_string(address));
     br_link=qa_str(j_object(),"peer",address);qa_num(br_link,"role",br_role);qa_flag(br_link,"encrypted",br_encrypted);
+    qa_flag(br_link,"authentication_requested",0);
+    qa_flag(br_link,"authentication_complete_observed",0);
     j_push(cj_array(hc_state,"acl_links"),br_link);hc_save();
     if br_security && j_count(peers)>1{br_secure();}
 }
@@ -150,10 +155,22 @@ fn br_controller(op,p,n){
         if br_key && h_equal(peer,br_device){br_cmd(0x040b,h_cat(peer,br_key));}
         else{br_cmd(0x040c,peer);}
     }
-    if op==24 && n>=23 && h_equal(br_device,h_hex(p,6)){br_key=h_hex(p+6,16);}
-    if op==49 && n==6 && h_equal(br_device,h_hex(p,6)){br_cmd(0x042b,h_cat(br_device,"030004"));}
+    if op==24 && n>=23 && h_equal(br_device,h_hex(p,6)){
+        br_key=h_hex(p+6,16);
+        // HCI Link Key Notification ends with the public key type. The key
+        // itself stays private to this process and never enters a receipt.
+        if br_link{qa_num(br_link,"link_key_type",load8(p+22));hc_save();}
+    }
+    if op==49 && n==6 && h_equal(br_device,h_hex(p,6)){
+        // NoInputNoOutput, no OOB data. Just Works peers can encrypt
+        // without requesting a persistent pairing on the test device.
+        let caps="030004";if br_nonbonding{caps="030000";}
+        br_cmd(0x042b,h_cat(br_device,caps));
+    }
     if op==51 && n>=10 && h_equal(br_device,h_hex(p,6)){br_cmd(0x042c,br_device);}
-    if op==6 && n==3 && br_auth{
+    if op==6 && n==3 && hc_u16(p+1)==lc_handle{
+        qa_flag(br_link,"authentication_complete_observed",1);hc_save();
+        if !br_auth{return 0;}
         hc_require(!load8(p),"Simulator authentication failed");br_authenticated=1;
         if br_encrypt && !br_encrypted{br_cmd(0x0413,h_cat(hc_word(lc_handle),"01"));}
     }

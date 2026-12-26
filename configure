@@ -35,6 +35,7 @@ if [ "$sdk" != "$local_sdk" ]; then
     ln -sfn -- "$sdk" "$local_sdk"
 fi
 mkdir -p "$root/build"
+"$root/scripts/prepare-agent.sh"
 printf '%s\n' "$actual" > "$root/build/sdk-revision"
 if [ -n "$(git -C "$sdk" status --porcelain -- compiler vm lib libs scripts/lib)" ]; then
     echo 'Using a modified SDK working tree; builds include its local changes.' >&2

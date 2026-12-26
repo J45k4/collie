@@ -1,5 +1,5 @@
 import "../adapters/linux.flex";
-import "../providers/codex.flex";
+import "agent-loop.flex";
 import "../flexscript/libs/tui/terminal.flex";
 
 global cx_usage=0;
@@ -120,13 +120,17 @@ fn collie_needs_compaction(messages,info) {
     let full=co_count(info,"usable_context_window");tu_reset(mark);
     return co_history_near_limit(messages) || (limit>=0 && used>=limit) || (full>=0 && used>=full);
 }
-fn collie_compact(config,messages,trace,pending,automatic) {
+fn collie_compact(config,loop,trace,pending,automatic,model) {
+    let issue=agent_compact(loop,model);if issue {return c_error(issue);}
+    let cmd=agent_claim(loop);let messages=j_need(loop,"history");
     h_print(2,"Collie: compacting conversation\n");ce_note("status","Compacting conversation...");
     let request=j_object();j_set(request,"config",config);j_set(request,"messages",messages);let result=collie_adapter(config,"compact",request);
     let error=c_string(result,"error");if error {return result;}
     let item=co_compaction(j_get(result,"item"));if !item {return c_error("Compaction returned an invalid encrypted checkpoint.");}
     let next=co_compacted_history(messages,item);let before=co_count(co_context_usage(messages,cx_usage,cx_anchor),"total_tokens");let usage=co_context_usage(next,0,0);let after=co_count(usage,"total_tokens");
     if automatic && after>=before {return c_error("Compaction did not reduce context; original history was kept.");}
+    issue=cal_compacted(loop,cmd,next);if issue {return c_error(issue);}
+    next=j_need(loop,"history");
     cx_compactions=cx_compactions+1;cx_usage=usage;cx_anchor=j_count(next);
     let record=j_object();j_set(record,"event",j_string("compaction"));j_set(record,"text",j_string(""));j_set(record,"message",j_string(""));j_set(record,"source",j_string(""));j_set(record,"checkpoint",item);j_set(record,"before_tokens",j_int(before));j_set(record,"after_tokens",j_int(after));let spent=j_get(result,"usage");if spent {j_set(record,"usage",spent);}j_push(trace,record);collie_trace(config,trace);
     collie_checkpoint(next,pending,1);collie_context(next);ce_note("compacted","Conversation compacted.");h_print(2,"Collie: conversation compacted\n");
@@ -142,20 +146,28 @@ fn collie_loop(config) {
     let info=j_get(config,"model_info");if !info {let request=j_object();j_set(request,"config",config);info=collie_adapter(config,"model_info",request);}
     j_set(config,"turn_started",j_int(co_now()));
     let trace=j_array();
+    if !c_flag(config,"compact_only") {collie_message(messages,"user",j_s(config,"prompt"));}
+    let loop=cal_start(config,0,messages,j_n(config,"max_steps"));
+    h_assert(loop,"invalid agent history or reply limit");messages=j_need(loop,"history");
     if c_flag(config,"compact_only") {
-        if j_count(messages) {let result=collie_compact(config,messages,trace,0,0);let error=c_string(result,"error");if error {ce_note("error",h_cat("Compaction failed: ",error));return collie_complete(messages,trace,1);}messages=j_need(result,"messages");}
+        if j_count(messages) {let result=collie_compact(config,loop,trace,0,0,0);let error=c_string(result,"error");if error {ce_note("error",h_cat("Compaction failed: ",error));return collie_complete(messages,trace,1);}messages=j_need(result,"messages");}
         return collie_complete(messages,trace,0);
     }
     cw_prepare(config);cx_archive=cw_archive_load(config);
     if !ce_enabled {h_print(2,h_cat3("Collie: workspace ",j_s(config,"workspace_file"),"\n"));}
-    collie_message(messages,"user",j_s(config,"prompt"));
     collie_message(cx_archive,"user",j_s(config,"prompt"));collie_save_archive(config);
-    let step=0;let compacted_step=-1;
-    while !j_n(config,"max_steps") || step<j_n(config,"max_steps") {
+    while 1 {
+        let step=j_n(loop,"round");let budget=j_n(loop,"budget");
         collie_context(messages);
-        if collie_needs_compaction(messages,info) && compacted_step!=step {
-            let result=collie_compact(config,messages,trace,1,1);let error=c_string(result,"error");if error {h_print(2,h_cat3("Collie: compaction failed: ",error,"\n"));ce_note("error",h_cat("Compaction failed: ",error));return collie_complete(messages,trace,1);}messages=j_need(result,"messages");compacted_step=step;
+        if (!budget || step<budget) && j_n(loop,"compacted_round")!=step && collie_needs_compaction(messages,info) {
+            let result=collie_compact(config,loop,trace,1,1,0);let error=c_string(result,"error");if error {h_print(2,h_cat3("Collie: compaction failed: ",error,"\n"));ce_note("error",h_cat("Compaction failed: ",error));return collie_complete(messages,trace,1);}messages=j_need(result,"messages");
         }
+        let cmd=agent_claim(loop);
+        if h_equal(j_s(cmd,"kind"),"limit") {
+            h_print(2,"Collie: reply limit reached without completion\n");
+            ce_note("error","Reply limit reached without completion.");return collie_complete(messages,trace,2);
+        }
+        h_assert(h_equal(j_s(cmd,"kind"),"model"),"invalid model transition");
         if collie_bytes(messages)>8388608 || j_count(messages)>4095 {
             h_print(2,"Collie: conversation byte limit reached\n");
             ce_note("error","Conversation byte limit reached.");return collie_complete(messages,trace,2);
@@ -168,19 +180,26 @@ fn collie_loop(config) {
         ce_note("reply_start",h_cat("Generating reply ",h_int(step+1)));
         let reply=collie_adapter(config,"model",request);
         let error=j_get(reply,"error");
-        if error && c_flag(reply,"context_exceeded") && compacted_step!=step {
-            let result=collie_compact(config,messages,trace,1,1);let compact_error=c_string(result,"error");
-            if !compact_error {messages=j_need(result,"messages");compacted_step=step;j_set(request,"messages",messages);reply=collie_adapter(config,"model",request);error=j_get(reply,"error");}
+        if error && c_flag(reply,"context_exceeded") && j_n(loop,"compacted_round")!=step {
+            let result=collie_compact(config,loop,trace,1,1,cmd);let compact_error=c_string(result,"error");
+            if !compact_error {messages=j_need(result,"messages");cmd=agent_claim(loop);j_set(request,"messages",messages);reply=collie_adapter(config,"model",request);error=j_get(reply,"error");}
             else {reply=c_error(h_cat("Compaction failed: ",compact_error));error=j_get(reply,"error");}
+        }
+        if !error {
+            let problem=cal_reply(loop,cmd,reply);if problem {error=j_string(problem);}
         }
         if error {
             h_print(2,h_cat3("Collie: ",j_value(error),"\n"));
             ce_note("error",j_value(error));return collie_complete(messages,trace,1);
         }
         let text=j_s(reply,"text");let source=j_s(reply,"source");let message=j_s(reply,"message");
-        let output=j_need(reply,"items");let oi=0;while oi<j_count(output) {j_push(messages,j_at(output,oi));oi=oi+1;}
-        let reported=co_usage(j_get(reply,"usage"));if reported {cx_usage=reported;cx_anchor=j_count(messages);}
-        collie_context(messages);
+        let tools=h_equal(j_s(loop,"phase"),"tools");
+        let reported=co_usage(j_get(reply,"usage"));
+        if reported {
+            cx_usage=reported;cx_anchor=j_count(messages);
+            if tools {cx_anchor=cx_anchor+j_count(j_need(reply,"items"));}
+        }
+        if !tools {collie_context(messages);}
         if !ce_enabled && !c_flag(reply,"message_streamed") {h_print(1,message);}
         ce_data("reply",reply);
         // Keep terminal progress on its own line without changing piped prose.
@@ -190,30 +209,35 @@ fn collie_loop(config) {
         j_set(record,"role",j_string("assistant"));j_set(record,"content",j_string(message));j_push(cx_archive,record);collie_save_archive(config);
         let usage=j_get(reply,"usage");if usage {j_set(record,"usage",usage);}
         j_push(trace,record);
-        let call=j_get(reply,"tool_call");let observation=0;let host_error=0;
-        if !call {
-            collie_trace(config,trace);h_print(2,"Collie: done\n");return collie_complete(messages,trace,0);
+        if !tools {
+            collie_trace(config,trace);
+            if h_equal(j_s(loop,"phase"),"done") {
+                h_print(2,"Collie: done\n");return collie_complete(messages,trace,0);
+            }
+            // Commentary advances the round and leaves the turn open.
+            collie_checkpoint(messages,1,0);
         }else {
-            j_set(record,"tool_call",call);
+            let work=agent_claim(loop);
+            h_assert(h_equal(j_s(work,"kind"),"tool"),"invalid tool transition");
+            j_set(record,"tool_call",j_need(reply,"tool_call"));
             h_print(2,h_cat3("Collie: running program ",h_int(step+1),"\n"));
             ce_note("status",h_cat("Running program ",h_int(step+1)));
-            let execution=j_object();j_set(execution,"config",config);j_set(execution,"source",j_string(source));
+            let execution=j_object();j_set(execution,"config",config);j_set(execution,"source",j_need(work,"input"));
             j_set(execution,"history",cx_archive);
-            observation=collie_adapter(config,"run",execution);host_error=c_string(observation,"error");
+            let observation=collie_adapter(config,"run",execution);let host_error=c_string(observation,"error");
             if host_error {
                 observation=j_object();j_set(observation,"state",j_string("error"));j_set(observation,"executed",j_bool(0));j_set(observation,"phase",j_string("host"));j_set(observation,"exit_code",j_int(-1));j_set(observation,"stdout",j_string(""));j_set(observation,"stderr",j_string(host_error));
             }
+            let problem=agent_result(loop,work,j_dump(observation));
+            if problem {ce_note("error",problem);return collie_complete(messages,trace,1);}
+            j_set(record,"observation",observation);collie_trace(config,trace);
+            collie_save_archive(config);
+            collie_diagnostics(observation,0);
+            ce_data("observation",observation);
+            collie_checkpoint(messages,1,0);
+            collie_context(messages);
+            if host_error {ce_note("error",host_error);return collie_complete(messages,trace,1);}
         }
-        j_set(record,"observation",observation);collie_trace(config,trace);
-        collie_save_archive(config);
-        collie_diagnostics(observation,0);
-        ce_data("observation",observation);
-        let result=j_object();j_set(result,"type",j_string("custom_tool_call_output"));j_set(result,"call_id",j_need(call,"call_id"));j_set(result,"output",j_string(j_dump(observation)));j_push(messages,result);
-        collie_checkpoint(messages,1,0);
-        collie_context(messages);
-        if host_error {ce_note("error",host_error);return collie_complete(messages,trace,1);}
-        step=step+1;
     }
-    h_print(2,"Collie: reply limit reached without completion\n");
-    ce_note("error","Reply limit reached without completion.");return collie_complete(messages,trace,2);
+    return 1;
 }

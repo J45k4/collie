@@ -521,6 +521,7 @@ public class MainActivity extends Activity {
             anchor = saved.optInt("anchor", 0);
             pendingExecution = saved.optJSONObject("pending_execution");
         } else {
+            harness = new JSONObject();
             permissions = loadPermissions(null);
             messages = new JSONArray();
             archive = new JSONArray();

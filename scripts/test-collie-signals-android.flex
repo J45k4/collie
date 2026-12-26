@@ -3,7 +3,18 @@ import "lib/android-ui-test.flex";
 global sg_source=0;
 fn sg_program(call){return h_cat3(sg_source,"\nfn main(){return signals_live_",h_cat(call,"();}"));}
 fn sg_events(key,delay,answer){let events=j_array();j_push(events,at_tool_event(sg_program("source"),key,0));j_push(events,at_answer_event("42",delay));j_push(events,at_answer_event(answer,0));return events;}
-fn sg_feedback(sid,name){return at_pending(sid,0,"feedback",name);}
+fn sg_feedback(sid,name){
+    let state=at_pending(sid,0,"feedback",name);
+    let loop=j_need(state,"agent_loop");let batch=j_need(loop,"pending");
+    let calls=j_need(batch,"calls");let vm=j_need(j_need(state,"pending_execution"),"call");
+    h_assert(h_equal(j_s(loop,"phase"),"tool") && j_kind(j_need(loop,"history"))==0 &&
+        j_count(calls)==1 && !j_count(j_need(batch,"results")) && cj_int(state,"requests")==1,
+        "Feedback did not preserve the outstanding SDK call and request cursor");
+    let call=j_at(calls,0);
+    h_assert(h_equal(j_s(call,"call_id"),j_s(vm,"call_id")) && h_equal(j_s(call,"input"),j_s(vm,"input")),
+        "Saved VM work differs from the outstanding SDK tool");
+    return state;
+}
 fn sg_file(sid,file){return h_out(ut_ok(ut_args("exec-out","run-as","org.flexscript.collie","cat",h_cat3("files/workspaces/",sid,h_cat("/files/",file)),0),""));}
 fn sg_exists(sid,file){return h_status(ut_call(ut_args("shell","run-as","org.flexscript.collie","test","-f",h_cat3("files/workspaces/",sid,h_cat("/files/",file))),""))==0;}
 fn sg_one(r){let values=at_outputs(r);h_assert(j_count(values)==1,"Expected exactly one correlated final VM result");return j_at(values,0);}

@@ -7,6 +7,10 @@ cd "$root"
 export FLEXSCRIPT_LIB="$root/flexscript/libs"
 seed=${FLEXSCRIPT_COMPILER:-flexscript}
 mkdir -p build
+read -r agent < flexscript-agent.rev
+if [ ! -f build/agent/host-loop.flex ] || ! read -r prepared < build/agent-revision || [ "$prepared" != "$agent" ]; then
+    ./scripts/prepare-agent.sh
+fi
 # Compile the selected SDK every time, so SDK changes cannot reuse a stale host.
 "$seed" flexscript/compiler/main.flex -o build/compiler.new
 mv build/compiler.new build/compiler

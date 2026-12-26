@@ -81,6 +81,22 @@ Then configure and build Collie.
 the script links `../flexscript` by default. Use `./configure --sdk PATH` to
 link a different checkout. The script never replaces a real directory.
 
+The CLI, desktop and Android hosts use the Flexscript agent library.
+[`flexscript-agent.rev`](flexscript-agent.rev) pins it separately so the
+compiler and graphics checkout can stay at `flexscript.lock`. Configuration
+extracts only `libs/agent` into `build/` from a local Git repository containing
+that commit. It looks in `../flexscript` and `flexscript/` by default. For a
+separate clone, run `FLEXSCRIPT_AGENT_REPO=/path/to/flexscript ./configure`.
+Fetch both pinned commits first if working from a shallow checkout.
+
+The shared loop tracks model rounds, commentary, tool IDs and checkpoints.
+Collie supplies the provider transports, permission checks and restricted VM.
+An interrupted VM call keeps its original ticket across suspension and resume.
+If the VM has no safe checkpoint, Collie records the uncertain outcome and
+lets the model see it without running the program again.
+Resuming a model request keeps the current round and replaces the old
+request ticket. Resuming a manual compaction ends at the checkpoint.
+
 The pinned SDK includes the fix for hidden Wayland windows and scaled
 texture readback. See the [graphics checks](patches/README.md#flexscript-graphics)
 for verification.

@@ -618,12 +618,16 @@ build/tools/test-collie-workers-live --out build/android-collie-workers \
 
 ## Shared application core
 
-The Android adapter no longer implements worker scheduling or separate main and
-worker conversation loops. These policies run in ordinary shared Flexscript:
+The main chat and general workers use the same Flexscript agent library as
+the desktop and CLI. Each VM program keeps one tool call open across permission
+prompts, feedback, worker waits and process restarts.
 
 | Shared module | Responsibility |
 | --- | --- |
-| `core/session.flex` | Main/worker state transitions, history and tool-result correlation, compaction, output/view accumulation, persistence and safe restart policy |
+| Flexscript `libs/agent` | Model rounds, reply validation, call IDs, ordered results, history and compaction |
+| [`core/agent-loop.flex`](../core/agent-loop.flex) | Collie provider items and the raw Flexscript tool definition |
+| [`core/session-agent.flex`](../core/session-agent.flex) | Request tickets, checkpoint validation and matching a suspended VM to its original call |
+| [`core/session.flex`](../core/session.flex) | Main and worker commands, output and view accumulation, persistence and restart policy |
 | `core/scheduler.flex` | Job selection, concurrency cap, cancellation, permission revocation and recovery |
 | `core/permissions.flex` | Grant schema, conservative policy loading and permission UI metadata |
 | `core/checkpoint.flex` | VM checkpoint format, validation, budgets and continuation |

@@ -235,18 +235,25 @@ fn co_output(output) {
     let message=h_buffer();let items=j_array();let summaries=j_array();let summary_bytes=0;let call=0;let i=0;
     while i<j_count(output) {
         let item=j_at(output,i);let type=c_string(item,"type");
+        let status=cj_get(item,"status");
         if h_equal(type,"reasoning") {
+            if status && j_kind(status)!=0 && !h_equal(cj_text(item,"status"),"completed"){co_problem="Incomplete reasoning item.";return 0;}
             let parts=pt_summary_parts(item);if !parts{co_problem="Invalid reasoning summary.";return 0;}let k=0;
             while k<j_count(parts){let text=j_s(j_at(parts,k),"text");summary_bytes=summary_bytes+h_len(text);if summary_bytes>65536 || j_count(summaries)>=128{co_problem="Reasoning summaries exceed limit.";return 0;}if h_len(text){let part=j_object();j_set(part,"item_id",j_string(cj_text(item,"id")));j_set(part,"summary_index",j_int(k));j_set(part,"text",j_string(text));j_push(summaries,part);}k=k+1;}
             let reasoning=pt_reasoning(item);if reasoning {j_push(items,reasoning);}
         }
         else if h_equal(type,"custom_tool_call") {
+            if status && j_kind(status)!=0 && j_kind(status)!=2 {co_problem="Invalid flexscript tool call status.";return 0;}
             if call {co_problem="Multiple tool calls in one response are unsupported; no program was executed.";return 0;}call=pt_call(item);if !call {co_problem="Invalid flexscript tool call (name, ID, status or 64 KiB source limit); no program was executed.";return 0;}j_push(items,call);
         }else if h_equal(type,"message") && h_equal(c_string(item,"role"),"assistant") {
             let parts=j_get(item,"content");if !parts || j_kind(parts)!=3 {co_problem="Invalid assistant text content.";return 0;}let content=h_buffer();let k=0;
             while k<j_count(parts) {let part=j_at(parts,k);let text=0;if h_equal(c_string(part,"type"),"output_text") {text=c_string(part,"text");}else if h_equal(c_string(part,"type"),"refusal") {text=c_string(part,"refusal");}
                 if !text || h_size(message)+h_size(content)+h_len(text)>65536 {co_problem="Invalid or oversized assistant text.";return 0;}h_text(content,text);k=k+1;}
-            h_text(message,h_data(content));let m=j_object();j_set(m,"role",j_string("assistant"));j_set(m,"content",j_string(h_data(content)));pt_phase(m,item);j_push(items,m);
+            h_text(message,h_data(content));let m=j_object();j_set(m,"role",j_string("assistant"));j_set(m,"content",j_string(h_data(content)));
+            // Preserve phase and completion status for the shared loop.
+            if status && j_kind(status)!=0 && !h_equal(cj_text(item,"status"),"completed"){j_set(m,"status",status);}
+            let phase=cj_get(item,"phase");if phase && j_kind(phase)!=0{j_set(m,"phase",phase);}
+            j_push(items,m);
         }else {co_problem="Unexpected model output; only assistant text and the flexscript tool are supported.";return 0;}i=i+1;
     }
     let text=h_data(message);if !call && !h_len(h_trim(text)) {co_problem="Model returned no text or flexscript tool call.";return 0;}
@@ -303,7 +310,7 @@ fn co_generate(config,messages,step) {
         let auth=co_auth(j_s(config,"auth_file"));if !auth {return c_error(co_problem);}let body=j_dump(co_request(messages,cj_int(config,"turn_started")));let ok=co_open("chatgpt.com","443","/backend-api/codex/responses",auth,body,150000);if ok {reply=co_receive();}if http_session {tls_close(http_session);http_session=0;}
     }
     if !reply {let error=c_error(co_problem);if co_context_exceeded {j_set(error,"context_exceeded",j_bool(1));}return error;}
-    let call=j_get(reply,"tool_call");if call && pt_seen(messages,j_s(call,"call_id"),j_count(messages)) {return c_error("Repeated tool call ID; no program was executed.");}return reply;
+    return reply;
 }
 
 fn co_compact(config,messages) {

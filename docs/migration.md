@@ -11,10 +11,10 @@ The current app, tests, demo and tooling use compiled entry points. Run
 
 ## Ownership
 
-Collie owns its agent core, providers, permissions and automatic review policy,
+Collie owns its session and provider adapters, permissions and automatic review policy,
 UI screens, CLI, desktop and Android hosts, guest-facing tools, branding,
 application tests, build generators, packaging and application benchmark workloads.
-Flexscript owns the compiler, interpreter/JIT, VM, FlexDB, networking, images,
+Flexscript owns the agent loop, compiler, interpreter/JIT, VM, FlexDB, networking, images,
 TUI/GUI/UI primitives and generic language/library tests. Shared tests were split
 so Flexscript's compiler tool registry and CI do not require a Collie checkout.
 Generic JSON fixture utilities and neutral image fixtures now live in Flexscript.
@@ -26,6 +26,12 @@ Generic JSON fixture utilities and neutral image fixtures now live in Flexscript
 `--sdk PATH`. Use `--allow-sdk-mismatch` to select a different revision.
 The script reports local SDK edits and leaves them intact. CI checks out
 the pinned revision directly in `flexscript/`.
+
+`flexscript-agent.rev` pins the shared agent modules independently.
+`scripts/prepare-agent.sh` extracts those modules from Git under `build/agent`.
+`core/agent-loop.flex` adapts Collie's verified provider items to the SDK.
+`core/session-agent.flex` stores the SDK checkpoint alongside the session
+and reattaches the existing message history when a host resumes a turn.
 
 The CLI and embedded desktop/Android engines consume the same SDK. Source
 assembly still flattens the compiler and adapts its allocation, cancellation and

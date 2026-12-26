@@ -72,5 +72,7 @@ fn main(argc,argv) {
         if h_equal(j_s(config,"prompt"),"host failure") {h_print(1,j_dump(c_error("Fixture isolated VM could not start.")));return 0;}
         let result=cp_execute_history(config,j_s(request,"source"),j_get(request,"history"));h_print(1,j_dump(result));return 0;
     }
-    return collie_cli(argc,argv);
+    let status=collie_cli(argc,argv);
+    if argc==2 && h_equal(load64(argv+8),"--turn-worker") && h_getenv("COLLIE_FIXTURE_SLOW_EXIT") {h_sleep(180);}
+    return status;
 }

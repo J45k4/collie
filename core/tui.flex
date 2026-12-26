@@ -14,7 +14,6 @@ global cu_worker=0;
 global cu_scratch=0;
 global cu_complete=0;
 global cu_status=0;
-global cu_error=0;
 global cu_log=0;
 global cu_history=0;
 global cu_session=0;
@@ -89,7 +88,7 @@ fn cu_workspace() {
     j_set(cu_config,"workspace_file",j_string(path));j_set(cu_config,"history_file",j_string(h_join(cu_history,h_cat(cu_session,".json"))));return 0;
 }
 fn cu_new() {
-    cu_context=j_array();cu_items=j_array();cu_reply=0;cu_error=0;cu_clear_at=0;cu_scroll=0;cu_scope=0;
+    cu_context=j_array();cu_items=j_array();cu_reply=0;cu_clear_at=0;cu_scroll=0;cu_scope=0;
     cu_last_usage=0;cu_compactions=0;cu_pending_recorded=0;cu_manual=0;cu_measure();cu_model_info();
     cu_session=h_cat3(h_int(syscall(201,0,0,0,0,0,0)),"-",h_cat3(h_int(syscall(39,0,0,0,0,0,0)),"-",h_int(net_now())));
     cu_workspace();
@@ -151,8 +150,14 @@ fn cu_resume(id) {
     cu_compactions=co_count(data,"compactions");if cu_compactions<0 {cu_compactions=0;}
     cu_clear_at=0;cu_scroll=0;cu_scope=0;cu_reply=0;return cu_stage("Resumed saved conversation.");
 }
+// The final event can precede worker exit. Publish its status only once
+// another command can be accepted and the session has been saved.
+fn cu_finish_turn() {
+    if cu_complete {cu_stage(cu_complete);cu_complete=0;}
+    cu_save();cu_dirty=1;return 0;
+}
 fn cu_cancel() {
-    if !cu_worker {return 0;}h_stop(cu_worker);cu_worker=0;if cu_complete {cu_complete=0;cu_save();return 0;}
+    if !cu_worker {return 0;}h_stop(cu_worker);cu_worker=0;if cu_complete {return cu_finish_turn();}
     if cu_manual {cu_stage("Compaction stopped.");cu_save();return 0;}
     if !cu_reply {cu_reply=cu_item("assistant","");}
     j_set(cu_reply,"error",j_string("Turn cancelled. Any in-flight execution may be incomplete."));
@@ -174,7 +179,7 @@ fn cu_submit() {
     if h_len(text)>16384 {return cu_stage("Prompt exceeds 16 KiB.");}
     if j_count(cu_items)>4000 || collie_bytes(cu_items)>7340032 {return cu_stage("Local transcript is full. Use /new.");}
     cu_manual=0;cu_pending_recorded=0;cu_before_usage=cu_last_usage;cu_before_anchor=j_count(cu_context);
-    text=te_submit();cu_prompt=text;cu_item("user",text);cu_reply=0;cu_complete=0;cu_error=0;cu_scroll=0;cu_scope=0;
+    text=te_submit();cu_prompt=text;cu_item("user",text);cu_reply=0;cu_complete=0;cu_scroll=0;cu_scope=0;
     let config=cu_turn_config();j_set(config,"prompt",j_string(text));
     // h_spawn inherits the terminal's blocked signal mask. The turn entry point
     // restores it before launching adapters; parent-death SIGKILL covers exits.
@@ -198,11 +203,16 @@ fn cu_event(e) {
         cu_last_usage=co_usage(j_get(data,"usage"));cu_pending_recorded=c_flag(data,"pending_prompt");
         cu_compactions=j_n(data,"compactions");cu_before_usage=cu_last_usage;cu_before_anchor=j_count(cu_context);
     }
-    else if h_equal(kind,"compacted") {cu_stage(j_s(e,"text"));}
+    else if h_equal(kind,"compacted") && !cu_manual {cu_stage(j_s(e,"text"));}
     else if h_equal(kind,"observation") && cu_reply {j_set(cu_reply,"observation",j_need(e,"data"));cu_stage(cu_observation_label(j_need(e,"data")));}
     else if h_equal(kind,"status") {cu_stage(j_s(e,"text"));}
-    else if h_equal(kind,"error") {cu_error=1;if !cu_reply {cu_reply=cu_item("assistant","");}j_set(cu_reply,"error",j_need(e,"text"));cu_stage("Turn failed.");}
-    else if h_equal(kind,"done") {cu_context=j_need(e,"messages");cu_last_usage=co_usage(j_get(e,"usage"));cu_compactions=j_n(e,"compactions");cu_complete=1;if !j_n(e,"status") {let text="Done.";if cu_manual {text="Conversation compacted.";}cu_stage(text);}else {cu_stage("Turn failed.");}}
+    else if h_equal(kind,"error") {if !cu_reply {cu_reply=cu_item("assistant","");}j_set(cu_reply,"error",j_need(e,"text"));}
+    else if h_equal(kind,"done") {
+        cu_context=j_need(e,"messages");cu_last_usage=co_usage(j_get(e,"usage"));cu_compactions=j_n(e,"compactions");
+        cu_complete="Done.";
+        if j_n(e,"status") {cu_complete="Turn failed.";}
+        else if cu_manual {cu_complete="Conversation compacted.";}
+    }
     cu_dirty=1;return 0;
 }
 fn cu_pump() {
@@ -218,7 +228,7 @@ fn cu_pump() {
         h_close(load64(p+32));store64(p+32,-1);cu_worker=0;
         if !cu_complete {if !cu_reply {cu_reply=cu_item("assistant","");}let details=h_data(cu_log);if h_len(details)>4096 {details=details+h_len(details)-4096;}j_set(cu_reply,"error",j_string(h_cat("Worker failed before completing the turn.\n",details)));cu_stage("Turn failed.");
             if !cu_manual {let anchor=j_count(cu_context);if !cu_pending_recorded {cu_last_usage=cu_before_usage;anchor=cu_before_anchor;collie_message(cu_context,"user",cu_prompt);}collie_message(cu_context,"assistant","Turn failed before completing. Any in-flight execution may be incomplete.");cu_last_usage=co_context_usage(cu_context,cu_last_usage,anchor);}}
-        cu_save();cu_dirty=1;
+        cu_finish_turn();
     }
     // Watch for a stalled worker without timing out a turn that is still progressing.
     if cu_worker && net_now()-load64(p+80)>6400000 {cu_cancel();cu_stage("Turn timed out.");}return 0;

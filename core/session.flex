@@ -11,6 +11,7 @@ import "../providers/imagegen.flex";
 import "signals.flex";
 import "autoreview.flex";
 import "script-timing.flex";
+import "session-agent.flex";
 global ch_config=0;
 global ch_events=0;
 fn ch_pending(s){let p=cj_get(s,"pending");if p && j_kind(p)==4{return p;}p=cj_get(s,"pending_execution");if p && j_kind(p)==4{return p;}return 0;}
@@ -18,6 +19,7 @@ fn ch_pending_phase(p){let kind=cj_text(cj_get(p,"signal"),"kind");if h_equal(ki
 fn ch_set_pending(s,p){if !p{p=cj_null();}if cj_int(ch_config,"agent_id"){j_set(s,"pending",p);j_set(s,"pending_execution",cj_null());}else{j_set(s,"pending",cj_null());j_set(s,"pending_execution",p);}return p;}
 fn ch_restart(s){
     if !ch_pending(s) || !cj_int(s,"turn_started"){j_set(s,"turn_started",j_int(co_now()));}
+    j_set(s,"last_result",j_string(""));
     j_set(s,"step",j_int(0));j_set(s,"requests",j_int(0));j_set(s,"compacted_step",j_int(-1));j_set(s,"error",j_string(""));j_set(s,"finish_status",j_string(""));j_set(s,"review_denials",j_int(0));j_set(s,"manual_compact",j_bool(0));return 0;}
 fn ch_normalize(s){
     if !s || j_kind(s)!=4{s=j_object();}cj_array(s,"messages");cj_array(s,"archive");cj_array(s,"cards");
@@ -55,7 +57,7 @@ fn ch_archive(s,item){
     if h_equal(type,"custom_tool_call"){out=j_object();j_set(out,"role",j_string("assistant"));j_set(out,"source",j_string(j_s(item,"input")));j_set(out,"content",j_string(""));}
     if h_equal(type,"custom_tool_call") || cj_get(item,"role"){j_push(cj_array(s,"archive"),out);}return 0;
 }
-fn ch_items(s,reply){let items=j_need(reply,"items");let i=0;while i<j_count(items){let item=j_at(items,i);j_push(cj_array(s,"messages"),item);ch_archive(s,item);i=i+1;}return 0;}
+fn ch_archive_items(s,items){let i=0;while i<j_count(items){ch_archive(s,j_at(items,i));i=i+1;}return 0;}
 fn ch_summaries(s,reply){let parts=cj_get(reply,"summaries");if !parts || j_kind(parts)!=3{return 0;}let i=0;while i<j_count(parts){let part=j_at(parts,i);let text=cj_text(part,"text");if h_len(text){j_set(part,"display_index",j_int(i));ch_card(s,"thinking",text,part);}i=i+1;}return 0;}
 fn ch_worker_finish(s,status,error){
     let id=cj_int(ch_config,"agent_id");if !id{return 0;}let r=ch_host_action("finish",id);j_set(r,"status",j_string(status));j_set(r,"revision",j_int(cj_int(s,"revision")));j_set(r,"result",j_string(cj_text(s,"last_result")));j_set(r,"error",j_string(error));return ag_host(r);
@@ -87,17 +89,39 @@ fn ch_observe(s,o){
     // The final observation describes the whole call across all checkpoints.
     if cj_int(ch_config,"script_timing"){j_set(o,"script_elapsed_ms",j_int(cj_int(p,"script_total_ms")));}
     j_set(o,"stdout",j_string(cj_text(p,"stdout")));j_set(o,"stderr",j_string(cj_text(p,"stderr")));j_set(o,"output_truncated",j_bool(cj_int(p,"output_truncated")));views=cj_get(p,"views");if views{j_set(o,"views",views);}
-    let signals=cj_get(p,"signals");if signals{j_set(o,"signals",signals);}let reply=j_need(p,"reply");ch_items(s,reply);let result=j_object();j_set(result,"type",j_string("custom_tool_call_output"));j_set(result,"call_id",j_need(j_need(p,"call"),"call_id"));j_set(result,"output",j_string(j_dump(o)));j_push(cj_array(s,"messages"),result);
+    let signals=cj_get(p,"signals");if signals{j_set(o,"signals",signals);}let loop=cha_loop(s);
+    let items=j_need(j_need(loop,"pending"),"items");
+    let error=agent_result(loop,agent_claim(loop),j_dump(o));if error{return c_error(error);}
+    ch_archive_items(s,items);
     let archived=j_object();j_set(archived,"role",j_string("user"));j_set(archived,"content",j_string(h_cat("VM observation (data): ",j_dump(o))));j_set(archived,"observation",o);j_push(cj_array(s,"archive"),archived);ch_card(s,"result",ch_result_text(o),o);
-    let usage=cj_get(reply,"usage");if !usage{usage=cj_null();}j_set(s,"usage",usage);j_set(s,"anchor",j_int(j_count(cj_array(s,"messages"))-1));ch_set_pending(s,0);j_set(s,"step",j_int(cj_int(s,"step")+1));j_set(s,"phase",j_string("next"));return 0;
+    j_set(s,"usage",j_need(loop,"usage"));j_set(s,"anchor",j_int(j_count(cj_array(s,"messages"))-1));
+    ch_set_pending(s,0);j_set(s,"step",j_need(loop,"round"));j_set(s,"phase",j_string("next"));return 0;
 }
 fn ch_reply(s,reply){
-    j_set(s,"requests",j_int(cj_int(s,"requests")+1));
-    ch_summaries(s,reply);
-    let prose=cj_text(reply,"message");j_set(s,"last_result",j_string(prose));if h_len(prose){ch_card(s,"assistant",prose,0);}let call=cj_get(reply,"tool_call");
-    if !call || j_kind(call)!=4{ch_items(s,reply);let usage=cj_get(reply,"usage");if !usage{usage=cj_null();}j_set(s,"usage",usage);j_set(s,"anchor",j_int(j_count(cj_array(s,"messages"))));ch_set_pending(s,0);j_set(s,"phase",j_string("done"));return 0;}
-    let id=j_s(call,"call_id");let messages=cj_array(s,"messages");let i=0;while i<j_count(messages){if h_equal(cj_text(j_at(messages,i),"call_id"),id){return c_error("Repeated tool call ID; no program ran.");}i=i+1;}
-    let p=j_object();j_set(p,"call",call);j_set(p,"reply",reply);ch_set_pending(s,p);ch_card(s,"source",j_s(call,"input"),0);j_set(s,"phase",j_string("vm"));return 0;
+    let loop=cha_loop(s);let call=cj_get(reply,"tool_call");
+    if !h_equal(cj_text(s,"phase"),"model") || !h_equal(cj_text(loop,"phase"),"model"){
+        let history=cj_array(s,"messages");
+        if call && pt_seen(history,cj_text(call,"call_id"),j_count(history)){return c_error("Repeated tool call ID; no program ran.");}
+        return c_error("No model reply is pending.");
+    }
+    let error=cal_reply(loop,agent_claim(loop),reply);if error{return c_error(error);}
+    j_set(s,"requests",j_int(cj_int(s,"requests")+1));ch_summaries(s,reply);
+    let progress=cj_text(loop,"progress");let answer=cj_text(loop,"answer");
+    if h_len(progress){ch_card(s,"assistant",progress,0);}
+    if h_equal(cj_text(loop,"phase"),"tools"){
+        let work=agent_claim(loop);
+        if !h_equal(cj_text(work,"kind"),"tool"){return c_error("Expected a Flexscript tool command.");}
+        let p=j_object();j_set(p,"call",pt_call(call));ch_set_pending(s,p);
+        ch_card(s,"source",j_s(work,"input"),0);j_set(s,"phase",j_string("vm"));return 0;
+    }
+    ch_archive_items(s,j_need(reply,"items"));j_set(s,"usage",j_need(loop,"usage"));
+    j_set(s,"anchor",j_int(j_count(cj_array(s,"messages"))));ch_set_pending(s,0);
+    j_set(s,"step",j_need(loop,"round"));
+    if h_equal(cj_text(loop,"phase"),"done"){
+        j_set(s,"last_result",j_string(answer));ch_card(s,"assistant",answer,0);
+        j_set(s,"phase",j_string("done"));
+    }else{j_set(s,"phase",j_string("next"));}
+    return 0;
 }
 fn ch_set_feedback(p,answer){j_set(p,"feedback",answer);j_set(j_need(p,"signal"),"answer",answer);let signals=cj_array(p,"signals");if j_count(signals){j_set(j_at(signals,j_count(signals)-1),"answer",answer);}return 0;}
 fn ch_review(s,request,error){
@@ -197,9 +221,28 @@ fn ch_thread_select(s,id){
     j_set(contexts,h_int(active),prior);j_set(contexts,h_int(id),cj_null());
     j_set(s,"active_thread",j_int(id));return 1;
 }
+fn ch_resume(s){
+    let p=ch_pending(s);let loop=cha_loop(s);
+    let manual=h_equal(cj_text(s,"phase"),"compact") && cj_int(s,"manual_compact");
+    if !loop || j_kind(loop)!=4 {
+        let requests=cj_int(s,"requests");ch_restart(s);
+        if p{j_set(s,"requests",j_int(requests));}
+    }else{
+        // The outstanding SDK run owns the round, request cursor and
+        // compaction policy. Reset those only when starting a new turn.
+        j_set(s,"error",j_string(""));j_set(s,"finish_status",j_string(""));
+    }
+    let phase="next";
+    if p{
+        j_set(p,"restored",j_bool(1));ch_set_pending(s,p);phase=ch_pending_phase(p);
+        let feedback=cj_get(p,"feedback");
+        if h_equal(cj_text(cj_get(p,"signal"),"kind"),"feedback") && (!feedback || j_kind(feedback)!=4){phase="feedback";}
+    }else if manual{j_set(s,"manual_compact",j_bool(1));phase="compact";}
+    j_set(s,"phase",j_string(phase));return 0;
+}
 fn ch_worker_open(request){
-    let id=cj_int(ch_config,"agent_id");let text=c_read(ch_path(id),8388608);let s=0;if text{s=c_json(text);}s=ch_normalize(s);let requests=cj_int(s,"requests");j_set(s,"revision",j_int(cj_int(request,"revision")));ch_restart(s);if ch_pending(s){j_set(s,"requests",j_int(requests));}j_set(s,"run",j_int(cj_int(s,"run")+1));
-    let p=ch_pending(s);if p{j_set(p,"restored",j_bool(1));ch_set_pending(s,p);let phase=ch_pending_phase(p);let feedback=cj_get(p,"feedback");if h_equal(cj_text(cj_get(p,"signal"),"kind"),"feedback") && (!feedback || j_kind(feedback)!=4){phase="feedback";}j_set(s,"phase",j_string(phase));}else{j_set(s,"phase",j_string("next"));}
+    let id=cj_int(ch_config,"agent_id");let text=c_read(ch_path(id),8388608);let s=0;if text{s=c_json(text);}s=ch_normalize(s);
+    j_set(s,"revision",j_int(cj_int(request,"revision")));ch_resume(s);j_set(s,"run",j_int(cj_int(s,"run")+1));
     cw_config=ch_config;if !ag_open(){return c_error(cw_problem);}let after=cj_int(s,"cursor");let t=ag_table("collie_messages");let rows=load64(t+24);let i=0;
     while i<fd_size(rows){let row=fd_table_row(t,i);if row && load64(row+8) && ag_number(row,0)==id && flexdb_rowid(row)>after{j_set(s,"cursor",j_int(flexdb_rowid(row)));if h_equal(ag_text(row,1),"user") && h_equal(ag_text(row,3),"message"){let item=j_object();j_set(item,"role",j_string("user"));j_set(item,"content",j_string(ag_text(row,2)));j_push(cj_array(s,"messages"),item);j_push(cj_array(s,"archive"),item);}}i=i+1;}return s;
 }
@@ -263,7 +306,11 @@ fn ch_command(s){
             let limits=ch_limits(s);
             compact=cj_int(j_need(limits,"usage"),"total_tokens")>=cj_int(limits,"auto_compact_token_limit") || co_history_near_limit(cj_array(s,"messages"));
         }
-        if compact{phase="compact";}else{phase="model";}j_set(s,"phase",j_string(phase));
+        let error=cha_model(s,compact);if error{return error;}phase=cj_text(s,"phase");
+    }else if h_equal(phase,"compact") && cj_int(s,"manual_compact"){
+        let error=cha_model(s,1);if error{return error;}
+    }else if h_equal(phase,"model") || h_equal(phase,"compact"){
+        return c_error("A model request is already pending.");
     }
     if h_equal(phase,"model") || h_equal(phase,"compact"){j_set(cmd,"kind",j_string("model"));j_set(cmd,"compact",j_bool(h_equal(phase,"compact")));j_set(cmd,"engine_op",j_int(1));if h_equal(phase,"compact"){j_set(cmd,"engine_op",j_int(4));}j_set(cmd,"step",j_int(cj_int(s,"step")));j_set(cmd,"response_index",j_int(cj_int(s,"requests")));return cmd;}
     j_set(cmd,"kind",j_string("done"));if h_equal(phase,"failed"){j_set(cmd,"error",j_string(cj_text(s,"error")));}return cmd;
@@ -278,6 +325,7 @@ fn ch_host(request){
     if h_equal(action,"imagegen_transport"){let auth=co_auth_tokens(j_need(request,"auth"));if !auth{return c_error(co_problem);}return ig_transport(auth);}
     let s=ch_normalize(cj_get(request,"state"));let failed=0;
     if h_equal(action,"open_worker"){s=ch_worker_open(request);if h_len(cj_text(s,"error")){return s;}}
+    if ch_pending(s) && (h_equal(action,"begin") || h_equal(action,"compact")){return c_error("Finish the pending program first.");}
     if h_equal(action,"retry_reply"){
         let id=cj_int(request,"card_id");
         if cj_int(ch_config,"agent_id") || ch_pending(s) || !login_retryable(s,id){return c_error("This reply can no longer be retried.");}
@@ -293,13 +341,18 @@ fn ch_host(request){
         ch_restart(s);ch_user(s,j_s(request,"text"),cj_get(request,"attachments"));j_set(s,"phase",j_string("next"));}
     if h_equal(action,"discard_script"){
         if !ch_pending(s) || !h_equal(cj_text(s,"phase"),"script_paused"){return c_error("No timed script is paused.");}
-        ch_script_stop(s,"You stopped the paused script.");
     }
     if h_equal(action,"resume") && h_equal(cj_text(s,"phase"),"script_paused") && ch_pending(s){
         j_set(ch_pending(s),"script_reviews",j_int(0));
     }
-    if h_equal(action,"resume"){let requests=cj_int(s,"requests");ch_restart(s);let p=ch_pending(s);if p{j_set(s,"requests",j_int(requests));j_set(p,"restored",j_bool(1));ch_set_pending(s,p);let phase=ch_pending_phase(p);let feedback=cj_get(p,"feedback");if h_equal(cj_text(cj_get(p,"signal"),"kind"),"feedback") && (!feedback || j_kind(feedback)!=4){phase="feedback";}j_set(s,"phase",j_string(phase));}else{j_set(s,"phase",j_string("next"));}}
+    if h_equal(action,"resume"){ch_resume(s);}
     if h_equal(action,"compact"){j_set(s,"manual_compact",j_bool(1));j_set(s,"phase",j_string("compact"));}
+    let invalid=cha_load(s,action);if invalid{return c_error(invalid);}
+    if !cha_ticket(s,cj_get(request,"agent_ticket")){return c_error("Stale agent completion.");}
+    if h_equal(action,"discard_script"){ch_script_stop(s,"You stopped the paused script.");}
+    if h_equal(action,"next") && h_equal(cj_text(s,"phase"),"vm") && !cj_int(ch_pending(s),"resume"){
+        return c_error("A VM invocation is already pending.");
+    }
     j_set(s,"fixture",j_bool(cj_int(request,"fixture")));
     if h_equal(action,"reply"){failed=ch_reply(s,j_need(request,"reply"));}
     if h_equal(action,"reviewed"){failed=ch_review(s,request,"");}
@@ -312,7 +365,7 @@ fn ch_host(request){
     if h_equal(action,"admin_result"){failed=ch_admin_result(s,cj_text(request,"report"),cj_text(request,"error"));}
     if h_equal(action,"image_generated"){failed=ch_imagegen(s,cj_get(request,"file"),"");}
     if h_equal(action,"self_ui_completed"){failed=ch_self_ui(s,cj_text(request,"text"),cj_text(request,"error"));}
-    if h_equal(action,"compacted"){let reply=j_need(request,"reply");j_set(s,"messages",j_need(reply,"messages"));j_set(s,"usage",cj_null());j_set(s,"anchor",j_int(0));j_set(s,"compacted_step",j_int(cj_int(s,"step")));let phase="next";if cj_int(s,"manual_compact"){phase="done";}j_set(s,"manual_compact",j_bool(0));j_set(s,"phase",j_string(phase));ch_card(s,"info","Context compacted. FlexDB and workspace files are unchanged.",0);}
+    if h_equal(action,"compacted"){failed=cha_compacted(s,j_need(request,"reply"));}
     if h_equal(action,"failure"){
         let text=j_s(request,"error");
         if h_equal(cj_text(s,"phase"),"script_review"){
@@ -326,7 +379,14 @@ fn ch_host(request){
         else if h_equal(cj_text(s,"phase"),"vm") || h_equal(cj_text(s,"phase"),"waiting") || h_equal(cj_text(s,"phase"),"feedback") || h_equal(cj_text(s,"phase"),"permission") || h_equal(cj_text(s,"phase"),"platform_permission") || h_equal(cj_text(s,"phase"),"admin") || h_equal(cj_text(s,"phase"),"imagegen") || h_equal(cj_text(s,"phase"),"self_ui"){
             let o=ch_failure_observation(s,text);let p=ch_pending(s);j_set(p,"stdout",j_string(""));j_set(p,"stderr",j_string(""));ch_observe(s,o);
             if cj_int(request,"cancelled"){j_set(s,"phase",j_string("done"));}
-        }else{j_set(s,"phase",j_string("failed"));j_set(s,"error",j_string(text));ch_card(s,"error",text,0);}
+        }else{
+            let loop=cha_loop(s);
+            if cj_int(request,"cancelled"){agent_cancel(loop,text);}
+            else if h_equal(cj_text(loop,"phase"),"model") || h_equal(cj_text(loop,"phase"),"compact"){
+                let error=agent_fail(loop,agent_claim(loop),text);if error{return c_error(error);}
+            }
+            j_set(s,"phase",j_string("failed"));j_set(s,"error",j_string(text));ch_card(s,"error",text,0);
+        }
     }
     if h_equal(action,"failure") && cj_int(request,"cancelled") && cj_int(ch_config,"agent_id"){j_set(s,"phase",j_string("failed"));j_set(s,"finish_status",j_string("paused"));}
     if failed && cj_get(failed,"error"){return failed;}let command=ch_command(s);
@@ -335,6 +395,7 @@ fn ch_host(request){
         // the model can inspect uncertainty without replaying the program.
         if ch_pending(s){let text=cj_text(command,"error");let o=ch_failure_observation(s,text);let p=ch_pending(s);j_set(p,"stdout",j_string(""));j_set(p,"stderr",j_string(""));ch_observe(s,o);command=ch_command(s);}else{return command;}
     }
+    cha_save(s,command);
     if h_equal(cj_text(command,"kind"),"done") && cj_int(s,"active_thread") && !ch_pending(s){
         if !ch_thread_select(s,0){return c_error("Cannot restore the main chat.");}
     }

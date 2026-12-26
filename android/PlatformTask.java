@@ -73,6 +73,8 @@ final class PlatformTask implements AutoCloseable {
             try {
                 check();
                 event = new JSONObject();
+                if (command.has("agent_ticket"))
+                    event.put("agent_ticket", command.getJSONObject("agent_ticket"));
                 switch (command.getString("kind")) {
                 case "model": {
                     JSONObject base = new JSONObject()
@@ -153,6 +155,8 @@ final class PlatformTask implements AutoCloseable {
                 event = new JSONObject()
                             .put("error", MainActivity.safe(error))
                             .put("cancelled", cancelled);
+                if (command.has("agent_ticket"))
+                    event.put("agent_ticket", command.getJSONObject("agent_ticket"));
             }
         }
     }

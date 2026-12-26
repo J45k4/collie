@@ -22,7 +22,15 @@ jobs:
           fi
       - name: Read SDK pin
         id: sdk
-        run: echo "revision=$(cat flexscript.lock)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "revision=$(cat flexscript.lock)" >> "$GITHUB_OUTPUT"
+          echo "agent=$(cat flexscript-agent.rev)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: J45k4/flexscript
+          ref: ${{ steps.sdk.outputs.agent }}
+          path: build/agent-source
+          sparse-checkout: libs/agent
       - uses: actions/checkout@v4
         with:
           repository: J45k4/flexscript

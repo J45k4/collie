@@ -156,6 +156,18 @@ fn ct_greeting_cli() {
     let records=c_json(h_read(file));
     t_assert(j_count(records)==1 && !j_get(j_at(records,0),"observation") && !h_has(h_err(child),"running program"),"plain reply finishes without executing a program");
 }
+fn ct_agent_cli() {
+    let file=h_join(t_work,"progress-replies.json");
+    let msg=ct_message("Checking.\n");j_set(msg,"phase",j_string("commentary"));
+    let items=j_array();j_push(items,msg);let first=j_object();j_set(first,"output",items);
+    let replies=j_array();j_push(replies,first);j_push(replies,j_string("Finished.\n"));h_save(file,j_dump(replies));
+    let child=h_run(h_args(ct_collie,"--compiler",t_compiler,"--replay",file,"task"));
+    h_check(child,0,"Checking.\nFinished.\n");
+    t_assert(h_has(h_err(child),"generating reply 2") && !h_has(h_err(child),"running program"),"commentary keeps the CLI turn open");
+    let args=h_args(ct_collie,"--compiler",t_compiler,"--replay",file,"--max-steps");h_add(args,"1");h_add(args,"task");
+    child=h_run(args);h_check(child,2,"Checking.\n");
+    t_assert(h_has(h_err(child),"reply limit") && !h_has(h_err(child),"generating reply 2"),"commentary uses one round of the CLI budget");
+}
 fn ct_headers(text) {
     co_problem=0;http_buffer=text;http_start=0;http_end=h_len(text);co_line=h_take(8193);return co_headers();
 }
@@ -305,7 +317,7 @@ fn ct_vm() {
 fn suite(compiler) {
     t_init(compiler);
     h_setenv("XDG_STATE_HOME",h_join(t_work,"state"));
-    ct_auth();ct_request();ct_sse();ct_http();ct_policy();ct_compaction();ct_protocol();ct_tui_rejections();ct_stream_forwarding();ct_message_forwarding();ct_greeting_cli();ct_workspace_codec();
+    ct_auth();ct_request();ct_sse();ct_http();ct_policy();ct_compaction();ct_protocol();ct_tui_rejections();ct_stream_forwarding();ct_message_forwarding();ct_greeting_cli();ct_agent_cli();ct_workspace_codec();
     if ct_vm_enabled {ct_vm();ct_workspace_vm(compiler);}
     t_done();return 0;
 }

@@ -306,7 +306,11 @@ fn tt_vm_tests(){
 fn tt_workspace(){
     let env=h_env;let mode=qa_path("workspace-mode");h_save(mode,"ok");
     h_setenv("CODEX_HOME",qa_dir("workspace-cache"));h_setenv("COLLIE_FIXTURE_COMPACT_MODE",mode);
-    tt_start("workspace-history",0);tt_reply("db seed\r","Workspace saved.");let file=h_at(tt_files(),0);
+    // Keep the worker alive after the final event. Done must guarantee
+    // immediate access to the saved session and readiness for /resume.
+    h_setenv("COLLIE_FIXTURE_SLOW_EXIT","1");
+    tt_start("workspace-history",0);tt_reply("db seed\r","Workspace saved.");
+    let files=tt_files();h_assert(h_count(files)==1,"Done appeared before the session was saved");let file=h_at(files,0);
     let name=qy_base(file);let session=h_slice(name,h_len(name)-5);let data=qa_load(file);
     h_assert(qa_is(j_need(j_at(j_need(data,"items"),1),"observation"),"stdout","stored\n"),"VM did not store workspace");
     let db=h_join(tt_history,h_cat3("workspaces/",session,".flexdb"));

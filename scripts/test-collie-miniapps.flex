@@ -164,9 +164,20 @@ fn ma_chat(id,allow){
         return 0;
     }
     let text=h_read(h_join(session,"session.json"));let results=qa_result(j_need(c_json(text),"messages"));
-    h_assert(j_count(results)==1 && cj_int(j_at(results,0),"exit_code")==!allow,h_cat3("Unexpected app result for ",id,j_dump(results)));
     h_assert(!h_has(text,"PRIVATE_MARKER"),"An app launch leaked private data into the chat");
-    if !allow{
+    // Streams is an optional build target. Exercise the same granted request
+    // on minimal packages and require an explicit rejection without a panel.
+    let refused=!allow;
+    if h_equal(id,"streams"){
+        let streams=h_exists(qa_bin("collie-stream"));
+        h_assert(streams==h_exists(qa_bin("media.so")),"Incomplete Streams package");
+        if !streams{
+            h_assert(j_count(results)==1 && qa_is(j_at(results,0),"stdout","Choose an available app in the active chat."),"Missing Streams was not reported");
+            qa_hides("window-message mini-panel");refused=1;
+        }
+    }
+    h_assert(j_count(results)==1 && cj_int(j_at(results,0),"exit_code")==refused,h_cat3("Unexpected app result for ",id,j_dump(results)));
+    if refused{
         h_assert(!h_len(cj_text(qa_state,"mini_open")) && !j_count(cj_array(qa_state,"terminal_sessions")),"Refused app appeared");return 0;
     }
     h_assert(qa_is(qa_state,"mini_open",id) && !cj_int(qa_state,"busy"),h_cat("Did not open ",id));

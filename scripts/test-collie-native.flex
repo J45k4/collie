@@ -60,7 +60,11 @@ fn nh_begin(){
     qa_pass("Reopening retains messages, grants and Unicode drafts");
 }
 fn nh_attachment(kind,path){
-    qh_text(kind,"path",path);qh_wait_len("attachments",1);return j_at(qh_field("attachments"),0);
+    qh_text(kind,"path",path);
+    // Surface a rejected attachment immediately, including missing codecs.
+    while !qh_active("attachments"){qh_poll();qh_quiet();}
+    h_assert(j_count(qh_field("attachments"))==1,"Expected a single attachment");
+    return j_at(qh_field("attachments"),0);
 }
 fn nh_remove(){qh_num("remove_attachment","index",0);qh_wait_len("attachments",0);}
 fn nh_files(){

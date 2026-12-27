@@ -39,7 +39,7 @@ fn nh_begin(){
     let code="fn main(){let x=alloc(8);store64(x,42);if(!fs_write(\"native.txt\",db_text(\"Native persisted\"))){return 7;}progress(\"Saved a real file\");let answer=agent_ask(\"Check the result\");if(!answer){return 8;}db_io(0,1,db_word(answer),db_bytes(answer));return load64(x)-42;}";
     let turns=qa_one(qh_tool(code,"native"));j_push(turns,qh_message("Feedback verified"));j_push(turns,qh_message("Native completed"));qh_test("conversation",turns);
     let policy=qh_field("policy");let pairs=j_value(policy);
-    h_assert(qa_is(policy,"approval_reviewer","user") && j_count(qh_field("permission_entries"))==11,"Unexpected desktop permissions");
+    h_assert(qa_is(policy,"approval_reviewer","user") && j_count(qh_field("permission_entries"))==12 && qa_find(qh_field("permission_entries"),"key","desktop_apps"),"Unexpected desktop permissions");
     let i=0;while i<h_count(pairs){
         let key=load64(h_at(pairs,i));if !h_equal(key,"approval_reviewer") && !h_equal(key,"permission_profile"){h_assert(qa_is(policy,key,"ask"),"Default grant should ask");}
         i=i+1;

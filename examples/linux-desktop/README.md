@@ -1,8 +1,10 @@
 # A disposable desktop for Collie
 
-For interactive use, open **Apps → Container desktop → Start desktop** in the
-[Linux app](../../desktop/README.md#container-desktop). You can ask Collie to
-browse, take over with your own mouse and keyboard, and turn on sound.
+For interactive use, ask **Go to YouTube** in the main chat of the
+[Linux app](../../desktop/README.md#container-desktop). Collie can start
+guest Firefox and navigate for you. You can take over with your mouse
+and keyboard and turn on sound. To start the desktop yourself, choose
+**Apps → Container desktop → Start guest desktop**.
 
 The separate recording example below
 runs a fresh Firefox profile inside rootless Podman and shows the actual window

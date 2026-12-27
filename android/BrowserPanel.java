@@ -1,0 +1,279 @@
+package org.flexscript.collie;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.text.*;
+import android.view.*;
+import android.view.inputmethod.*;
+import android.webkit.CookieManager;
+import android.webkit.WebStorage;
+import android.widget.*;
+
+/** Native chrome stays outside the web page and the model's input surface. */
+final class BrowserPanel {
+    private static final int PAPER=0xff101619, SURFACE=0xff1e2b2d, INK=0xffecf3f0,
+        MUTED=0xffafbfbd, GREEN=0xffc5e3ae, RED=0xffffb9ad;
+    private final LocalBrowser host;
+    private final MainActivity context;
+    private final LinearLayout strip, panel;
+    private final FrameLayout stage;
+    private final TextView label, toggle;
+    private ImageView image;
+    private Bitmap preview;
+    private TextView title, pause, message;
+    private EditText url;
+    private AlertDialog clearDialog;
+    private BrowserGrant watching;
+
+    BrowserPanel(LocalBrowser host,LinearLayout shell,FrameLayout stage) {
+        this.host=host;
+        context=host.activity;
+        this.stage=stage;
+        strip=row();
+        strip.setBackgroundColor(SURFACE);
+        strip.setVisibility(View.GONE);
+        shell.addView(strip,new LinearLayout.LayoutParams(-1,-2));
+        label=label(strip,"Browser");
+        button(strip,"View",GREEN,host::showPreview);
+        toggle=button(strip,"Pause",INK,host::togglePause);
+        button(strip,"Stop",RED,() -> host.stop(false));
+        panel=new LinearLayout(context);
+        panel.setVisibility(View.GONE);
+        panel.setBackgroundColor(PAPER);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setClickable(true);
+        stage.addView(panel,new FrameLayout.LayoutParams(-1,-1));
+    }
+
+    private int dp(int size) { return Math.round(context.getResources().getDisplayMetrics().density*size); }
+
+    private LinearLayout row() {
+        LinearLayout row=new LinearLayout(context);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8),dp(4),dp(8),dp(4));
+        return row;
+    }
+
+    private GradientDrawable shape(int color) {
+        GradientDrawable bg=new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(18));
+        return bg;
+    }
+
+    private TextView label(LinearLayout row,String text) {
+        TextView view=new TextView(context);
+        view.setText(text);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setTextColor(INK);
+        view.setTextSize(15);
+        view.setMaxLines(2);
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setPadding(dp(8),0,dp(4),0);
+        view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        row.addView(view,new LinearLayout.LayoutParams(0,-2,1));
+        return view;
+    }
+
+    private TextView button(LinearLayout row,String text,int color,Runnable click) {
+        Button b=new Button(context, null, android.R.attr.borderlessButtonStyle);
+        b.setAllCaps(false);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setTextColor(color);
+        b.setMinWidth(dp(48)); b.setMinimumWidth(dp(48));
+        b.setPadding(dp(9),0,dp(9),0);
+        b.setMinHeight(dp(48));
+        b.setFilterTouchesWhenObscured(true);
+        b.setOnClickListener(v -> click.run());
+        row.addView(b,new LinearLayout.LayoutParams(-2,-2));
+        return b;
+    }
+
+    boolean visible() { return panel.getVisibility()==View.VISIBLE; }
+
+    private boolean show(String caption) {
+        BrowserGrant target=watching;
+        View chat=stage.getChildAt(0);
+        chat.clearFocus();
+        panel.setVisibility(View.VISIBLE);
+        boolean embedded=context.appWindows().mount(panel,target==null ? "browser" : "preview",caption,target!=null,() -> {
+            if (target!=null) host.stop(target,false);
+            else host.closeManual();
+        });
+        if (!embedded) chat.setVisibility(View.INVISIBLE);
+        return embedded;
+    }
+
+    void expand() { context.appWindows().expand(panel); }
+    boolean inspecting() { return visible() && (!context.appWindows().owns(panel) || context.appWindows().expanded(panel)); }
+
+    void status(BrowserGrant grant) {
+        String text=grant.paused ? "Browser paused" : "Browser live";
+        String action=grant.paused ? "Resume" : "Pause";
+        label.setText(text);
+        toggle.setText(action);
+        strip.setVisibility(visible()?View.GONE:View.VISIBLE);
+        if (title!=null) {
+            title.setText(text);
+            context.appWindows().title(panel,text);
+        }
+        if (pause!=null) pause.setText(action);
+        if (grant.paused) unwatch(); else if (visible()) watch();
+    }
+
+    void preview(BrowserGrant grant) {
+        if (visible()) return;
+        watching=grant;
+        hideKeyboard();
+        LinearLayout top=row();
+        title=label(top,"Browser");
+        button(top,"Chat",GREEN,() -> collapse(grant));
+        panel.addView(top);
+        image=new ImageView(context);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription("Live browser preview. Take over to interact.");
+        image.setBackgroundColor(0xff080c0e);
+        panel.addView(image,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout bottom=row();
+        pause=button(bottom,"Pause",INK,host::togglePause);
+        bottom.addView(new View(context),new LinearLayout.LayoutParams(0,0,1));
+        button(bottom,"Stop",RED,() -> host.stop(false));
+        TextView take=button(bottom,"Take over",PAPER,() -> host.stop(true));
+        take.setBackground(shape(GREEN));
+        take.setPadding(dp(16),0,dp(16),0);
+        panel.addView(bottom);
+        if (show(grant.paused ? "Browser paused" : "Browser live")) top.setVisibility(View.GONE);
+        status(grant);
+        if (grant.paused) drawPreview();
+    }
+
+    private void drawPreview() {
+        if (image==null || watching==null || !watching.active() || host.display==null) return;
+        try {
+            preview=host.display.snapshot(preview);
+            if (preview!=null) image.setImageBitmap(preview);
+        } catch (Exception failed) { host.failed(watching,"Browser preview unavailable."); }
+    }
+    private final Runnable tick=new Runnable() {
+        @Override public void run() {
+            if (watching==null || !watching.active() || watching.paused || !context.hardwareResumed) return;
+            drawPreview();
+            if (image!=null) panel.postDelayed(this,125);
+        }
+    };
+    void watch() { unwatch(); panel.post(tick); }
+    void unwatch() { panel.removeCallbacks(tick); }
+
+    void collapse(BrowserGrant grant) {
+        if (grant==null || grant!=watching) return;
+        clear();
+        status(grant);
+    }
+
+    private void hideKeyboard() {
+        context.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(panel.getWindowToken(),0);
+    }
+
+    void manual(BrowserPage page) {
+        hideKeyboard();
+        LinearLayout header=row();
+        label(header,"Your browser");
+        button(header,"Clear data",MUTED,() -> confirmClear(page));
+        button(header,"Done",GREEN,host::closeManual);
+        panel.addView(header);
+        LinearLayout line=row();
+        url=new EditText(context);
+        url.setSingleLine(true);
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        url.setHint("Search or enter an address");
+        url.setContentDescription("Browser address");
+        url.setTextColor(INK); url.setHintTextColor(MUTED);
+        url.setTextSize(15); url.setBackground(shape(SURFACE));
+        url.setPadding(dp(14),0,dp(14),0);
+        url.setSelectAllOnFocus(true);
+        url.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        line.addView(url,new LinearLayout.LayoutParams(0,dp(48),1));
+        Runnable go=() -> {
+            String input=url.getText().toString();
+            hideKeyboard();
+            page.navigate(input);
+            page.web.requestFocus();
+        };
+        url.setOnEditorActionListener((v,action,event) -> {
+            if (action==EditorInfo.IME_ACTION_GO || (event!=null && event.getAction()==KeyEvent.ACTION_DOWN && event.getKeyCode()==KeyEvent.KEYCODE_ENTER)) {
+                go.run(); return true;
+            }
+            return false;
+        });
+        url.setOnFocusChangeListener((v,focus) -> {
+            if (url==null) return;
+            String value=page.web.getUrl();
+            if (focus && page.allowed(value)) { url.setText(value); url.selectAll(); }
+            else if (!focus) address(page);
+        });
+        button(line,"Go",GREEN,go);
+        panel.addView(line);
+        message=new TextView(context);
+        message.setTextColor(MUTED);
+        message.setTextSize(13);
+        message.setPadding(dp(16),dp(6),dp(16),dp(12));
+        panel.addView(message);
+        FrameLayout body=new FrameLayout(context);
+        panel.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        page.mount(context,body,true);
+        LinearLayout actions=row();
+        actions.setGravity(Gravity.CENTER);
+        button(actions,"Back",INK,() -> { if (page.web.canGoBack()) page.web.goBack(); });
+        button(actions,"Forward",INK,() -> { if (page.web.canGoForward()) page.web.goForward(); });
+        button(actions,"Reload",GREEN,page.web::reload);
+        panel.addView(actions);
+        if (show("Your browser")) {
+            header.setVisibility(View.GONE);
+            button(line,"Done",GREEN,host::closeManual);
+            button(actions,"Clear data",MUTED,() -> confirmClear(page));
+        }
+        address(page);
+        page.web.requestFocus();
+    }
+
+    void address(BrowserPage page) {
+        if (url==null) return;
+        String origin=page.origin();
+        if (!url.hasFocus()) url.setText(origin);
+        boolean empty=origin.isEmpty() && page.status.isEmpty();
+        message.setText(empty ? "Sign in here to remember sites in Collie. Chat needs your permission each turn." : page.status);
+        message.setVisibility(empty || !page.status.isEmpty() ? View.VISIBLE : View.GONE);
+        page.web.setVisibility(empty ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    private void confirmClear(BrowserPage page) {
+        clearDialog=new AlertDialog.Builder(context).setTitle("Clear browser data?")
+            .setMessage("Close this tab and remove cookies, web storage and cache from Collie Browser. You’ll need to sign in to sites again.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Clear data",(d,b) -> {
+                if (host.page!=page || !host.manual()) return;
+                page.web.stopLoading();
+                page.web.clearCache(true);
+                host.closeManual();
+                WebStorage.getInstance().deleteAllData();
+                CookieManager.getInstance().removeAllCookies(done -> CookieManager.getInstance().flush());
+            }).show();
+        clearDialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+    }
+
+    void clear() {
+        unwatch();
+        if (clearDialog!=null) clearDialog.dismiss();
+        clearDialog=null;
+        if (visible()) hideKeyboard();
+        strip.setVisibility(View.GONE);
+        panel.setVisibility(View.GONE);
+        context.appWindows().unmount(panel);
+        stage.getChildAt(0).setVisibility(View.VISIBLE);
+        watching=null; image=null; preview=null; title=null; pause=null; url=null; message=null;
+        panel.removeAllViews();
+    }
+}

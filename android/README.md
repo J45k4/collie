@@ -3,7 +3,7 @@
 A native Android chat app embedding Collie's existing Flexscript compiler,
 checked interpreter, native Responses tool protocol and FlexDB. Flexscript owns
 the shared chat and app layouts. Java supplies the generic widget renderer,
-Android lifecycle, document/photo/camera APIs and HTTPS/SSE transport. A
+Android lifecycle, document/photo/camera APIs and WebSocket and HTTPS transport. A
 freestanding C host translates the trusted runtime's Linux ABI, bounds native
 allocations and captures observations. The APK needs no terminal, shell,
 external compiler executable, Python runtime, Gradle dependency or NDK sysroot.
@@ -11,6 +11,53 @@ external compiler executable, Python runtime, Gradle dependency or NDK sysroot.
 Run `./configure` from the repository root to verify the Flexscript SDK.
 The repository-level `./build.sh android` builds this target.
 Legacy compiler paths in the detailed examples can be replaced with `build/compiler`.
+
+[Link a desktop](#use-desktop-accounts-on-android) to use its model accounts from
+the native app. You can keep independent phone logins for travel or downtime.
+
+## Browse on this phone
+
+Open **Apps → Browser** to visit sites or sign in yourself. This is a separate
+Android WebView profile for Collie. It keeps persistent cookies and local site
+storage on the phone across chats and restarts. It shares neither Chrome's data
+nor a desktop profile. Sites decide how long logins last, and some sign-in
+providers block embedded browsers. **Done** closes the tab. **Clear data**
+removes cookies, cached pages and site storage. It leaves Collie accounts and
+previously saved chat messages and images alone.
+
+Try asking “In Collie Browser, open https://example.org and read the heading.”
+Chat can start Browser itself. It needs Internet access, Model tools and workers,
+and an available ChatGPT account for Terra, locally or through your linked
+desktop. **Allow this turn** grants access to the saved profile for one
+chat turn, up to five minutes. Each grant opens a fresh tab. Opening Browser
+yourself grants no agent access. Android notifications must be enabled so you
+can control the session while using other apps.
+
+- After approval, the live preview appears below your request. **View**
+  expands it. Choose **In chat** to return to the message. **Detach** keeps
+  the preview over chat while you scroll.
+- **Pause** suspends agent actions. Locking the phone pauses them too.
+  Unlock and choose **Resume** to continue. A request already sent can finish.
+- **Take over** ends the agent turn and keeps the page open for your input.
+  **Stop** ends the turn and closes the tab. Removing Collie from Recents or
+  Android ending the process also ends access. No grant survives a restart.
+
+The worker receives screenshots of this tab, including any visible account
+information. Its final view can be saved in the conversation. Handle login,
+verification and sensitive actions yourself. The agent has no interface for
+reading cookies, inspecting the DOM or running JavaScript. Browser interactions
+use a private display without Accessibility or screen capture permissions.
+The browser uses HTTPS and blocks external app launches, site permissions,
+downloads, file pickers and pop-ups. A debug-only loopback exception supports
+the emulator fixture. Chat links still open in your system browser.
+
+For an offline check, install the debug APK on a disposable Android 16 AVD
+named `CollieBrowserCheck`. Run
+`ANDROID_SERIAL=emulator-5588 node tests/web/android-browser.mjs` with that
+emulator's serial. The test drives Android's actual permission dialogs,
+switches to Home, locks and wakes the emulator, and clears the test profile.
+It uses fixture model responses and a loopback site that independently
+checks the submitted text, button click, scroll, cookie and local storage.
 
 ## Live streams
 
@@ -50,8 +97,53 @@ the built-in chat or an explicit action on a clock card can start a system
 clock. An assistant reply, a restored receipt or a custom layout cannot
 dispatch one. The local shortcuts work without a ChatGPT login.
 
-**Apps** also includes Quick Notes and Tally Counters. When you edit a built-in
-app with Collie, your edited version opens in its own app view.
+In the built-in main chat, ask **Show Quick Notes**, **Open Tally Counters**
+or **Open Streams**. Collie can show any available **Apps** entry, including
+custom mini-apps with the self-UI permission. Keep the chat in the foreground
+while the app opens. Opening the alarm editor creates a draft. Opening
+Streams leaves playback off.
+
+Collie places one live app below the message that opened it. This includes
+custom mini-apps, Browser and Streams. Choose **Detach** to float the app
+inside Collie. Drag its title to move it and drag the lower-right grip
+to resize. **Dock** or Android Back returns it to the message. The expand
+button gives it the whole chat area. From the **Apps** menu, an app starts
+full-size and you can choose **In chat** or **Detach**. No permission to
+draw over other apps is needed. A window is temporary and reopening the
+conversation does not start the app again.
+
+## Use this phone from chat
+
+On Android 14 or newer, ask the signed-in main chat to do something like
+“Use this phone to open Chrome, scroll down once and tell me what you see.”
+Allow **Model tools and workers**, **Screen capture** and
+**Accessibility interaction** when prompted.
+When Collie first opens Android Accessibility, enable **Collie — Phone
+control** (under **Installed apps** on some phones), then return to Collie.
+If you also have Collie Preview installed, its older **Collie device
+control** switch grants access only to Preview.
+Tap **Start on Home** to approve this task. Enabling the service alone
+doesn't start screen capture or gestures.
+
+If Android Back takes you to chat from the approval screen, tap **Review**
+within two minutes to reopen the same request. **Cancel** or letting the
+request expire keeps control with you. To try again afterward, send a new
+message.
+
+The model sees the whole display, including notifications. Keep private
+information off screen. For a [delegated goal](../docs/delegation.md), Terra
+receives a screenshot for each decision. Only the final view is returned to
+Astra and saved in chat. Direct `phone_view` results stay in chat. The model picks
+positions from the screenshot. The phone checks the target against a new
+local frame before dispatching a gesture. A changed target requires another
+look. Android window and sensitive-field checks can prevent capture or input.
+The [coordinate controls](../guest/README.md#on-device-android-controls)
+give the model no UI tree, element labels or app launch commands.
+
+Tap the floating **Stop** button or lock the phone to end control. An action
+already underway may finish. Control also ends when the turn finishes, after
+two minutes of inactivity, or at 15 minutes total. No ADB connection or
+desktop session is needed.
 
 ## Take control of this phone
 
@@ -60,6 +152,34 @@ the chat. Tap **Take control** to close active sessions and block new ones.
 An action already in progress may take a moment to finish. **Allow again**
 lets Collie request another session. Closed sessions stay closed. This
 control applies to the phone’s [accessibility service](HARDWARE.md#accessibility-service-ui-nodes-actions-and-gestures-batch).
+
+## Share an app with Collie Desktop
+
+Use Android 14 or newer and a trusted Linux computer with an
+[authorized local ADB connection](../desktop/README.md#control-an-android-app).
+You can share from a signed-out Android installation.
+
+1. Choose **⋮ → Share an app** or **⋮ → Share device**. If prompted, open
+   Android Accessibility, enable **Collie — Phone control** and return to Collie.
+2. For one app, check the selected package and confirm **Share**. For the
+   entire screen, read the warning and confirm **Share device**. This starts
+   on Home and allows app switching, typing, gestures and system navigation.
+3. On the computer, choose **Apps → Android** and the matching **Connect app**
+   or **Connect device** button within two minutes.
+
+Tap the green **Stop** button or lock the device to disconnect. Switching apps
+ends a single-app share and keeps a device share active. Sharing expires
+after 15 minutes. Changing the scope or starting a new session requires
+another confirmation. Local accessibility automation and desktop approvals
+cannot run during sharing. You can turn off **Collie — Phone control** in Android
+Accessibility when finished.
+
+Device sharing includes notifications, the keyboard and app previews in Recents.
+Only share with a trusted computer and keep sensitive content off screen.
+Screenshots for delegated decisions go to Terra. The final view and direct
+chat screenshots go to Astra and stay in history.
+Locked or protected screens, visible password fields and some system dialogs
+can end the session. Handle private prompts on the phone with sharing off.
 
 ## Approve a desktop command
 
@@ -188,27 +308,151 @@ and the uncompressed APK library are aligned for 16-KiB pages. FlexDB read-only
 snapshot mappings use anonymous copies so database offsets need not match the
 Android kernel page size. Physical 16-KiB-page devices still need validation.
 
-Open **Menu → Connect ChatGPT** (or **Update ChatGPT login**) and choose the login file created by
-Codex. Collie uses `tokens.access_token` and `tokens.account_id`, not an API key.
-It sends HTTPS directly to the same Codex Responses backend as desktop Collie.
-If the login expires, refresh the file with Codex and tap **Choose login file…**
-under the failed message. Tap **Retry message** to request the missing reply
-without retyping it. Retry is available for the latest unanswered message
-before any tools have run. Android uses file import for sign-in.
+### Sign in on the phone
 
-Chats, threads, and workers use **GPT-6.3 Astra · Persistent**. Saved model
-preferences from older builds are ignored. **Menu → Chat connection** still
-selects Auto, Wi-Fi, Cellular, or Ethernet. Prose streams as it arrives. Generated programs appear in expandable Flexscript cards, followed by
+Open **Menu → Connect an account** (or **Menu → Accounts**) to add one or
+more ChatGPT accounts directly on the phone. Choose **Add OpenAI account…** for
+browser sign-in (PKCE with a loopback callback on `127.0.0.1:1455`) or
+**Sign in with device code** to copy a one-time code and authorize at
+`https://auth.openai.com/codex/device`. **Import an existing login file…**
+remains available as a fallback for importing a Codex `auth.json` file.
+
+After browser approval, close the **Return to Collie** tab if the phone
+doesn’t switch back automatically. Android can block Collie’s network access
+while the browser is in front. Collie accepts the local callback immediately
+and exchanges the one-time code only after the app resumes. The code stays in
+memory for the current attempt. Canceling or closing Collie before the
+exchange discards it. Device-code sign-in also waits for Collie to resume.
+If you return from a browser tab before the callback arrives, **Open in
+browser** reopens the same sign-in in the full browser. **Use device code
+instead** starts a separate attempt and cancels the previous one.
+
+If the exchange fails, the **Accounts** screen explains which step
+failed. For diagnostics, `adb logcat -d -s CollieLogin:W` shows the sign-in
+method and failure category, including the HTTP status when available.
+Collie omits URLs, codes, credentials, response bodies and exception messages
+from these entries.
+
+Accounts are saved privately under `files/credentials/accounts/` with an
+active-account registry in `files/credentials/accounts.json` and a synchronized
+mirror at `files/credentials/auth.json` for backward compatibility. Adding a
+different account keeps the current selection until you tap **Use account**
+or the active account hits a usage limit.
+
+**Selected** tells you which account Collie will use. If a saved login has
+expired and Collie can’t renew it automatically, **Login expired** appears
+in the chat, workspace menu and account list. Collie reads the expiry time
+locally, so the warning also works offline. Tap **Sign in again** or **Use
+device code instead**. Your draft and attachments stay in the composer.
+You can still use local features such as alarms.
+
+For logins created on this phone, Collie automatically renews the token before
+a model request if five minutes or less remain. It can also renew after HTTP
+`401` during connection. Concurrent workers share a refresh. Imported and
+legacy login files may be shared with a desktop client, so Collie leaves
+their refresh tokens alone. Sign in directly on the phone to enable renewal.
+
+### Use desktop accounts on Android
+
+The computer must be awake with [Collie Web](../web/README.md) running at a
+private HTTPS address the phone can reach. When using Tailscale, connect
+the phone to the same tailnet. The desktop window can close after pairing.
+
+1. On the computer, open **Settings → Account → Link Android**.
+2. On the phone, tap **Connect an account** or open the account row in the
+   menu. Choose **Link desktop**.
+3. Enter the HTTPS address and the 10-digit code from the computer. Choose
+   **Link**. The code works once and expires in ten minutes.
+4. In **Accounts**, check the desktop status. Under **On this phone**, keep
+   a separate ChatGPT login or OpenCode Go key if you need local fallback.
+
+Link only a computer you trust. It receives model requests, including relevant
+conversation history, tool results and supported attachments. Its selected
+ChatGPT login is tried first, with other available logins and the desktop’s
+configured OpenCode Go fallback used for eligible requests. Phone requests
+share account limits with desktop requests. The responding account is visible
+in the phone menu. The phone runs its own tools, permission checks and workers.
+The desktop keeps its provider tokens and refresh state. Pairing grants model
+usage without granting access to the computer’s chats, files or controls.
+
+Collie checks the desktop before each model request. If the desktop is
+unreachable, the phone can use its own accounts and will check again on the
+next request. Both routes require internet access to the model provider.
+If the selected login under **On this phone** shows **Login expired**, use
+**Sign in again** or select another phone login for fallback. This warning
+doesn’t affect a connected desktop. Linking never resends earlier messages.
+A rejected link, failed HTTPS verification or interrupted upload or reply
+stops that request. Collie never replays it on the phone.
+
+Use **Check connection** to refresh the status or **Use phone accounts** to
+pause desktop use without losing the link. **Use desktop accounts** turns it
+back on. **Disconnect desktop** removes the encrypted grant from the phone and
+revokes it on the computer when reachable. For a lost or offline phone, use
+**Settings → Account → Revoke phones…** on the desktop. This revokes all
+Android links and outstanding Android codes. Browser sessions stay connected.
+
+### Automatic fallback and OpenCode Go
+
+On a usage or rate limit, Collie tries the next available saved ChatGPT
+account. If none has quota, it can use **OpenCode Go · GLM-5.4**. To enable
+this on the phone, open **Menu → Accounts → OpenCode Go → Add API key** and
+paste your [OpenCode Go key](https://opencode.ai/docs/console/go/) in the
+masked dialog. Without any saved ChatGPT accounts, Go handles chat directly.
+These phone logins stay independent of any desktop link.
+
+Enabling Go allows Collie to send the conversation, tool results and supported
+attachments to OpenCode when it handles a request. The key stays in an
+encrypted file excluded from backups. Android Keystore holds its encryption
+key. Use **Replace key** to renew it or **Remove** to delete it from this
+device. Saving the key does not test the subscription.
+
+Collie retries only the current model request, before any text, reasoning or
+tool input arrives. A sign-in failure, cancellation or interrupted reply stops
+the request. The app remembers quota resets in memory and checks again on
+the next request after the reset, or after five minutes when no time was
+provided. Context compaction and Terra delegation still require ChatGPT.
+
+### ChatGPT recovery and network settings
+
+When you reopen a conversation that ended in a sign-in failure, Collie checks
+the selected account against the Codex model catalog. If the login has
+expired or the catalog returns HTTP `401`, Collie tries to renew an eligible
+login once and verifies the replacement. It never resends your message.
+Network failures do not require a new sign-in. You can also use **Check
+sign-in** for a read-only check, then **Refresh login** if offered.
+
+After recovery, **Retry message** is available for the latest unanswered
+message before any tools have run. Collie remembers recovery across restarts
+and never retries the message automatically. It uses `tokens.access_token`
+and `tokens.account_id` for the same Codex Responses backend as desktop Collie.
+Each task uses its own [WebSocket](../docs/codex-latency.md) across tool calls.
+The pinned OkHttp and Okio libraries handle WebSocket I/O. If the upgrade is
+unavailable, the task can use HTTPS streaming before submitting a request.
+Both paths respect **Chat connection** and the app's VPN routing. Changing
+networks or credentials retires the old connection before the next request.
+
+Chats, threads and general workers default to **GPT-6.3 Astra · Persistent**.
+With Go active they use **GLM-5.4** over HTTPS. Audio clips are omitted from
+Go requests. Bounded visual and text tasks use **GPT-6.1 Terra**. Saved model
+preferences from older builds are ignored. **Menu → Chat connection** shows
+the selected provider and context usage, and lets you choose Auto, Wi-Fi,
+Cellular or Ethernet. Prose streams as it arrives. Generated programs appear
+in expandable Flexscript cards, followed by
 real stdout, stderr, state and exit code. Program source includes shared code
 highlighting, line numbers and a clipboard action. Source and VM result bodies
 are independently collapsed by default. **Show result** reveals the full captured
-stdout/stderr, including long single-line JSON. **Stop** cancels the current HTTP
+stdout/stderr, including long single-line JSON. **Stop** cancels the current model
 request or cooperatively stops compilation/VM execution. **Reply in thread**
 opens a full-screen thread. Use Android Back to return to the main chat.
 **⋮ → Chat history** opens saved conversations. Context shows tokens, with
 `~` for an estimate. **Menu → Compact context** and automatic compaction use the
 shared Codex checkpoint protocol and desktop limits (272,000 raw; 258,400 usable;
 244,800 automatic compaction threshold).
+
+**Menu → Chat connection → Automatic summaries** controls the
+[idle summary](../README.md#automatic-chat-summaries) for the current chat.
+It uses the original phone or linked desktop account. If Android suspends
+Collie until after the estimated cache window, Collie skips the request.
 
 Open **Menu → Permissions** to choose **Ask / Allow / Deny** independently for
 internet, workspace file reads/writes, database reads/writes, archived messages,
@@ -502,6 +746,12 @@ source expansion/collapse, keyboard input, workspace/conversation menus, the
 welcome screen, live streaming/tool execution, and restoring the original chat.
 Screenshots and the exact APK checksum are in `build/android-collie/ui/`.
 
+Tap the app icon to start fresh or switch back through Recents to pick up
+where you left off. An empty chat is reused. Ongoing work or an unfinished
+action stays in view. Tap the speech bubble with a plus beside **Apps** or
+choose **⋮ → New chat** to start another conversation. Collie saves unsent
+main and thread drafts with their conversation on the phone.
+
 **Chat history** lists saved conversations newest first, with previews, dates
 and search. It loads metadata off the UI thread and shows 50 entries at a time.
 Back and the **Current** row both return to the active chat with its draft.
@@ -513,9 +763,14 @@ the original conversation. Evidence is in `build/android-collie/conversations/`.
 
 ## Coordinator, workers and resumable VM programs
 
+For a bounded goal, Astra can use a [specialist](../docs/delegation.md)
+with one input, such as the approved phone screen or a passage of text.
+These jobs cannot run programs. They end with the original turn. A stopped
+or interrupted specialist cannot be resumed. The worker list includes all
+active jobs and the eight most recent completed specialist tasks.
+
 Each workspace has a main conversation. It can delegate independent work to
-workers through the same single `flexscript` model tool. No additional model
-tools or markup protocol are involved:
+general workers through the same single `flexscript` model tool.
 
 ```flexscript
 fn main() {
@@ -555,26 +810,28 @@ terminal status before treating a worker's result as successful.
   to each agent, limited to 32 KiB encoded, with 512 named values per workspace.
   Raw pointers and ordinary globals do not carry over to a *different* program.
 
-Workers have independent model histories and context compaction. They share the
+General workers have independent model histories and context compaction. They share the
 workspace files and FlexDB and inherit its current permission grants. Only the
 main coordinator can start, send to, cancel, or await running workers. There are
 at most three simultaneous worker model requests, eight active workers, and 64
-worker identities per workspace. Native flexscript/compiler/VM/DB calls are serialized;
-model requests can overlap. A worker can continue past 16 programs while the
+general worker identities per workspace. Native Flexscript compiler, VM and DB calls are serialized.
+Model requests can overlap. A worker can continue past 16 programs while the
 turn is active. The same permission checks apply to every program.
 
-The runtime owns `collie_workers`, `collie_messages`, and `collie_state`. The first
+The runtime owns `collie_workers`, `collie_messages`, `collie_state` and
+the private `collie_delegates` table used for task scope and final evidence. The first
 two are queryable through ordinary `db_scan`/`db_get`; runtime tables cannot be
 modified or have their schemas changed by generated code. `collie_state` is
 accessible only through the owner-aware state functions. Other application
-schemas are still chosen by the agent. Worker APIs require **Manage workers**;
+schemas are still chosen by the agent. Worker APIs require **Model tools and workers** and
 message reads also require **Read past messages**. Named state uses the existing
 DB read/write grants. Older partial policies leave new grants off until enabled.
 
-Tap **Workers** below the chat status to see active, paused and finished workers,
-then tap one to inspect its messages, generated programs and VM results. Source
+Open **⋮ → Workers** to see active, paused and finished workers. While jobs
+are running, you can also tap **Workers** below the chat status.
+Tap a worker to inspect its messages, generated programs and VM results. Source
 and results start collapsed. The worker page remains available while the main
-conversation is busy. Running workers can be stopped; interrupted workers offer
+conversation is busy. Running workers can be stopped. Interrupted general workers offer
 **Resume worker**.
 
 A VM continuation stores the checked bytecode, guest heap, locals, operand stack,
@@ -585,7 +842,7 @@ serialized. DB transactions must finish before awaiting. Checkpoints are private
 atomically replaced, and capped at 16 MiB. Fuel, remaining execution time, and DB/network/output budgets are retained; external waiting does
 not consume the execution deadline.
 
-After process/activity interruption, in-flight workers become paused. The main
+After process/activity interruption, in-flight general workers become paused. The main
 conversation offers **Resume saved program** when it has a pending execution.
 A saved continuation resumes the same program and accumulates stdout/stderr
 across yields. An interrupted program without a safe checkpoint is reported,
@@ -635,7 +892,7 @@ prompts, feedback, worker waits and process restarts.
 | `providers/images.flex` | Image selection, deduplication, request budget, base64 wire format and token estimation |
 | `providers/codex.flex` | Authentication validation, endpoint/headers, model requests and provider errors |
 
-`PlatformTask.java` executes effects emitted by the core: HTTPS model exchange,
+`PlatformTask.java` executes the core's requests for model exchange,
 native VM invocation, timer wait and UI notification. `WorkerManager.java` binds
 scheduler decisions to Android executors and activity shutdown. Neither chooses
 which worker to run nor mutates its conversation history. Java still owns native
@@ -767,12 +1024,12 @@ used in worker conversations. Older conversations with tool activity but no API
 summary get a generic activity preview.
 
 Android now forwards pending stream activity immediately, including worker
-requests before their first SSE event. An expanded pending panel explains when
+requests before their first stream event. An expanded pending panel explains when
 the model has not sent a public summary yet. Summary-only replies use the same
 panel without inventing tool calls; models that supply no summary retain the
 normal assistant reply. Summary text always comes from the API.
 
-Android Java continues to own HTTPS and frame delivery. Summary parsing, display
+Android Java owns network I/O and frame delivery. Summary parsing, display
 field selection, persistent cards, grouping and expansion are shared Flexscript.
 The debug fixture can feed actual API-shaped events through the same processing
 path with a delay between events; it does not fabricate summary text in the UI.

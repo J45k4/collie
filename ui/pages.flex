@@ -29,7 +29,8 @@ view conversations_screen(){
         row("conversations-controls",padding_x:18,gap:8){
             input("conversations-query",autocapitalize:"none",text:"Search conversations",description:"Search conversations",value:cu_s("query"),action:"query",weight:1,single_line:1,ime:"done",size:15,color:"#edf2ed",hint_color:"#8e9d9f",padding:12,background:"#191f25",radius:16);
             button("conversations-clear",text:"×",description:"Clear search",action:"clear_search",align:"center",width:42,height:44,color:"#c5e3ae",size:22);
-            if !cu_single_chat(){button("conversations-new",text:"＋",description:"New conversation",action:"new_session",align:"center",width:44,height:44,color:"#c5e3ae",size:24);}
+            if cu_single_chat(){use cu_new_chat_button("conversations-new",cu_desktop() && cu_chat_width()>=510);}
+            else{button("conversations-new",text:"＋",description:"New conversation",action:"new_session",align:"center",width:44,height:44,color:"#c5e3ae",size:24);}
         }
         text("conversations-count",text:cu_session_count(),size:12,color:"#8e9d9f",padding:18);
         scroll("conversations-scroll",weight:1){
@@ -117,6 +118,11 @@ view connection_screen(){
         column("connection-spacer",weight:1,action:"back");
         column("connection-panel",padding:20,gap:14,background:"#191f25",radius:24){
             text("connection-title",text:"Chat connection",size:22,font:"medium",color:"#edf2ed");
+            if !cu_desktop(){
+                text("connection-provider",text:cu_menu_login_status(),size:14,color:"#c5e3ae");
+                text("connection-context",text:cu_context(),size:13,color:"#a4b2b5");
+                use cu_idle_summary_setting();
+            }
             text("model-network-detail",text:"Choose the internet connection Collie uses. Programs select their own networks separately.",size:12,color:"#8e9d9f");
             row("model-network-choices",gap:6){
                 button("model-network-default",text:"Auto",action:"model_network",action_id:0,weight:1,min_height:48,color:"#c5e3ae",background:cu_model_network_bg("default"),radius:10,align:"center");
@@ -128,23 +134,57 @@ view connection_screen(){
         }
     }
 }
-view menu_screen(){
-    column("menu-overlay",height:-1,background:cu_overlay_bg()){
-        column("menu-spacer",weight:1,action:"back");
-        column("menu-panel",padding:20,gap:10,background:"#191f25",radius:24){
-            text("menu-title",text:"Your workspace",size:22,font:"medium",color:"#edf2ed");
-            if cu_n("authenticated"){text("menu-login",text:m_cat("ChatGPT connected · ",collie_model_label()),size:13,color:"#8e9d9f");}
-            else{text("menu-login",text:"Connect ChatGPT to start a conversation.",size:13,color:"#8e9d9f");}
-            use cu_action("menu-apps","App Gallery","apps",0);
-            use cu_action("menu-workers","Workers","workers",0);
-            use cu_action("menu-conversations","Chat history","conversations",0);
-            if !cu_desktop(){use cu_action("menu-admin","Desktop approvals","desktop_approvals",0);}
-            use cu_action("menu-permissions","Permissions","permissions",0);
-            use cu_action("menu-connection","Chat connection","connection",0);
-            use cu_action("menu-compact","Compact context","compact",0);
+fn cu_menu_login_status(){
+    if cu_link_active(){return cu_link_status();}
+    if !cu_desktop() && cu_n("opencode_rejected") && cu_n("opencode_active"){return "OpenCode Go · Key rejected";}
+    if !cu_desktop() && cu_n("opencode_active"){return "OpenCode Go · GLM-5.4";}
+    if !cu_n("authenticated"){return "Connect an account to start a conversation.";}
+    let account=cj_get(cu_state,"account");
+    if cu_login_blocked(){
+        if cu_login_expired(account){return "Login expired · Sign in again";}
+        return "Sign in again to use ChatGPT";
+    }
+    let email=cj_text(account,"email");
+    if h_len(email){return m_cat(email,m_cat(" · ",collie_model_label()));}
+    let name=cj_text(account,"name");
+    if h_len(name){return m_cat(name,m_cat(" · ",collie_model_label()));}
+    return m_cat("ChatGPT connected · ",collie_model_label());
+}
+view cu_workspace_menu(){
+    column("menu-panel",padding:20,gap:10,background:"#191f25",radius:24){
+        text("menu-title",text:"Your workspace",size:22,font:"medium",color:"#edf2ed");
+        if cu_login_blocked(){
+            text("menu-login",text:cu_menu_login_status(),size:14,color:"#ffce92");
+            use cu_action("menu-login-button","Accounts","accounts",0);
+        }else{text("menu-login",text:cu_menu_login_status(),size:13,color:"#8e9d9f");}
+        use cu_action("menu-new","New chat","new_session",0);
+        use cu_action("menu-conversations","Chat history","conversations",0);
+        use cu_action("menu-apps","App Gallery","apps",0);
+        use cu_action("menu-workers","Workers","workers",0);
+        if !cu_desktop(){
+            use cu_action("menu-share","Share an app","share_app",0);
+            use cu_action("menu-share-device","Share device","share_device",0);
+            use cu_action("menu-admin","Desktop approvals","desktop_approvals",0);
+        }
+        use cu_action("menu-permissions","Permissions","permissions",0);
+        use cu_action("menu-connection","Chat connection","connection",0);
+        if !cu_using_go(){use cu_action("menu-compact","Compact context","compact",0);}
+        if !cu_desktop(){
+            if !cu_login_blocked(){
+                if cu_n("authenticated"){use cu_action("menu-login-button","Accounts","accounts",0);}
+                else{use cu_action("menu-login-button","Connect an account","accounts",0);}
+            }
+        }else{
             if cu_n("authenticated"){use cu_action("menu-login-button","Update ChatGPT login","import_auth",0);}
             else{use cu_action("menu-login-button","Connect ChatGPT","import_auth",0);}
         }
+    }
+}
+view menu_screen(){
+    column("menu-overlay",height:-1,background:cu_overlay_bg()){
+        column("menu-spacer",weight:1,action:"back");
+        if cu_desktop(){use cu_workspace_menu();}
+        else{scroll("menu-scroll"){use cu_workspace_menu();}}
         if cu_desktop(){column("menu_screen-desktop-bottom",weight:1);}
     }
 }

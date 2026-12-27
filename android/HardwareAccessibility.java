@@ -15,28 +15,26 @@ import org.json.*;
 /** Bounded public accessibility SDK objects, typed values and copied callbacks. */
 final class HardwareAccessibility {
     static final Object LOCK=new Object();
-    // A Collie program with an accessibility grant must never be able to
-    // approve a proposal, type into the password field or automate pairing.
-    private static boolean approvalsOpen;
-    static boolean enterApprovals() {
+    // Sharing and desktop approvals both require a human decision. Neither
+    // may run concurrently with local accessibility automation or each other.
+    private static boolean exclusive;
+    static boolean enterExclusive() {
         synchronized (LOCK) {
-            if (approvalsOpen || !SESSIONS.isEmpty() || pending != null) return false;
-            approvalsOpen = true;
+            if (exclusive || !SESSIONS.isEmpty() || pending != null) return false;
+            exclusive = true;
             return true;
         }
     }
-    static void leaveApprovals() { synchronized (LOCK) { approvalsOpen = false; } }
+    static void leaveExclusive() { synchronized (LOCK) { exclusive = false; } }
 
     // The host banner is independent of the programmable UI. Closing a
     // session can retire SDK nodes asynchronously, so keep the pause in force
     // until the final operation and any previously dispatched gesture drain.
-    private static Runnable controlListener;
-    static void watchControls(Runnable listener) { controlListener = listener; }
-    static void unwatchControls(Runnable listener) {
-        if (controlListener == listener) controlListener = null;
-    }
-    private static void controlsChanged() {
-        MAIN.post(() -> { if (controlListener != null) controlListener.run(); });
+    private static final Set<Runnable> controlListeners = new CopyOnWriteArraySet<>();
+    static void watchControls(Runnable listener) { controlListeners.add(listener); }
+    static void unwatchControls(Runnable listener) { controlListeners.remove(listener); }
+    static void controlsChanged() {
+        MAIN.post(() -> { for (Runnable listener : controlListeners) listener.run(); });
     }
     private static SharedPreferences controls(Context host) {
         return host.getSharedPreferences("phone_control", Context.MODE_PRIVATE);
@@ -61,7 +59,7 @@ final class HardwareAccessibility {
     }
     static void resumeControl(Context host) {
         synchronized (LOCK) {
-            if (!SESSIONS.isEmpty() || pending != null || approvalsOpen) return;
+            if (!SESSIONS.isEmpty() || pending != null || exclusive) return;
             controls(host).edit().remove("manual").apply();
         }
         controlsChanged();
@@ -69,8 +67,8 @@ final class HardwareAccessibility {
     static void registerSession(Session session) throws VmHardware.Failure {
         synchronized (LOCK) {
             requireControl(session.context.host);
-            if (approvalsOpen) throw new VmHardware.Failure("private_screen",
-                "Close desktop approvals before starting accessibility automation.");
+            if (exclusive) throw new VmHardware.Failure("private_screen",
+                "Close app sharing or desktop approvals before starting accessibility automation.");
             if (SESSIONS.size() >= 4) throw new VmHardware.Failure("resource_limit",
                 "At most 4 accessibility sessions including SDK cleanup may be owned.");
             SESSIONS.add(session);
@@ -84,13 +82,28 @@ final class HardwareAccessibility {
     static volatile CollieAccessibilityService service;static Gesture pending;static long configurationVersion;static boolean configuring;
     static boolean supports(String op){return op.startsWith("accessibility_");}
     static ComponentName component(android.content.Context c){return new ComponentName(c,CollieAccessibilityService.class);}
-    static boolean enabled(android.content.Context c){AccessibilityManager m=c.getSystemService(AccessibilityManager.class);if(m==null)return false;for(AccessibilityServiceInfo i:m.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)){android.content.pm.ServiceInfo s=i.getResolveInfo().serviceInfo;if(component(c).equals(new ComponentName(s.packageName,s.name)))return true;}return false;}
+    static boolean enabled(Context c){return enabled(c,component(c));}
+    static boolean previewEnabled(Context c){
+        // Older Preview builds used the same Settings label. This is only
+        // a hint for the human picker and never satisfies our own grant.
+        String preview="org.flexscript.collie.preview";
+        return enabled(c,new ComponentName(preview,preview+".CollieAccessibilityService"));
+    }
+    private static boolean enabled(Context c,ComponentName wanted){
+        AccessibilityManager manager=c.getSystemService(AccessibilityManager.class);
+        if(manager==null)return false;
+        for(AccessibilityServiceInfo info:manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)){
+            android.content.pm.ServiceInfo service=info.getResolveInfo().serviceInfo;
+            if(wanted.equals(new ComponentName(service.packageName,service.name)))return true;
+        }
+        return false;
+    }
     static Intent settings(VmHardware.Context c)throws Exception{if(enabled(c.host))return null;if(!c.host.hardwareVisible)throw new VmHardware.Failure("foreground_required","Open Android accessibility settings while Collie is visible.");return new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);}
     static JSONObject info(VmHardware.Context c)throws Exception{int sessions=0,closing=0;for(Session s:SESSIONS){if(s.closed)closing++;else sessions++;}CollieAccessibilityService sdk=service;boolean gesture;synchronized(LOCK){gesture=pending!=null;}return VmHardware.object("supported",c.host.getSystemService(AccessibilityManager.class)!=null,"enabled",enabled(c.host),"connected",sdk!=null,"capabilities",sdk==null?JSONObject.NULL:sdk.getServiceInfo().getCapabilities(),"sessions",sessions,"cleanup_sessions",closing,"gesture_pending",gesture,"max_sessions",4,"max_nodes_per_session",256,"max_strokes",GestureDescription.getMaxStrokeCount(),"max_gesture_ms",GestureDescription.getMaxGestureDuration(),"all_displays_supported",Build.VERSION.SDK_INT>=30,"system_actions_supported",Build.VERSION.SDK_INT>=30);}
     static void capabilities(VmHardware.Context c,JSONArray out)throws Exception{out.put(VmHardware.object("id","accessibility","implemented",true,"supported",c.host.getSystemService(AccessibilityManager.class)!=null,"available",service!=null,"permission","accessibility","settings_consent_required",true));}
     static void configure(){synchronized(LOCK){configurationVersion++;if(configuring)return;configuring=true;}CLEANUP.execute(()->{while(true){long version;synchronized(LOCK){version=configurationVersion;}CollieAccessibilityService sdk=service;ArrayList<Session> live=new ArrayList<>();if(sdk!=null)try{AccessibilityServiceInfo i=sdk.getServiceInfo();if(i==null)throw new IOException("Android returned no accessibility service information.");int mask=0;long delay=1000;Set<String> packages=new HashSet<>();boolean all=false;for(Session s:SESSIONS)if(!s.closed&&s.bound==sdk){live.add(s);mask|=s.mask;delay=Math.min(delay,s.delay);if(s.packages.isEmpty())all=true;packages.addAll(s.packages);}if(mask!=0)mask|=AccessibilityEvent.TYPE_WINDOWS_CHANGED|AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;i.eventTypes=mask;i.packageNames=all?null:packages.toArray(new String[0]);i.notificationTimeout=mask==0?0:delay;i.flags=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS|AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;i.feedbackType=AccessibilityServiceInfo.FEEDBACK_GENERIC;if(service==sdk){sdk.setServiceInfo(i);for(Session s:live)if(!s.closed)s.emitEvent("configuration_applied","sdk_call_returned",true,"version",version);}}catch(Exception e){for(Session s:live)if(!s.closed)s.error("configuration_failed",e);}synchronized(LOCK){if(configurationVersion==version){configuring=false;return;}}}});}
-    static void connected(CollieAccessibilityService sdk){service=sdk;for(Session s:SESSIONS)synchronized(s){if(!s.closed&&s.bound==null){s.bound=sdk;s.emitEvent("connected","sdk_callback",true);}}configure();}
-    static void disconnected(CollieAccessibilityService sdk){if(service==sdk)service=null;Gesture g;synchronized(LOCK){g=pending!=null&&pending.sdk==sdk?pending:null;}if(g!=null)g.gone();for(Session s:SESSIONS)if(s.bound==sdk){s.emitEvent("service_disconnected","sdk_callback",true);try{s.close();}catch(Exception ignored){}}}
+    static void connected(CollieAccessibilityService sdk){service=sdk;controlsChanged();for(Session s:SESSIONS)synchronized(s){if(!s.closed&&s.bound==null){s.bound=sdk;s.emitEvent("connected","sdk_callback",true);}}configure();}
+    static void disconnected(CollieAccessibilityService sdk){if(service==sdk)service=null;controlsChanged();Gesture g;synchronized(LOCK){g=pending!=null&&pending.sdk==sdk?pending:null;}if(g!=null)g.gone();for(Session s:SESSIONS)if(s.bound==sdk){s.emitEvent("service_disconnected","sdk_callback",true);try{s.close();}catch(Exception ignored){}}}
     static void interrupted(CollieAccessibilityService sdk){for(Session s:SESSIONS)if(s.bound==sdk&&!s.closed)s.emitEvent("interrupted","sdk_callback",true);}
     static String text(CharSequence s,int limit){if(s==null)return "";int end=Math.min(s.length(),limit);if(end>0&&end<s.length()&&Character.isHighSurrogate(s.charAt(end-1)))end--;return s.subSequence(0,end).toString();}
     static void event(CollieAccessibilityService sdk,AccessibilityEvent event){

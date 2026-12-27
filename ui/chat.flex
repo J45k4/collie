@@ -2,19 +2,28 @@ import "thinking.flex";
 import "alarm.flex";
 import "mini-tools.flex";
 import "script-timing.flex";
-fn cu_chat_hidden(){let page=cu_s("page");return h_equal(page,"threads") || h_equal(page,"settings") || h_equal(page,"conversations") || h_equal(page,"workers") || h_equal(page,"permissions") || h_equal(page,"preview");}
-fn cu_welcome(){if cu_alarm_visible(0) || mini_timer_visible() || desktop_clock_latest(){return 0;}let cards=cu_a("cards");let i=0;while i<j_count(cards){let card=j_at(cards,i);if !h_equal(cj_text(card,"kind"),"info") || !h_starts(cj_text(card,"text"),"App-private workspace ready."){return 0;}i=i+1;}return !h_len(cu_s("stream"));}
+fn cu_chat_hidden(){let page=cu_s("page");return h_equal(page,"threads") || h_equal(page,"settings") || h_equal(page,"accounts") || h_equal(page,"conversations") || h_equal(page,"workers") || h_equal(page,"permissions") || h_equal(page,"preview");}
+fn cu_welcome(){if aw_attached() || cu_alarm_visible(0) || mini_timer_visible() || desktop_clock_latest(){return 0;}let cards=cu_a("cards");let i=0;while i<j_count(cards){let card=j_at(cards,i);if !h_equal(cj_text(card,"kind"),"info") || !h_starts(cj_text(card,"text"),"App-private workspace ready."){return 0;}i=i+1;}return !h_len(cu_s("stream"));}
 view welcome_screen(){
     column("welcome",padding:20,gap:16,align:"center"){
         image("welcome-mark",source:"resource:drawable/collie_face",width:64,height:64);
-        text("welcome-title",text:"What are we\nworking on?",size:29,color:"#edf2ed",font:"medium",align:"center");
-        use cu_action("suggest-plan","Make a plan","suggest_plan",0);
-        use cu_action("suggest-workspace","Explore my workspace","suggest_workspace",0);
-        if !cu_n("authenticated"){use cu_action("welcome-connect","Connect ChatGPT","import_auth",0);}
+        if cu_login_blocked(){
+            text("welcome-title",text:"Welcome back",size:26,color:"#edf2ed",font:"medium",align:"center");
+        }else{
+            text("welcome-title",text:"What are we\nworking on?",size:29,color:"#edf2ed",font:"medium",align:"center");
+            use cu_action("suggest-plan","Make a plan","suggest_plan",0);
+            use cu_action("suggest-workspace","Explore my workspace","suggest_workspace",0);
+            if !cu_n("authenticated"){use cu_action("welcome-connect","Connect an account","accounts",0);}
+        }
     }
 }
 view chat_screen(){
-    stack("mobile-chat",height:-1){if cu_thread_open(){use thread_screen();}else{if mini_open(){use mini_screen();}else{use mobile_main_chat();}}}
+    stack("mobile-chat",height:-1){
+        if cu_thread_open(){use thread_screen();}
+        else{
+            if mini_open() && !aw_attached(){use mini_screen();}else{use mobile_main_chat();}
+        }
+    }
 }
 view cu_apps_button(compact){
     row("chat-apps",gap:9,padding_x:8,min_height:42,radius:10,action:"apps",description:"App Gallery"){
@@ -24,10 +33,11 @@ view cu_apps_button(compact){
 }
 view mobile_main_chat(){
     column("chat",height:-1,background:"#10151a",hidden:cu_chat_hidden()){
-        row("chat-header",padding_x:15,padding_y:8,gap:10){
+        row("chat-header",padding_x:12,padding_y:8,gap:6){
             image("chat-mark",source:"resource:drawable/collie_face",width:34,height:34);
-            text("chat-title",text:"Collie",weight:1,size:21,font:"medium",color:"#edf2ed");
-            use cu_apps_button(0);
+            text("chat-title",text:"Collie",weight:1,max_lines:1,size:21,font:"medium",color:"#edf2ed");
+            use cu_new_chat_button("chat-new",0);
+            use cu_apps_button(cu_has_threads());
             if cu_has_threads(){use thread_list_button();}
             button("chat-menu",text:"⋮",description:"Menu",action:"menu",align:"center",width:36,height:44,size:24,color:"#edf2ed");
         }
@@ -38,7 +48,7 @@ view mobile_main_chat(){
         if cu_stream_here(0) && cu_n("continuation") && !cu_n("busy"){button("chat-continue",text:"Resume saved program  ›",description:"Resume saved program",action:"resume_main",size:14,color:"#c5e3ae",min_height:44);}
         progress("chat-context-meter",progress:cu_progress(),height:2,color:"#c5e3ae",background:"#232c33");
         }
-        scroll("chat-scroll",weight:1,follow:1,selection_scope:1){
+        scroll("chat-scroll",weight:1,follow:aw_follow(),selection_scope:1){
             use chat_transcript();
         }
         use chat_composer();
@@ -57,6 +67,7 @@ view chat_transcript(){
                 }
                 if mini_timer_visible(){use mini_inline();}
                 if cu_alarm_visible(0){use cu_alarm_card();}
+                if !cu_n("card_offset") && cu_show_login_reminder(main_cards){use cu_login_reminder("chat-login");}
             }
 }
 fn cu_compose_icon(name){if cu_desktop(){return h_cat("resource:collie/",name);}return "";}
@@ -131,6 +142,7 @@ view thread_screen(){
                 if cu_n("thread_offset")>0{use cu_action("thread-newer","Show newer replies","thread_newer",0);}
                 if cu_alarm_visible(id){use cu_alarm_card();}
                 if cu_stream_here(id) && h_len(cu_s("stream")){use cm_text("thread-stream",cu_s("stream"),cu_body_size(),"#f3f5f6");}
+                if !cu_n("thread_offset") && cu_show_login_reminder(replies){use cu_login_reminder("thread-login");}
             }
         }
         use chat_composer();

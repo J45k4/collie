@@ -9,6 +9,13 @@ fn un_history(){
     h_assert(!au_node(at_xml(),"New conversation"),"Chat history still offers new chats");
     return 0;
 }
+// The keyboard can hide the last message. Select the button for the first
+// message both times and confirm the same parent appeared in the thread.
+fn un_thread(){
+    let label=h_cat(ut_prefix," Alpha");
+    let button=au_first(at_xml(),"Open message thread");h_assert(button,"Missing first message thread button");
+    ut_tap(button);au_find("Back to main chat");au_find(label);return 0;
+}
 fn main(argc,argv){
     at_preserve=0;at_cleanup_hook=1;
     if at_init(argc,argv,"ui-navigation",j_object())<0{return at_self_test();}
@@ -32,12 +39,27 @@ fn main(argc,argv){
     au_tap("Menu");au_tap("Chat connection");au_find("Wi-Fi");au_find("Cellular");
     au_shot(directory,"chat-connection");au_tap("Done");au_find("Message Collie");
     at_pass("Android offers chat network settings without a model editor");
-    let thread=au_latest(at_xml(),"Open message thread");h_assert(thread,"Missing message thread action");
-    ut_tap(thread);au_find("Back to main chat");
+    au_tap("Menu");
+    if au_node(at_xml(),"Accounts"){au_tap("Accounts");}else{au_tap("Connect an account");}
+    au_find("Desktop accounts");
+    if au_node(at_xml(),"Link desktop"){
+        au_tap("Link desktop");au_find("Desktop HTTPS address");
+        h_assert(h_equal(ut_attr(au_find("Android pairing code"),"password"),"true"),"Desktop pairing code must be masked");
+        let back=0;
+        while back<2 && au_node(at_xml(),"Android pairing code"){
+            ut_ok(ut_args("shell","input","keyevent","KEYCODE_BACK",0,0),"");h_sleep(300);back=back+1;
+        }
+        at_pass("Native desktop link dialog keeps the pairing code masked");
+    }
+    au_tap("Back to conversation");au_find("Message Collie");
+    un_thread();
     h_assert(!au_node(at_xml(),"Message Collie"),"A phone thread still shows the main composer");
-    au_edit("Reply in thread","thread draft");au_shot(directory,"thread");au_tap("Back to main chat");
-    au_find("Message Collie");ut_tap(au_latest(at_xml(),"Open message thread"));
-    h_assert(h_equal(au_value("Reply in thread"),"thread draft"),"Thread draft was lost");au_tap("Back to main chat");
+    // The composer uses sentence capitalization. Send the same draft on
+    // keyboards that do and do not capitalize the first character.
+    let reply="Thread draft";
+    au_edit("Reply in thread",reply);au_shot(directory,"thread");au_tap("Back to main chat");
+    au_find("Message Collie");un_thread();
+    h_assert(h_equal(au_value("Reply in thread"),reply),"Thread draft was lost");au_tap("Back to main chat");
     at_pass("Phone threads open full screen and preserve their own draft");
     au_tap("Menu");au_tap("Permissions");au_find("Back to conversation");au_shot(directory,"permissions");
     au_tap("Back to conversation");au_find("Message Collie");

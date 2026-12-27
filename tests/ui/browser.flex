@@ -18,9 +18,9 @@ fn main(argc,argv){
     let url=h_cat3("http://127.0.0.1:",h_int(port),"/");let a=cd_tab(url);let b=cd_tab(url);
     // Force a multibyte character across the 64-KiB upload boundary.
     cd_upload_json(a,"chunkBoundary",h_cat3("[\"",h_repeat("x",65533),"犬🐶é\"]"));ub_check(a,"chunkBoundary[0].length===65537 && chunkBoundary[0].endsWith('犬🐶é')");
-    let ready="document.querySelector('[data-ui-key=\"permissions-summary\"]')?.textContent==='0 allowed · 31 ask · 0 denied'";cd_wait(a,ready);cd_wait(b,ready);
+    let ready="document.querySelector('[data-ui-key=\"permissions-summary\"]')?.textContent==='0 allowed · 32 ask · 0 denied'";cd_wait(a,ready);cd_wait(b,ready);
     cd_eval(b,"window.original=document.querySelector('[data-ui-key=\"deny-internet\"]');true");
-    cd_eval(a,"document.querySelector('[data-ui-key=\"deny-internet\"]').click();true");cd_wait(b,"document.querySelector('[data-ui-key=\"permissions-summary\"]').textContent==='0 allowed · 30 ask · 1 denied'");
+    cd_eval(a,"document.querySelector('[data-ui-key=\"deny-internet\"]').click();true");cd_wait(b,"document.querySelector('[data-ui-key=\"permissions-summary\"]').textContent==='0 allowed · 31 ask · 1 denied'");
     ub_check(b,"document.querySelector('[data-ui-key=\"deny-internet\"]')===original && original.textContent==='Deny'");
     cd_eval(a,"document.querySelector('[data-ui-key=\"ask-internet\"]').click();true");cd_wait(b,ready);
     cd_screenshot(a,"build/ui-permissions-browser.png",430,932,1);ub_check(a,"document.documentElement.scrollWidth<=430");
@@ -36,7 +36,8 @@ fn main(argc,argv){
     // Replay actual Collie screen transitions produced by its compiled reducer.
     let app=h_read("build/collie-ui-packets.json");cd_upload_json(a,"appPackets",app);
     cd_eval(a,"mount.remove();window.appMount=document.createElement('div');appMount.style.cssText='position:fixed;inset:0;width:430px;height:932px;overflow:hidden;background:#10151a';document.body.append(appMount);window.appEvents=[];window.appUi=new FlexscriptUi(appMount,e=>appEvents.push(e),{imageSource:()=>\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%23c5e3ae'/%3E%3C/svg%3E\"});window.appSeen=new Set();window.sawRich=false;window.sawCode=false;window.sawPreview=false;window.sawCaseHints=false;for(const packet of appPackets){appUi.apply(packet);appSeen.add(packet.page);if(appUi.nodes.has('card-3-body')){const el=appUi.need('card-3-body').el;if(el.querySelector('a[href=\"https://example.com/\"]')&&el.querySelector('span[style*=\"bold\"]'))sawRich=true;}if(appUi.nodes.has('card-1-source-body'))sawCode=sawCode||!!appUi.need('card-1-source-body').el.querySelector('span[style*=\"color\"]');if(packet.page==='conversations')sawCaseHints=appUi.need('conversations-query').el.autocapitalize==='none';if(packet.page==='chat'&&appUi.nodes.has('composer-draft')&&appUi.need('composer-draft').el.autocapitalize!=='sentences')throw new Error('Chat capitalization hint missing');if(packet.page==='preview')sawPreview=sawPreview||appUi.need('preview-image').el.getAttribute('aria-label')==='Full image: /photo.jpg';}true");
-    ub_check(a,"['chat','menu','permissions','model','conversations','workers','preview','attachments','notice'].every(page=>appSeen.has(page)) && sawRich && sawCode && sawPreview && sawCaseHints && appEvents.length===0");
+    ub_check(a,"['chat','menu','permissions','accounts','connection','conversations','workers','preview','attachments','notice','settings','projects','threads','apps'].every(page=>appSeen.has(page))");
+    ub_check(a,"sawRich && sawCode && sawPreview && sawCaseHints && appEvents.length===0");
     ub_check(a,"appUi.need('card-179-body').el.textContent==='Historical message 179' && appUi.need('composer-draft').el.tagName==='TEXTAREA' && appUi.need('app-root').el.getBoundingClientRect().height===932 && appUi.need('composer').el.getBoundingClientRect().bottom<=932");
     cd_eval(a,"appUi.need('chat-menu').el.click();true");ub_check(a,"appEvents.length===1 && appEvents[0].key==='chat-menu' && appEvents[0].action==='menu'");
     cd_wait(a,"[...appMount.querySelectorAll('img')].every(el=>el.complete && el.naturalWidth>0)");

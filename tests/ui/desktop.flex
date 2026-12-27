@@ -52,14 +52,17 @@ fn main(argc,argv){
     let policy=j_need(cp_permissions(0),"policy");let request=j_object();j_set(request,"policy",policy);j_set(request,"reset",j_bool(1));ui_desktop_apply(cu_permissions(request));ui_desktop_draw();
     ui_desktop_bounds("deny-internet",bounds);x=load64(bounds)+30;y=load64(bounds+8)+load64(bounds+24)/2;dt_inject(1025,1,x,y,0);let permission=dt_inject(1026,1,x,y,0);
     let next=j_parse(j_dump(policy));j_set(next,"internet",j_bool(0));request=j_object();j_set(request,"policy",policy);j_set(request,"next_policy",next);j_set(request,"event",permission);let changed=cu_permissions(request);ui_desktop_apply(changed);ui_desktop_draw();
-    dt_check(h_equal(ui_desktop_value("permissions-summary"),"0 allowed · 30 ask · 1 denied") && !j_value(j_need(j_need(changed,"command"),"allowed")),"actual desktop input round-trips through the compiled shared permission view/reducer");
+    let command=j_need(changed,"command");
+    dt_check(h_equal(ui_desktop_value("permissions-summary"),"0 allowed · 31 ask · 1 denied") && h_equal(j_s(command,"key"),"internet") && !j_value(j_need(command,"allowed")),"actual desktop input round-trips through the compiled shared permission view/reducer");
     ui_desktop_close();dt_check(ui_desktop_open("Collie shared UI on desktop",430,932,GUI_RESIZABLE),"renderer can close and reopen");
     dt_id=load64(gui__record(ud_window)+32);if dt_native{ur_ready(dt_event);}
-    ui_desktop_image("resource:mipmap/ic_launcher","android/res/drawable-nodpi/collie_border_collie.png");
+    ui_desktop_image("resource:drawable/collie_face","android/res/drawable-nodpi/collie_face.png");
     ui_desktop_image("preview:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","android/res/drawable-nodpi/collie_border_collie.png");
     let app=j_parse(h_read("build/collie-ui-packets.json"));let seen=j_object();let code=0;let image=0;i=0;
     while i<j_count(app){let packet=j_at(app,i);ui_desktop_apply(packet);ui_desktop_draw();let page=j_s(packet,"page");j_set(seen,page,j_bool(1));if ud_find("card-1-source-numbers"){code=1;}if h_equal(page,"preview"){image=load64(ud_need("preview-image")+160)!=0;dt_shot("build/ui-desktop-preview.rgba");}if h_equal(page,"permissions"){dt_shot("build/ui-desktop-permissions.rgba");}i=i+1;}
-    dt_check(j_count(seen)==11 && j_get(seen,"projects") && j_get(seen,"settings"),j_dump(seen));dt_check(code,"shared highlighted code and gutter");dt_check(image,gui_error);
+    let pages=j_parse("[\"chat\",\"menu\",\"permissions\",\"accounts\",\"connection\",\"conversations\",\"workers\",\"preview\",\"attachments\",\"notice\",\"settings\",\"projects\",\"threads\",\"apps\"]");
+    i=0;while i<j_count(pages){let page=j_value(j_at(pages,i));dt_check(j_get(seen,page),h_cat("shared page: ",page));i=i+1;}
+    dt_check(code,"shared highlighted code and gutter");dt_check(image,gui_error);
     dt_check(h_equal(ui_desktop_value("card-179-body"),"Historical message 179"),"shared history paging renders the final message");
     dt_check(load64(ud_need("chat-mark")+160)!=0,"virtual app resource resolves to decoded desktop pixels");
     ui_desktop_draw();dt_shot("build/ui-desktop-collie.rgba");ui_desktop_present();
@@ -68,13 +71,13 @@ fn main(argc,argv){
     gui_resize(ud_window,520,740);ui_desktop_draw();ui_desktop_bounds("composer",bounds);dt_check(load64(bounds+8)+load64(bounds+24)<=740 && load64(ud_need("app-root")+80)==520,"window resize reflows the shared layout and keeps the composer visible");
     ui_desktop_apply(j_parse("{\"version\":1,\"ops\":[{\"op\":\"attribute\",\"key\":\"composer-input-row\",\"name\":\"focus_within\",\"value\":1}]}"));
     ui_desktop_focus("chat-menu");ui_desktop_draw();let editor=ud_need("composer-draft");let row=ud_need("composer-input-row");let row_y=load64(row+72);let row_h=load64(row+88);let center=load64(row+64)+load64(row+80)/2;
-    dt_check(dt_rgb(center,row_y)==0x2c353b,"unfocused composer keeps its quiet border");
+    dt_check(dt_rgb(center,row_y)==0x40515c,"unfocused composer keeps its quiet border");
     // Click while the caret is in its hidden half-cycle: feedback must be immediate.
     ud_caret_epoch=gui_ticks()-750;x=load64(editor+64)+20;y=load64(editor+72)+load64(editor+88)/2;dt_inject(1025,1,x,y,0);dt_inject(1026,1,x,y,0);
     dt_check(ud_focus==editor && ud_caret_phase()==0 && ui_desktop_needs_draw(),"click focuses the editor and immediately restarts its visible caret");ui_desktop_draw();
-    dt_check(dt_rgb(center,row_y)==0xadd98f && dt_rgb(center,row_y+1)==0xadd98f && dt_rgb(center,row_y+3)==0x1d2928,"focused composer paints a two-pixel green outline and active background");
+    dt_check(dt_rgb(center,row_y)==0xadd98f && dt_rgb(center,row_y+1)==0x131c22,"focused composer paints a one-pixel green outline and active background");
     dt_check(load64(row+72)==row_y && load64(row+88)==row_h,"focus indicator does not move or resize the composer");
-    dt_inject(1025,1,2,2,0);dt_inject(1026,1,2,2,0);ui_desktop_draw();dt_check(ud_focus!=editor && dt_rgb(center,row_y)==0x2c353b,"clicking outside removes the composer focus indicator");
+    dt_inject(1025,1,2,2,0);dt_inject(1026,1,2,2,0);ui_desktop_draw();dt_check(ud_focus!=editor && dt_rgb(center,row_y)==0x40515c,"clicking outside removes the composer focus indicator");
     dt_shot("build/ui-desktop-focus-off.rgba");ui_desktop_focus("composer-draft");ui_desktop_draw();dt_shot("build/ui-desktop-focus-on.rgba");
     ui_desktop_apply(j_parse("{\"version\":1,\"ops\":[{\"op\":\"remove\",\"key\":\"app-root\"}]}"));
     let markdown="## Project\nCreated [**tetris.html**](tetris.html) with *controls*, ~~old~~ and `score`.\n\n- First item\n- 你好 second item";

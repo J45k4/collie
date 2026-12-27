@@ -17,6 +17,8 @@ import org.json.*;
 final class HardwareConsent {
     private final MainActivity host;
     private final ArrayDeque<Pending> queue=new ArrayDeque<>();
+    private static final long REVIEW_MS=TimeUnit.MINUTES.toMillis(2);
+    private PhoneReview review;
     private int sequence=2000;
     private static final Map<String,HardwareConsent> USB_REQUESTS=new HashMap<>();
     private static final class Pending {
@@ -26,6 +28,38 @@ final class HardwareConsent {
         Pending(PlatformTask task,JSONObject signal){this.task=task;this.signal=signal;}
     }
     HardwareConsent(MainActivity host){this.host=host;}
+
+    // Back can park a request in chat. The banner can only reopen the
+    // private activity or cancel. It cannot grant access, even on timeout.
+    final class PhoneReview {
+        private final Pending pending;
+        private final long deadline=android.os.SystemClock.elapsedRealtime()+REVIEW_MS;
+        private final Runnable timeout=this::cancel;
+        PhoneReview(Pending pending){this.pending=pending;}
+        boolean expired(){return android.os.SystemClock.elapsedRealtime()>=deadline;}
+        void open(){
+            if(review!=this || !host.hardwareResumed || !host.hasWindowFocus())return;
+            if(expired()){cancel();return;}
+            clearReview();
+            show();
+        }
+        void cancel(){
+            if(review!=this)return;
+            pending.task.phone.end();
+            complete(pending);
+        }
+    }
+    PhoneReview phoneReview(){
+        // The handler clock stops during deep sleep. Recheck on return.
+        if(review!=null && review.expired())review.cancel();
+        return review;
+    }
+    private void clearReview(){
+        if(review==null)return;
+        HardwareAccessibility.MAIN.removeCallbacks(review.timeout);
+        review=null;
+        HardwareAccessibility.controlsChanged();
+    }
     void await(PlatformTask task,JSONObject signal)throws Exception{
         Pending pending=new Pending(task,new JSONObject(signal.toString()));
         host.runOnUiThread(()->{queue.add(pending);show();});
@@ -37,14 +71,23 @@ final class HardwareConsent {
         }finally{final boolean interrupted=!completed;host.runOnUiThread(()->{if(interrupted)abandon(pending);if(pending.code!=0 && queue.peek()==pending){pending.abandoned=true;}else queue.remove(pending);show();});}
     }
     private void abandon(Pending pending){
+        if(review!=null && review.pending==pending)clearReview();
         try{VmHardware.Context c=new VmHardware.Context(host,pending.task.root);JSONObject r=pending.signal.getJSONObject("request");if(pending.documentOpened)HardwareDocuments.abandonPick(c,r);if(pending.captureOpened)HardwareScreenCapture.abandon(c,r);}catch(Exception ignored){}
     }
     private void show(){
-        Pending pending=queue.peek();if(pending==null || pending.code!=0)return;
+        Pending pending=queue.peek();if(pending==null || pending.code!=0 || review!=null)return;
         try{
             pending.task.check();if(!host.ownsPermissionRequest(pending.task.root))throw new IOException("Conversation closed.");
             JSONObject request=pending.signal.getJSONObject("request");
             String type=request.getString("type");
+            if(type.equals("phone_pixels")){
+                if(pending.task.phone==null || pending.task.phone!=host.phoneTurn(pending.task.root) ||
+                    !pending.task.phone.available() || !host.hardwareVisible)
+                    throw new IOException("Phone control needs the current visible chat.");
+                pending.code=++sequence;
+                host.startActivityForResult(new Intent(host,ShareAppActivity.class).putExtra("local",true),pending.code);
+                return;
+            }
             if(type.equals("accessibility")){
                 Intent intent=HardwareAccessibility.settings(new VmHardware.Context(host,pending.task.root));if(intent==null){complete(pending);return;}
                 pending.code=++sequence;host.startActivityForResult(intent,pending.code);return;
@@ -82,7 +125,12 @@ final class HardwareConsent {
             pending.permissions=missing.toArray(new String[0]);pending.code=++sequence;host.requestPermissions(pending.permissions,pending.code);
         }catch(Exception error){pending.error=error;abandon(pending);complete(pending);}
     }
-    private void complete(Pending pending){if(pending.token!=null)USB_REQUESTS.remove(pending.token);if(pending.callback!=null)pending.callback.cancel();queue.remove(pending);pending.ready.countDown();show();}
+    private void complete(Pending pending){
+        if(review!=null && review.pending==pending)clearReview();
+        if(pending.token!=null)USB_REQUESTS.remove(pending.token);
+        if(pending.callback!=null)pending.callback.cancel();
+        queue.remove(pending);pending.ready.countDown();show();
+    }
     static void usbResult(String token){HardwareConsent consent=USB_REQUESTS.get(token);if(consent!=null)consent.usbCompleted(token);}
     private void usbCompleted(String token){
         Pending pending=queue.peek();if(pending==null||!token.equals(pending.token))return;
@@ -92,7 +140,23 @@ final class HardwareConsent {
     }
     void close(){for(Pending pending:queue){pending.error=new IOException("Android permission request cancelled because the activity closed.");abandon(pending);if(pending.token!=null)USB_REQUESTS.remove(pending.token);if(pending.callback!=null)pending.callback.cancel();pending.ready.countDown();}queue.clear();}
     boolean activityResult(int code,int resultCode,Intent data){
-        Pending pending=queue.peek();if(pending==null||pending.code!=code)return false;String type=pending.signal.optJSONObject("request").optString("type");
+        Pending pending=queue.peek();if(pending==null||pending.code==0||pending.code!=code)return false;String type=pending.signal.optJSONObject("request").optString("type");
+        if(type.equals("phone_pixels")){
+            try{
+                if(!pending.abandoned && resultCode==ShareAppActivity.REVIEW_IN_CHAT &&
+                    pending.task.phone==host.phoneTurn(pending.task.root) && pending.task.phone.available()){
+                    pending.task.check();
+                    pending.code=0;
+                    review=new PhoneReview(pending);
+                    HardwareAccessibility.MAIN.postDelayed(review.timeout,REVIEW_MS);
+                    HardwareAccessibility.controlsChanged();
+                    return true;
+                }
+                if(!pending.abandoned && resultCode==android.app.Activity.RESULT_OK) pending.task.phone.start();
+                else pending.task.phone.end();
+            }catch(Exception error){pending.task.phone.end();pending.error=error;}
+            complete(pending);return true;
+        }
         if(type.equals("accessibility")){try{if(!pending.abandoned){pending.task.check();if(!host.ownsPermissionRequest(pending.task.root))throw new IOException("Conversation closed.");if(!HardwareAccessibility.enabled(host))host.savePermission(pending.signal.getString("key"),false);}}catch(Exception error){pending.error=error;}complete(pending);return true;}
         if(type.equals("screen_capture")){try{boolean abandoned=pending.abandoned||!host.ownsPermissionRequest(pending.task.root);if(!abandoned)pending.task.check();HardwareScreenCapture.pickerResult(new VmHardware.Context(host,pending.task.root),pending.signal.getJSONObject("request"),resultCode,data,abandoned);if(!abandoned&&(resultCode!=android.app.Activity.RESULT_OK||data==null))host.savePermission(pending.signal.getString("key"),false);}catch(Exception error){pending.error=error;abandon(pending);}complete(pending);return true;}
         if(type.equals("document_tree")){try{boolean abandoned=pending.abandoned||!host.ownsPermissionRequest(pending.task.root);if(!abandoned)pending.task.check();HardwareDocuments.pickerResult(new VmHardware.Context(host,pending.task.root),pending.signal.getJSONObject("request"),resultCode,data,abandoned);}catch(Exception error){pending.error=error;try{HardwareDocuments.abandonPick(new VmHardware.Context(host,pending.task.root),pending.signal.getJSONObject("request"));}catch(Exception ignored){}}complete(pending);return true;}
@@ -102,7 +166,7 @@ final class HardwareConsent {
         complete(pending);return true;
     }
     void result(int code,String[] permissions,int[] results){
-        Pending pending=queue.peek();if(pending==null || pending.code!=code)return;
+        Pending pending=queue.peek();if(pending==null || pending.code==0 || pending.code!=code)return;
         try{
             if(pending.abandoned){complete(pending);return;}
             pending.task.check();if(!host.ownsPermissionRequest(pending.task.root))throw new IOException("Conversation closed.");

@@ -5,7 +5,16 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.text.Layout;
+import android.text.Selection;
+import android.text.Spannable;
+import android.text.Spanned;
+import android.text.method.ArrowKeyMovementMethod;
 import android.text.method.LinkMovementMethod;
+import android.text.method.MovementMethod;
+import android.text.method.Touch;
+import android.text.style.ClickableSpan;
+import android.view.MotionEvent;
 import android.view.inputmethod.EditorInfo;
 import java.io.File;
 import android.graphics.Typeface;
@@ -36,6 +45,9 @@ final class UiRenderer extends FrameLayout {
         }
     }
     private File workspace;
+    // Platform-owned content is not a wire node. Never inspect it or walk
+    // its descendants during a diff, even when its slot leaves the tree.
+    View nativeContent;
     void workspace(File value) { workspace=value; }
     void reset() { removeAllViews(); nodes.clear(); }
     View widget(String key) { Node n=nodes.get(key); return n==null?null:n.view; }
@@ -43,6 +55,72 @@ final class UiRenderer extends FrameLayout {
     private final Events events;
     private final Map<String, Node> nodes = new HashMap<>();
 
+    private static boolean hasLinks(CharSequence text) {
+        return text instanceof Spanned && ((Spanned)text).getSpans(0, text.length(), ClickableSpan.class).length > 0;
+    }
+    private static ClickableSpan hitLink(TextView widget, Spannable buffer, MotionEvent event) {
+        Layout layout = widget.getLayout();
+        if (layout == null) return null;
+        int x = (int)event.getX() - widget.getTotalPaddingLeft() + widget.getScrollX();
+        int y = (int)event.getY() - widget.getTotalPaddingTop() + widget.getScrollY();
+        if (y < 0 || y >= layout.getHeight()) return null;
+        int line = layout.getLineForVertical(y);
+        int maxLines = widget.getMaxLines();
+        if ((maxLines > 0 && line >= maxLines) || y < layout.getLineTop(line) || y >= layout.getLineBottom(line)) return null;
+        if (x < layout.getLineLeft(line) || x > layout.getLineRight(line)) return null;
+        int offset = layout.getOffsetForHorizontal(line, x);
+        ClickableSpan[] links = buffer.getSpans(offset, offset, ClickableSpan.class);
+        return links.length == 0 ? null : links[0];
+    }
+    private static final class LinkTouchMethod extends LinkMovementMethod {
+        private static final LinkTouchMethod INSTANCE = new LinkTouchMethod();
+        @Override public boolean onTouchEvent(TextView widget, Spannable buffer, MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
+                ClickableSpan link = hitLink(widget, buffer, event);
+                if (link != null) {
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        Selection.setSelection(buffer, buffer.getSpanStart(link), buffer.getSpanEnd(link));
+                    } else {
+                        boolean same = Selection.getSelectionStart(buffer) == buffer.getSpanStart(link)
+                                && Selection.getSelectionEnd(buffer) == buffer.getSpanEnd(link);
+                        Selection.removeSelection(buffer);
+                        if (same) link.onClick(widget);
+                    }
+                    return true;
+                }
+                Selection.removeSelection(buffer);
+                return false;
+            }
+            if (action == MotionEvent.ACTION_CANCEL) {
+                Selection.removeSelection(buffer);
+                return false;
+            }
+            return action == MotionEvent.ACTION_MOVE && Selection.getSelectionStart(buffer) >= 0;
+        }
+    }
+    private static final class SelectableLinkMovementMethod extends ArrowKeyMovementMethod {
+        private static final SelectableLinkMovementMethod INSTANCE = new SelectableLinkMovementMethod();
+        @Override public boolean onTouchEvent(TextView widget, Spannable buffer, MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                int initialX = Touch.getInitialScrollX(widget, buffer);
+                int initialY = Touch.getInitialScrollY(widget, buffer);
+                boolean hadSelection = widget.hasSelection();
+                boolean handled = super.onTouchEvent(widget, buffer, event);
+                boolean scrolled = (initialX >= 0 && initialX != widget.getScrollX())
+                        || (initialY >= 0 && initialY != widget.getScrollY());
+                if (!scrolled && !hadSelection && !widget.hasSelection()) {
+                    ClickableSpan link = hitLink(widget, buffer, event);
+                    if (link != null) {
+                        link.onClick(widget);
+                        return true;
+                    }
+                }
+                return handled;
+            }
+            return super.onTouchEvent(widget, buffer, event);
+        }
+    }
     UiRenderer(Activity owner, Events callback) { super(owner); activity = owner; events = callback; }
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private static int number(JSONObject props, String key, int fallback) {
@@ -103,7 +181,7 @@ final class UiRenderer extends FrameLayout {
         View view;
         switch (kind) {
         case "column": case "row":
-            LinearLayout layout = new LinearLayout(activity);
+            LinearLayout layout = "mini-panel".equals(key) ? new Panel(activity) : new LinearLayout(activity);
             layout.setOrientation(kind.equals("row") ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
             layout.setGravity(kind.equals("row") ? Gravity.CENTER_VERTICAL : Gravity.TOP);
             view = layout; break;
@@ -170,10 +248,17 @@ final class UiRenderer extends FrameLayout {
                 text.setTextColor(color(props, "color", Color.BLACK));
                 text.setTextSize(number(props, "size", 14));
                 String font = props.optString("font");
-                text.setTypeface(font.equals("monospace") ? Typeface.MONOSPACE : Typeface.create(font.equals("medium") ? "sans-serif-medium" : "sans-serif", 0));
+                text.setTypeface(font.equals("monospace") || font.equals("mono") ? Typeface.MONOSPACE : Typeface.create(font.equals("medium") ? "sans-serif-medium" : "sans-serif", 0));
                 text.setLineSpacing(dp(number(props,"line_height",0)),1);
-                text.setTextIsSelectable(number(props,"selectable",0)>0);
-                if (view instanceof Button) ((Button)view).setAllCaps(false);
+                if (view instanceof Button) {
+                    ((Button)view).setAllCaps(false);
+                    // The platform dialog-button minimum takes up most of a
+                    // small window toolbar. Keep the title usable for dragging.
+                    if (node.key.startsWith("window-") || node.key.equals("media-stop") || node.key.equals("timer-detach")) {
+                        text.setMinWidth(dp(48));
+                        text.setMinimumWidth(dp(48));
+                    }
+                }
                 if (view instanceof EditText) {
                     EditText input=(EditText)view;
                     input.setHint(node.text);
@@ -193,6 +278,8 @@ final class UiRenderer extends FrameLayout {
                     String value=props.optString("value", "");
                     if (!Objects.equals(prior.opt("value"), props.opt("value")) && !input.getText().toString().equals(value)) input.setText(value);
                 } else if (!(view instanceof Switch)) {
+                    boolean selectable = number(props, "selectable", 0) > 0;
+                    if (text.isTextSelectable() != selectable) text.setTextIsSelectable(selectable);
                     String content = props.has("timestamp") ? new java.text.SimpleDateFormat("MMM d · HH:mm",java.util.Locale.getDefault()).format(new java.util.Date(Long.parseLong(props.optString("timestamp")))) : node.text;
                     String signature = content + "\u0000" + props.optString("runs");
                     if (!signature.equals(node.renderedText)) {
@@ -201,7 +288,15 @@ final class UiRenderer extends FrameLayout {
                         node.renderedText=signature;
                     }
                     text.setMaxLines(number(props,"max_lines",Integer.MAX_VALUE));
-                    if (props.has("runs")) text.setMovementMethod(LinkMovementMethod.getInstance());
+                    if (node.key.equals("mini-title") || node.key.equals("window-receipt-title"))
+                        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    boolean links = hasLinks(text.getText());
+                    MovementMethod movement = selectable
+                            ? (links ? SelectableLinkMovementMethod.INSTANCE : ArrowKeyMovementMethod.getInstance())
+                            : (links ? LinkTouchMethod.INSTANCE : null);
+                    if (text.getMovementMethod() != movement) text.setMovementMethod(movement);
+                    text.setLongClickable(selectable);
+                    if (movement == null) text.setFocusable(!node.action.isEmpty());
                 }
             }
             String description = props.optString("description", node.kind.equals("check") ? node.text : "");
@@ -242,7 +337,7 @@ final class UiRenderer extends FrameLayout {
             if (view instanceof LinearLayout && props.has("align")) ((LinearLayout)view).setGravity(gravity);
             // TextViews without actions should not announce themselves as buttons.
             if (!(view instanceof Switch) && !(view instanceof EditText)) view.setClickable(!node.action.isEmpty());
-            if (!(view instanceof TextView)) view.setFocusable(!node.action.isEmpty());
+            if (!(view instanceof TextView)) view.setFocusable(!(view instanceof Panel) && !node.action.isEmpty());
         } finally { node.changing = false; }
         relayout(node);
         if (view instanceof ViewGroup) layoutChildren((ViewGroup)view);
@@ -308,10 +403,35 @@ final class UiRenderer extends FrameLayout {
         if (current != null && current != parent) layoutChildren(current);
         if (focus != null) focus.requestFocus();
     }
+    private static final class Panel extends LinearLayout {
+        Panel(Activity activity) {
+            super(activity);
+            // The surface catches blank taps. Only its controls are actionable.
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+            // Reserve swipes for native content and scrollable app bodies.
+            // Short lists and the title can still scroll the conversation.
+            if (event.getActionMasked()==MotionEvent.ACTION_DOWN && getParent()!=null) {
+                for (int i=0;i<getChildCount();i++) {
+                    View child=getChildAt(i);
+                    if (child.getVisibility()!=VISIBLE || event.getY()<child.getTop() || event.getY()>=child.getBottom()) continue;
+                    if ("window-content".equals(child.getTag()) || child.canScrollVertically(-1) || child.canScrollVertically(1))
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                    break;
+                }
+            }
+            return super.dispatchTouchEvent(event);
+        }
+    }
     private void remove(Node node) {
         if (node.view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup)node.view;
-            while (group.getChildCount() > 0) remove(need(String.valueOf(group.getChildAt(0).getTag())));
+            while (group.getChildCount() > 0) {
+                View child=group.getChildAt(0);
+                if (child==nativeContent) group.removeViewAt(0);
+                else remove(need(String.valueOf(child.getTag())));
+            }
         }
         ViewGroup parent = node.view.getParent() instanceof ViewGroup ? (ViewGroup)node.view.getParent() : null;
         if (parent != null) { parent.removeView(node.view); layoutChildren(parent); }
@@ -336,6 +456,7 @@ final class UiRenderer extends FrameLayout {
         if (node.view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup)node.view;
             for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                if (group.getChildAt(i)==nativeContent) continue;
                 String child = String.valueOf(group.getChildAt(i).getTag());
                 if (!wanted.contains(child)) remove(need(child));
             }

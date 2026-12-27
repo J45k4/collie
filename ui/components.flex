@@ -1,18 +1,87 @@
 import "markdown.flex";
 fn cu_login_label(){
-    if !cu_desktop(){return "Choose login file…";}
     if cu_account_login_running(){return "Continue sign-in";}
     return "Sign in again";
 }
+fn cu_check_title(login){
+    if cj_int(login,"refreshing"){return "Renewing login…";}
+    return "Checking sign-in…";
+}
+fn cu_interactive_login_error(login){
+    let method=cj_text(login,"method");
+    return h_equal(cj_text(login,"status"),"error") && (h_equal(method,"browser") || h_equal(method,"device"));
+}
+fn cu_login_title(){
+    if !cu_desktop(){
+        let login=cj_get(cu_state,"account_login");let status=cj_text(login,"status");
+        if h_equal(status,"checking"){return cu_check_title(login);}
+        if h_equal(status,"finishing"){return "Finishing sign-in…";}
+        if h_equal(status,"returned"){return "Sign-in unfinished";}
+        if cu_account_login_running(){
+            if h_equal(cj_text(login,"method"),"device"){return "Enter your device code";}
+            return "Waiting for browser sign-in";
+        }
+        if cu_interactive_login_error(login){return "Sign-in failed";}
+        if cu_login_blocked() && cu_login_expired(cj_get(cu_state,"account")){return "Login expired";}
+        if h_equal(status,"rejected"){return "Saved login rejected";}
+        if cu_n("authenticated"){return "Reply interrupted";}
+    }
+    return "Sign-in required";
+}
 fn cu_login_detail(){
-    if !cu_desktop(){return "Choose an updated Codex auth.json file to reconnect.";}
+    if !cu_desktop(){
+        let login=cj_get(cu_state,"account_login");let status=cj_text(login,"status");
+        if h_equal(status,"checking"){
+            if cj_int(login,"refreshing"){return cj_text(login,"message");}
+            return "Checking your saved account without resending the message.";
+        }
+        if h_equal(status,"finishing"){return "Your message won’t be sent automatically.";}
+        if h_equal(status,"returned"){return "Collie hasn’t received a sign-in from your browser yet.";}
+        if cu_account_login_running(){return "Continue in Accounts. Your conversation is saved.";}
+        if cu_interactive_login_error(login){return cj_text(login,"message");}
+        if cu_login_blocked(){return cu_login_reason(cj_get(cu_state,"account"));}
+        if h_equal(status,"rejected") || h_equal(status,"error"){return cj_text(login,"message");}
+        if cu_n("authenticated"){return "The last request had a sign-in error. Check the selected account before signing in again.";}
+    }
     return "Sign in to ChatGPT to continue. Your conversation is saved.";
 }
+fn cu_login_ready(){if cu_desktop(){return "Signed in again.";}return "Account selected.";}
+fn cu_login_history(){if cu_desktop(){return "Reply interrupted. Sign-in was required.";}return "Previous reply interrupted.";}
+fn cu_login_heading_color(){if cu_login_blocked() && !cu_account_login_running(){return "#ffce92";}return "#edf2ed";}
 view cu_login_recovery(key){
+    let login=cj_get(cu_state,"account_login");let status=cj_text(login,"status");
+    let enabled=!cu_n("busy") && !cu_n("account_busy");
     column(key,gap:10){
-        text(cu_key(key,"-title"),text:"Sign-in required",size:16,font:"medium",color:"#edf2ed");
+        text(cu_key(key,"-title"),text:cu_login_title(),size:16,font:"medium",color:cu_login_heading_color());
         text(cu_key(key,"-detail"),text:cu_login_detail(),size:14,color:"#c4cecf");
-        button(cu_key(key,"-signin"),text:cu_login_label(),action:"relogin",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:44,padding_x:16,size:15,color:"#10151a",background:"#c5e3ae",radius:10,align:"center");
+        if !cu_desktop() && h_equal(status,"checking"){
+            button(cu_key(key,"-cancel"),text:"Cancel check",action:"cancel_account_login",min_height:44,size:14,color:"#c5e3ae");
+        }else{
+            if !cu_desktop() && cu_n("authenticated") && !cu_account_login_running() && !cu_login_blocked(){
+                if cj_int(login,"can_refresh"){
+                    button(cu_key(key,"-refresh"),text:"Refresh login",action:"refresh_login",enabled:enabled,min_height:44,padding_x:16,size:15,color:"#10151a",background:"#c5e3ae",radius:10,align:"center");
+                }else{button(cu_key(key,"-check"),text:"Check sign-in",action:"check_account",enabled:enabled,min_height:44,padding_x:16,size:15,color:"#10151a",background:"#c5e3ae",radius:10,align:"center");}
+                button(cu_key(key,"-signin"),text:cu_login_label(),action:"relogin",enabled:enabled,min_height:44,size:14,color:"#c5e3ae");
+            }else{
+                button(cu_key(key,"-signin"),text:cu_login_label(),action:"relogin",enabled:enabled,min_height:44,padding_x:16,size:15,color:"#10151a",background:"#c5e3ae",radius:10,align:"center");
+            }
+            if !cu_desktop() && (h_equal(status,"returned") || h_equal(status,"rejected") || (cu_login_blocked() && !cu_account_login_running())){
+                button(cu_key(key,"-device"),text:"Use device code instead",action:"relogin",action_id:1,enabled:enabled,min_height:44,size:14,color:"#c5e3ae",align:"center");
+            }
+        }
+    }
+}
+// A rejected message already renders this action in the timeline. Otherwise
+// show it here before the user has to discover an expired login by sending.
+fn cu_show_login_reminder(cards){
+    if !cu_login_blocked(){return 0;}
+    let count=j_count(cards);if !count{return 1;}
+    let last=j_at(cards,count-1);
+    return !h_equal(cj_text(last,"kind"),"error") || !login_required(cj_text(last,"text"));
+}
+view cu_login_reminder(key){
+    column(cu_key(key,"-panel"),padding:16,background:"#1a2529",radius:16){
+        use cu_login_recovery(key);
     }
 }
 view cu_header(key,title,back){
@@ -23,6 +92,30 @@ view cu_header(key,title,back){
 }
 view cu_action(key,title,action,id){
     button(key,text:title,description:title,action:action,action_id:id,padding:14,min_height:48,size:15,color:"#edf2ed",background:"#232c33",radius:12);
+}
+fn cu_new_chat_icon(){
+    if cu_desktop(){return "resource:collie/new-chat";}
+    return "resource:drawable/collie_new_chat";
+}
+fn cu_new_chat_description(){
+    if cu_desktop(){return "New chat · Ctrl+N";}
+    return "New chat";
+}
+view cu_new_chat_button(key,wide){
+    row(key,action:"new_session",description:cu_new_chat_description(),enabled:!cu_n("busy") && !cu_session_loading() && !cu_active(),min_height:44,gap:8,padding_x:10,radius:10){
+        image(cu_key(key,"-icon"),source:cu_new_chat_icon(),width:24,height:24);
+        if wide{text(cu_key(key,"-label"),text:"New chat",size:16,color:"#c5e3ae");}
+    }
+}
+fn cu_idle_summary_label(){
+    if cu_n("idle_summary_disabled"){return "Automatic summaries · Off";}
+    return "Automatic summaries · On";
+}
+view cu_idle_summary_setting(){
+    column("idle-summary-setting",gap:6){
+        button("idle-summary-toggle",text:cu_idle_summary_label(),action:"idle_summary_toggle",enabled:!cu_n("busy"),min_height:46,padding_x:12,size:14,color:"#c5e3ae",background:"#242d34",radius:10);
+        text("idle-summary-detail",text:"At 32,000 tokens, Collie can summarize this chat about 25 minutes after the last prompt. This uses one ChatGPT request and keeps your history.",size:13,color:"#a4b2b5");
+    }
 }
 view cu_fold(key,title,body,code){
     column(cu_key(key,"-fold"),background:"#191f25",radius:16,border_width:1,border_color:"#2c353b",padding:12,gap:8){
@@ -213,20 +306,22 @@ view cu_card(key,card){
                         use cu_message_actions(key,card);
                     }else{
                         if h_equal(kind,"error") && login_required(body){
-                            if cj_int(card,"latest") && !cj_int(card,"login_restored"){
+                            // A saved phone login failure is history while the
+                            // desktop handles requests. Linking never grants a retry.
+                            if cj_int(card,"latest") && !cj_int(card,"login_restored") && !cu_desktop_route(){
                                 column(cu_key(key,"-error"),padding:16,background:"#1a2529",radius:16){
                                     use cu_login_recovery(cu_key(key,"-login"));
                                 }
                             }else{
-                                if cj_int(card,"latest"){
+                                if cj_int(card,"latest") && cj_int(card,"login_restored"){
                                     row(cu_key(key,"-restored"),gap:12){
-                                        text(cu_key(key,"-ready"),text:"Signed in again.",weight:1,size:14,color:"#c5e3ae");
+                                        text(cu_key(key,"-ready"),text:cu_login_ready(),weight:1,size:14,color:"#c5e3ae");
                                         if cj_int(card,"retry_id") && !cu_n("busy") && !cu_n("continuation"){
                                             button(cu_key(key,"-retry"),text:"Retry message",action:"retry_reply",action_id:cj_int(card,"retry_id"),min_height:42,padding_x:16,size:14,color:"#10151a",background:"#c5e3ae",radius:10);
                                         }
                                     }
                                 }else{
-                                    text(cu_key(key,"-interrupted"),text:"Reply interrupted. Sign-in was required.",size:13,color:"#a4b2b5");
+                                    text(cu_key(key,"-interrupted"),text:cu_login_history(),size:13,color:"#a4b2b5");
                                 }
                             }
                         }else{if h_equal(kind,"error"){

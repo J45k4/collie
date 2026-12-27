@@ -175,6 +175,11 @@ final class VmHardware {
             check();
             if(input.length>65536)throw new Failure("size_limit","Hardware request exceeds 64 KiB.");
             JSONObject request=new JSONObject(new String(input,StandardCharsets.UTF_8));String op=request.getString("operation");JSONArray args=request.getJSONArray("args");Object value;
+            if (op.equals("accessibility_open")) {
+                PhonePixels phone=context.host.phoneTurn(context.root);
+                if (phone!=null && phone.requested())
+                    throw new Failure("user_control","This turn uses screenshots and coordinates only.");
+            }
             if("permission".equals(request.optString("phase"))) {
                 value=object("permission",handle(context,text(args,0,128)).permission,"also",handle(context,text(args,0,128)).also);
             } else if(op.equals("hardware_capabilities")) {
@@ -188,7 +193,14 @@ final class VmHardware {
                 Handle h=handle(context,text(args,0,128));h.access(context);blocking(h);try{value=h.read(integer(args,1,1,MAX_BYTES),integer(args,2,1,8000));}finally{unblocking();}
             } else if(op.equals("device_write")) {
                 Handle h=handle(context,text(args,0,128));h.access(context);blocking(h);try{value=h.write(data(args.get(1)));}finally{unblocking();}
-            } else if(HardwareAccessibility.supports(op)) value=HardwareAccessibility.call(context,op,args);
+            } else if(op.equals("phone_view") && "cancel_delegate".equals(request.optString("phase"))) {
+                PhonePixels phone=context.host.phoneTurn(context.root);
+                if (phone!=null) phone.cancelDelegate(request.getString("turn"),args.getLong(0));
+                context.host.cancelBrowserWorker(context.root,request.getString("turn"),args.getLong(0));
+                value=1;
+            } else if(op.equals("phone_view") && "authorize".equals(request.optString("phase"))) value=PhonePixels.authorize(context);
+            else if(op.equals("phone_view") || op.equals("phone_tap") || op.equals("phone_swipe")) value=PhonePixels.call(context,op,args);
+            else if(HardwareAccessibility.supports(op)) value=HardwareAccessibility.call(context,op,args);
             else if(HardwareScreenCapture.supports(op)) value=HardwareScreenCapture.call(context,op,args);
             else if(HardwareCamera.supports(op)) value=HardwareCamera.call(context,op,args);
             else if(HardwareDocuments.supports(op)) value=HardwareDocuments.call(context,op,args);

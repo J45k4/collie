@@ -17,14 +17,34 @@ final class PlatformTask implements AutoCloseable {
     }
     final MainActivity host;
     final File root;
+    final ModelClient client;
     final long id;
+    final String turn;
+    volatile String progress;
+    // Opaque local or paired account identity. Never a token.
+    String summaryRoute = "";
+    boolean idleSummary;
+    private long summaryExpiresAt;
+    final PhonePixels phone;
+    private PhonePixels delegatedPhone;
+    volatile boolean browserAttempted;
+    volatile BrowserGrant browserGrant;
+    private BrowserGrant delegatedBrowser;
+    final CodexSocket socket = new CodexSocket();
     private final Check owner;
     volatile boolean closed, cancelled;
     volatile HttpURLConnection connection;
+    volatile okhttp3.Call desktopCall;
     PlatformTask(MainActivity host, File root, long id, Check owner) {
+        this(host, root, id, owner, host.modelClient);
+    }
+    PlatformTask(MainActivity host, File root, long id, Check owner, ModelClient client) {
+        this.client = client;
         this.host = host;
         this.root = root;
         this.id = id;
+        turn = id == 0 ? java.util.UUID.randomUUID().toString() : "";
+        phone = id == 0 ? new PhonePixels(this) : null;
         this.owner = owner;
     }
     void check() throws Exception {
@@ -33,8 +53,22 @@ final class PlatformTask implements AutoCloseable {
         if (owner != null)
             owner.run();
     }
+    // A suspended phone can wake up after an account check or handshake.
+    // Once sent, the response may finish outside the estimated warm window.
+    boolean guardedUpload() { return idleSummary || delegatedBrowser!=null; }
+    void checkUpload() throws Exception {
+        check();
+        if (delegatedBrowser!=null) delegatedBrowser.checkUpload(this);
+        if (idleSummary && System.currentTimeMillis() / 1000L >= summaryExpiresAt)
+            throw new IOException("Idle summary window ended.");
+    }
     void cancel() {
         cancelled = true;
+        if (browserAttempted && host.browser!=null) host.browser.finish(this);
+        socket.cancel();
+        okhttp3.Call linked = desktopCall;
+        if (linked != null) linked.cancel();
+        if (phone != null) phone.end();
         HttpURLConnection c = connection;
         if (c != null)
             c.disconnect();
@@ -43,7 +77,35 @@ final class PlatformTask implements AutoCloseable {
         closed = true;
         cancel();
     }
+    // A summary is exactly one text request. It cannot enter runLoop, even
+    // if a provider returns a tool call or a malformed response.
+    JSONObject summarize(JSONObject state, JSONObject command) throws Exception {
+        check();
+        JSONObject ticket = state.getJSONObject("idle_summary");
+        if (!idleSummary || id != 0 || summaryRoute.isEmpty() || !summaryRoute.equals(ticket.optString("route")))
+            throw new IOException("Missing original chat account.");
+        summaryExpiresAt = ticket.getLong("expires_at");
+        long thread = ticket.getLong("thread_id");
+        JSONObject context = thread == 0 ? state : state.getJSONObject("thread_contexts")
+            .getJSONObject(Long.toString(thread));
+        JSONObject base = new JSONObject().put("config", host.workerConfig(root, 0))
+            .put("idle_summary", ticket).put("messages", context.getJSONArray("messages"))
+            .put("turn_started", state.getLong("turn_started"));
+        JSONObject body = host.engineAt(root, 1, base);
+        checkUpload();
+        return host.responseAt(body, false, null, command.getInt("response_index"), root, base, this);
+    }
     void run(String action, JSONObject state, JSONObject input, JSONArray fixture, Update update)
+        throws Exception {
+        try {
+            runLoop(action, state, input, fixture, update);
+        } finally {
+            socket.close();
+            if (delegatedPhone!=null) delegatedPhone.release(this);
+            if (delegatedBrowser!=null) delegatedBrowser.release(this);
+        }
+    }
+    private void runLoop(String action, JSONObject state, JSONObject input, JSONArray fixture, Update update)
         throws Exception {
         JSONObject event = input;
         for (;;) {
@@ -76,21 +138,60 @@ final class PlatformTask implements AutoCloseable {
                 if (command.has("agent_ticket"))
                     event.put("agent_ticket", command.getJSONObject("agent_ticket"));
                 switch (command.getString("kind")) {
+                case "delegate_input":
+                case "delegate_model":
+                case "delegate_save": {
+                    if (id<=0) throw new IOException("Missing delegated worker.");
+                    PlatformTask parent=host.delegationOwner(root,command.getString("turn"));
+                    String target=command.getString("target");
+                    boolean browser=target.equals("browser");
+                    boolean visual=target.equals("this_phone") || browser;
+                    if (browser) {
+                        delegatedBrowser=parent.browserGrant;
+                        if (delegatedBrowser==null || !delegatedBrowser.active()) throw new IOException("Browser grant ended.");
+                    } else if (visual) delegatedPhone=parent.phone;
+                    else if (!target.equals("text")) throw new IOException("Unavailable delegation target.");
+                    String kind=command.getString("kind");
+                    if (kind.equals("delegate_model")) {
+                        JSONObject body=command.getJSONObject("body");
+                        if (visual) {
+                            progress=(browser?"Terra · Collie Browser · Step ":"Terra · Using this phone · Step ")+(command.getInt("decision")+1);
+                            if (browser) delegatedBrowser.attach(this,body);
+                            else delegatedPhone.attach(this,body);
+                        } else progress="Terra · Analyzing text…";
+                        JSONObject base=new JSONObject().put("config",config).put("delegated",true);
+                        event.put("reply",host.responseAt(body,false,fixture,command.getInt("response_index"),root,base,this));
+                        action="delegate_reply";
+                    } else if (!visual) throw new IOException("No screen was granted.");
+                    else if (kind.equals("delegate_input")) {
+                        JSONObject packet=command.getJSONObject("packet");
+                        event.put("stale",browser ? delegatedBrowser.input(this,packet) : delegatedPhone.input(this,packet));
+                        action="delegate_seen";
+                    } else {
+                        event.put("frame",browser ? delegatedBrowser.evidence(this) : delegatedPhone.evidence(this));
+                        action="delegate_saved";
+                    }
+                    break;
+                }
                 case "model": {
                     JSONObject base = new JSONObject()
                                           .put("config", config)
+                                          .put("defer_format", true)
                                           .put("turn_started", state.optLong("turn_started"))
                                           .put("messages", state.getJSONArray("messages"));
                     boolean compact = command.getBoolean("compact");
+                    JSONObject body = host.engineAt(root, command.getInt("engine_op"), base);
+                    if (phone != null && !compact) phone.decision(body);
                     JSONObject reply = host.responseAt(
-                        host.engineAt(root, command.getInt("engine_op"), base), compact, fixture,
-                        command.getInt("response_index"), root, base, id == 0 ? null : this);
+                        body, compact, fixture,
+                        command.getInt("response_index"), root, base, this);
                     event.put("reply", reply);
+                    if (!compact && id == 0 && !summaryRoute.isEmpty()) event.put("summary_route", summaryRoute);
                     action = compact ? "compacted" : "reply";
                     break;
                 }
                 case "feedback": {
-                    JSONObject base = new JSONObject().put("config", config)
+                    JSONObject base = new JSONObject().put("config", config).put("defer_format", true)
                         .put("turn_started", state.optLong("turn_started"))
                         .put("messages", command.getJSONArray("messages")).put("feedback", true);
                     event.put("reply", host.responseAt(host.engineAt(root, 1, base), false, fixture,
@@ -130,6 +231,10 @@ final class PlatformTask implements AutoCloseable {
                         host.waitingFor(command.getLong("waiting_for"));
                     Thread.sleep(command.getInt("milliseconds"));
                     action = "next";
+                    break;
+                case "open_app":
+                    host.openAppFromChat(this, command.getJSONObject("signal"));
+                    action = "app_result";
                     break;
                 case "self_ui": {
                     JSONObject signal = command.getJSONObject("signal");

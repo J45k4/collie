@@ -1,5 +1,5 @@
 // Desktop-only app. Live shells belong to the window, outside the persisted
-// workspace tree and chat history. Only explicit app actions create a PTY.
+// workspace tree and chat history. Chat can show a shell with permission.
 import "model.flex";
 fn term_open(){return cu_desktop() && h_equal(cu_s("mini_open"),"terminal");}
 fn term_width(){
@@ -44,7 +44,7 @@ fn term_launch(){
     return term_new();
 }
 fn term_hide(){
-    term_reset();cu_set("mini_open","");
+    term_reset();aw_forget();cu_set("mini_open","");
     let command=cu_command("none");j_set(command,"focus_key",j_string(cws_focus_key(cws_focused())));return command;
 }
 fn term_end(p){

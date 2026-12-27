@@ -7,7 +7,15 @@ global cu_platform=0;
 global cu_permission_compact=0;
 fn cu_permission_privacy(){if cu_platform && h_equal(cu_platform,"linux"){return "Login credentials remain private. Linux device access also requires OS permissions. An allowed grant does not enable an unavailable desktop adapter.";}return "Login credentials remain private. Android may ask separately before opening a device, sharing a screen, or accessing files outside this workspace.";}
 fn cu_key(prefix,key){return m_cat(prefix,key);}
-fn cu_rows(){let rows=ui_items();if !cu_entries{cu_entries=j_get(cp_permissions(0),"entries");}let entries=cu_entries;let i=0;while i<j_count(entries){ui_item_add(rows,j_at(entries,i));i=i+1;}return rows;}
+fn cu_rows(){
+    let rows=ui_items();if !cu_entries{cu_entries=j_get(cp_permissions(0),"entries");}
+    let i=0;while i<j_count(cu_entries){
+        let entry=j_at(cu_entries,i);
+        if !h_equal(cj_text(entry,"key"),"desktop_apps") || (cu_platform && h_equal(cu_platform,"linux")){ui_item_add(rows,entry);}
+        i=i+1;
+    }
+    return rows;
+}
 fn cu_allowed(key){return h_equal(cp_mode(cu_policy,key),"allow");}
 fn cu_permission_bg(key,mode){if h_equal(cp_mode(cu_policy,key),mode){return "#354b3a";}return "#242d34";}
 fn cu_reviewer_bg(mode){if h_equal(cp_reviewer(cu_policy),mode){return "#354b3a";}return "#242d34";}

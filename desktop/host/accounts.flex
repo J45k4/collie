@@ -69,9 +69,12 @@ fn sa_refresh(id){
                 if changed{best=sa_candidate(row,source,best,0);}
                 if refreshed{best=sa_candidate(row,codex,best,1);}
                 if best && (!stored || !h_equal(j_dump(best),j_dump(stored))){
-                    if sh_save_json(sa_path(account),best) && selected && !h_equal(sa_access(best),sa_access(stored)){
-                        let state=cj_get(sv,"state");let cards=sh_array(state,"cards");let count=j_count(cards);
-                        if count && h_equal(cj_text(j_at(cards,count-1),"kind"),"error") && login_rejected(cj_text(j_at(cards,count-1),"text")){sh_n(state,"login_restored_through",count);}
+                    if sh_save_json(sa_path(account),best) && !h_equal(sa_access(best),sa_access(stored)){
+                        sa_clear_limit(account);
+                        if selected{
+                            let state=cj_get(sv,"state");let cards=sh_array(state,"cards");let count=j_count(cards);
+                            if count && h_equal(cj_text(j_at(cards,count-1),"kind"),"error") && login_rejected(cj_text(j_at(cards,count-1),"text")){sh_n(state,"login_restored_through",count);}
+                        }
                     }
                     se=0;
                 }
@@ -80,7 +83,7 @@ fn sa_refresh(id){
     }
     return 0;
 }
-fn sa_add(auth,source,activate){let key=sa_key(auth);if !key{return 0;}let rows=sa_rows();let found=0;let i=0;while i<j_count(rows){if h_equal(cj_text(j_at(rows,i),"key"),key){found=sh_copy(j_at(rows,i));}i=i+1;}if !found{if j_count(rows)>=32{return sh_fail("Up to 32 accounts can be saved");}found=j_object();sh_s(found,"id",sh_id());sh_s(found,"key",key);}let dir=h_join(cj_text(sv,"data"),"accounts");let st=sh_stat(dir,0);if st && (load64(st+24)&61440)!=16384{return sh_fail("Account storage must be a private directory");}h_mkdir(dir);syscall(90,dir,448,0,0,0,0);if source && !h_equal(h_dir(source),dir){sh_s(found,"source",source);}if !sh_save_json(sa_path(cj_text(found,"id")),auth){return 0;}let next=j_array();let replaced=0;i=0;while i<j_count(rows){let row=j_at(rows,i);if h_equal(cj_text(row,"id"),cj_text(found,"id")){row=found;replaced=1;}j_push(next,row);i=i+1;}if !replaced{j_push(next,found);}let active=sa_active();if activate || !h_len(active){active=cj_text(found,"id");}let registry=j_object();sh_s(registry,"active",active);j_set(registry,"entries",next);if !sa_save(registry){return 0;}return found;}
+fn sa_add(auth,source,activate){let key=sa_key(auth);if !key{return 0;}let rows=sa_rows();let found=0;let i=0;while i<j_count(rows){if h_equal(cj_text(j_at(rows,i),"key"),key){found=sh_copy(j_at(rows,i));}i=i+1;}if !found{if j_count(rows)>=32{return sh_fail("Up to 32 accounts can be saved");}found=j_object();sh_s(found,"id",sh_id());sh_s(found,"key",key);}let dir=h_join(cj_text(sv,"data"),"accounts");let st=sh_stat(dir,0);if st && (load64(st+24)&61440)!=16384{return sh_fail("Account storage must be a private directory");}h_mkdir(dir);syscall(90,dir,448,0,0,0,0);if source && !h_equal(h_dir(source),dir){sh_s(found,"source",source);}if !sh_save_json(sa_path(cj_text(found,"id")),auth){return 0;}let next=j_array();let replaced=0;i=0;while i<j_count(rows){let row=j_at(rows,i);if h_equal(cj_text(row,"id"),cj_text(found,"id")){row=found;replaced=1;}j_push(next,row);i=i+1;}if !replaced{j_push(next,found);}let active=sa_active();if activate || !h_len(active){active=cj_text(found,"id");}let registry=j_object();sh_s(registry,"active",active);j_set(registry,"entries",next);if !sa_save(registry){return 0;}sa_clear_limit(cj_text(found,"id"));return found;}
 fn sa_display(){let out=j_array();if !cj_int(sv,"account_metadata"){return out;}let rows=sa_rows();let i=0;while i<j_count(rows){let id=cj_text(j_at(rows,i),"id");let auth=sa_auth(id);let available=auth!=0;let row=sa_details(auth);se=0;sh_s(row,"id",id);sh_b(row,"active",h_equal(id,sa_active()));sh_b(row,"available",available);j_push(out,row);i=i+1;}return out;}
 fn sa_load_initial(){
     let path=cj_text(sv,"auth_file");
@@ -97,8 +100,109 @@ fn sa_read_auth(){
     if !h_len(sa_active()){return 0;}
     sa_refresh(sa_active());return sa_auth(sa_active());
 }
-fn sa_authenticated(){if cj_int(sv,"fixture_enabled"){return 1;}let auth=sa_read_auth();let ok=auth && h_equal(cj_text(auth,"auth_mode"),"chatgpt") && h_len(cj_text(cj_get(auth,"tokens"),"access_token"));se=0;return ok;}
+fn sa_authenticated(){if cj_int(sv,"fixture_enabled"){return 1;}let auth=sa_read_auth();let ok=auth && h_equal(cj_text(auth,"auth_mode"),"chatgpt") && h_len(cj_text(cj_get(auth,"tokens"),"access_token"));if !ok && !j_count(sa_rows()) && sa_opencode_auth(){ok=1;}se=0;return ok;}
 fn sa_account(){if !cj_int(sv,"account_metadata"){return j_object();}let auth=sa_read_auth();se=0;return sa_details(auth);}
+fn sa_limit_until(id){
+    let limits=cj_get(sv,"account_limits");
+    if !limits || !h_len(id){return 0;}
+    return cj_int(limits,id);
+}
+fn sa_mark_limited(id,resets_at){
+    if !h_len(id){return 0;}
+    let now=sh_clock()/1000;let until=resets_at;
+    if until<=now{until=now+300;}
+    let limits=cj_get(sv,"account_limits");
+    if !limits || j_kind(limits)!=4{limits=j_object();j_set(sv,"account_limits",limits);}
+    sh_n(limits,id,until);return 0;
+}
+fn sa_clear_limit(id){
+    let limits=cj_get(sv,"account_limits");
+    if limits && j_kind(limits)==4 && h_len(id){j_set(sv,"account_limits",sh_without(limits,id));}
+    if h_len(id) && !h_equal(id,"opencode_go"){sh_b(sv,"opencode_fallback",0);}
+    return 0;
+}
+fn sa_opencode_file(){
+    let path=h_getenv("COLLIE_OPENCODE_AUTH");
+    if !h_len(path){
+        let base=h_getenv("XDG_DATA_HOME");
+        if !h_len(base){base=h_join(h_getenv("HOME"),".local/share");}
+        path=h_join(h_join(base,"opencode"),"auth.json");
+    }
+    if load8(path)!=47{return h_absolute(path);}
+    return path;
+}
+fn sa_opencode_valid(key){
+    if !key || !h_len(key) || h_len(key)>4096{return 0;}
+    let i=0;while load8(key+i){let c=load8(key+i);if c<33 || c>126{return 0;}i=i+1;}
+    return 1;
+}
+fn sa_opencode_auth(){
+    if !cj_int(sv,"account_metadata"){return 0;}
+    let key="";
+    let explicit=h_getenv("COLLIE_OPENCODE_AUTH");
+    if !(explicit && h_len(explicit)) && !cj_int(sv,"fixture_enabled"){
+        key=h_getenv("OPENCODE_API_KEY");
+        if !h_len(key){key=h_getenv("OPENCODE_ZEN_API_KEY");}
+    }
+    if !h_len(key){
+        let data=sh_read_json(sa_opencode_file(),0,1048576);
+        let entry=cj_get(data,"opencode-go");
+        if entry && j_kind(entry)==4 && (!cj_get(entry,"type") || h_equal(cj_text(entry,"type"),"api")){
+            key=cj_text(entry,"key");
+        }
+    }
+    se=0;
+    if !sa_opencode_valid(key){return 0;}
+    let out=j_object();sh_s(out,"auth_mode","opencode_go");sh_s(out,"key",key);return out;
+}
+fn sa_opencode_ready(){return sa_opencode_auth()!=0 && sa_limit_until("opencode_go")<=sh_clock()/1000;}
+// Pick in registry order starting with the selected account. A linked phone
+// uses the same cooldowns without switching the desktop conversation's login.
+fn sa_available(tried,include_active){
+    if !cj_int(sv,"account_metadata"){return 0;}
+    let current=sa_active();let rows=sa_rows();let count=j_count(rows);
+    if !count || !h_len(current){return 0;}
+    let pos=0;let i=0;let now=sh_clock()/1000;
+    while i<count{if h_equal(cj_text(j_at(rows,i),"id"),current){pos=i;}i=i+1;}
+    let step=0;if !include_active{step=1;}
+    while step<count{
+        let id=cj_text(j_at(rows,(pos+step)%count),"id");step=step+1;
+        if !sa_tried_has(tried,id) && sa_limit_until(id)<=now{
+            sa_refresh(id);let auth=sa_auth(id);se=0;let token=sa_access(auth);
+            if h_len(token) && h_len(token)<=32768{
+                let exp=cj_int(sa_claims(token),"exp");
+                if !(exp>0 && exp<=now){return id;}
+            }
+        }
+    }
+    return 0;
+}
+fn sa_ready_openai(){
+    let id=sa_available(0,1);if !id{return 0;}
+    if h_equal(sa_active(),id){return 1;}
+    return sa_use_alternate(id);
+}
+fn sa_tried_has(tried,id){
+    if !tried || j_kind(tried)!=3{return 0;}
+    let i=0;while i<j_count(tried){if h_equal(j_value(j_at(tried,i)),id){return 1;}i=i+1;}
+    return 0;
+}
+fn sa_use_alternate(cand){
+    let registry=sh_copy(sa_registry());sh_s(registry,"active",cand);
+    if !sa_save(registry){se=0;return 0;}
+    sh_s(sv,"auth_file",sa_path(cand));
+    let settings=cj_get(sv,"settings");
+    if settings && j_kind(settings)==4{j_set(sv,"settings",sh_without(settings,"auth_file"));}
+    return 1;
+}
+fn sa_failover(tried,resets_at,mark_current){
+    if !cj_int(sv,"account_metadata"){return 0;}
+    let current=sa_active();if !h_len(current){return 0;}
+    if mark_current{sa_mark_limited(current,resets_at);}
+    if tried && j_kind(tried)==3 && !sa_tried_has(tried,current){j_push(tried,j_string(current));}
+    let cand=sa_available(tried,0);if !cand{return 0;}
+    return sa_use_alternate(cand);
+}
 fn sa_init(){
     let registry=sh_read_json(h_join(cj_text(sv,"data"),"accounts.json"),j_parse("{\"active\":\"\",\"entries\":[]}"),1048576);
     if !registry || j_kind(registry)!=4 || j_kind(cj_get(registry,"entries"))!=3 || j_count(cj_get(registry,"entries"))>32{
@@ -126,5 +230,7 @@ fn sa_init(){
     if cj_int(sv,"account_metadata") && h_len(legacy) && h_len(sa_active()){
         j_set(sv,"settings",sh_without(settings,"auth_file"));
     }
+    if !cj_get(sv,"account_limits"){j_set(sv,"account_limits",j_object());}
+    sh_b(sv,"opencode_fallback",0);
     return 1;
 }

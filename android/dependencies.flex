@@ -63,7 +63,13 @@ fn ad_prepare(root,out,cache,offline,lock_path){
     h_mkdir(cache);cache=h_real(cache);let directory=h_join(out,"dependencies");h_remove(directory);h_mkdir(directory);let result=h_take(48);i=0;while i<6{store64(result+i*8,h_vec());i=i+1;}let jars=load64(result);let resources=load64(result+8);let packages=load64(result+16);let rules=load64(result+24);let assets=load64(result+32);let licenses=load64(result+40);let known=j_object();i=0;
     while i<j_count(artifacts){
         let row=j_at(artifacts,i);let artifact=ad_artifact(row,cache,offline);let dir=h_join(directory,h_int(i));h_mkdir(dir);let archive=az_open(artifact);ad_notices(archive,h_int(i),licenses);
-        if h_equal(cj_text(row,"type"),"jar"){h_add(jars,artifact);}else{
+        if h_equal(cj_text(row,"type"),"jar"){
+            h_add(jars,artifact);
+            let consumer=az_find(archive,"META-INF/proguard/okhttp3.pro");
+            if consumer{let target=h_join(dir,"okhttp3.pro");h_save_bytes(target,az_data(consumer),load64(consumer+24),420);h_add(rules,target);}
+            let suffixes=az_find(archive,"okhttp3/internal/publicsuffix/publicsuffixes.gz");
+            if suffixes{ad_add(assets,az_new(load64(suffixes),az_data(suffixes),load64(suffixes+24),0));}
+        }else{
             let manifest=az_find(archive,"AndroidManifest.xml");h_assert(manifest,"Missing Android SDK manifest");let package=ad_package(az_data(manifest),load64(manifest+24));if !j_get(known,package){j_set(known,package,j_bool(1));h_add(packages,package);}
             // No other native code from dependency archives is packaged.
             if ad_webrtc(row){

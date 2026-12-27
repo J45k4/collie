@@ -2,8 +2,8 @@
 // mirrored into the outer state for shared sidebar, settings and dialog views.
 import "workspace-model.flex";
 fn cm_enabled(){return cu_desktop() && cu_n("multi_chat");}
-fn cm_keys(){return j_parse("[\"session_id\",\"focus_request\",\"pending_session_id\",\"project_id\",\"project_name\",\"project_path\",\"draft\",\"thread_id\",\"thread_offset\",\"thread_drafts\",\"reply_thread\",\"login_return\",\"login_restored_through\",\"cards\",\"stream\",\"live\",\"busy\",\"policy\",\"permission_entries\",\"permission_request\",\"attachments\",\"continuation\",\"script_ms\",\"script_mode\",\"script_paused\",\"script_reason\",\"script_output\",\"script_draft\",\"script_editing\",\"status\",\"used\",\"total\",\"estimated\",\"context_unavailable\",\"worker\",\"workers\",\"worker_messages\",\"worker_streams\",\"worker_owner\",\"workers_error\",\"expanded\",\"card_offset\",\"preview\",\"preview_back\",\"notice\",\"notice_return\",\"settings_section\"]");}
-fn cm_common_keys(){return j_parse("[\"box_available\",\"box_sound_ready\",\"box_sound\",\"box_manual\",\"box_starting\",\"box_running\",\"box_error\",\"streams_ready\",\"media_sources\",\"media_audio\",\"media_video\",\"media_audio_live\",\"media_video_live\",\"media_error\",\"media_forget\",\"mini_open\",\"mini_data\",\"focus_timer\",\"local_day\",\"now_ms\",\"clocks\",\"clock_hidden\",\"clock_draft\",\"sessions\",\"projects\",\"workspace_drawer\",\"workspace_mode\",\"sidebar_collapsed\",\"sidebar_width\",\"sidebar_mode\",\"sidebar_closed\",\"query\",\"session_offset\",\"authenticated\",\"accounts\",\"account\",\"account_busy\",\"account_login\"]");}
+fn cm_keys(){return j_parse("[\"session_id\",\"focus_request\",\"pending_session_id\",\"project_id\",\"project_name\",\"project_path\",\"draft\",\"thread_id\",\"thread_offset\",\"thread_drafts\",\"reply_thread\",\"idle_summary_disabled\",\"login_return\",\"login_restored_through\",\"cards\",\"stream\",\"live\",\"busy\",\"policy\",\"permission_entries\",\"permission_request\",\"attachments\",\"continuation\",\"script_ms\",\"script_mode\",\"script_paused\",\"script_reason\",\"script_output\",\"script_draft\",\"script_editing\",\"status\",\"used\",\"total\",\"estimated\",\"context_unavailable\",\"worker\",\"workers\",\"worker_messages\",\"worker_streams\",\"worker_owner\",\"workers_error\",\"expanded\",\"card_offset\",\"preview\",\"preview_back\",\"notice\",\"notice_return\",\"settings_section\"]");}
+fn cm_common_keys(){return j_parse("[\"phone_serial\",\"phone_device\",\"box_available\",\"box_profiles\",\"box_profile\",\"box_selected\",\"box_forget\",\"box_sound_ready\",\"box_sound\",\"box_manual\",\"box_starting\",\"box_running\",\"box_error\",\"streams_ready\",\"browser_ready\",\"media_sources\",\"media_audio\",\"media_video\",\"media_audio_live\",\"media_video_live\",\"media_error\",\"media_forget\",\"mini_open\",\"mini_data\",\"window_mode\",\"window_anchor\",\"window_rect\",\"window_bounds\",\"focus_timer\",\"local_day\",\"now_ms\",\"clocks\",\"clock_hidden\",\"clock_draft\",\"sessions\",\"projects\",\"workspace_drawer\",\"workspace_mode\",\"sidebar_collapsed\",\"sidebar_width\",\"sidebar_mode\",\"sidebar_closed\",\"query\",\"session_offset\",\"authenticated\",\"accounts\",\"account\",\"account_busy\",\"account_login\"]");}
 fn cm_pick(state,keys){let out=j_object();let i=0;while i<j_count(keys){let key=j_value(j_at(keys,i));let value=cj_get(state,key);if value{j_set(out,key,value);}i=i+1;}return out;}
 fn cm_local_key(key){let keys=cm_keys();let i=0;while i<j_count(keys){if h_equal(j_value(j_at(keys,i)),key){return 1;}i=i+1;}return 0;}
 fn cm_count(){let rows=cws_panels();let count=0;let i=0;while i<j_count(rows){if h_equal(cj_text(j_at(rows,i),"kind"),"chat"){count=count+1;}i=i+1;}return count;}
@@ -17,7 +17,7 @@ fn cm_snapshot(state){return cm_pick(state,cm_keys());}
 fn cm_store_active(){if !cm_enabled(){return 0;}let p=cws_panel(cm_first());if p && h_len(cu_s("session_id")) && h_equal(cj_text(p,"session_id"),cu_s("session_id")){j_set(p,"chat",cm_snapshot(cu_state));}return 0;}
 fn cm_state(p){
     let root=cu_state;let local=j_object();let fields=j_value(root);let i=0;while i<h_count(fields){let pair=h_at(fields,i);if !cm_local_key(load64(pair)){j_set(local,load64(pair),load64(pair+8));}i=i+1;}
-    let defaults=j_parse("{\"session_id\":\"\",\"pending_session_id\":\"\",\"project_id\":\"\",\"project_name\":\"\",\"project_path\":\"\",\"draft\":\"\",\"thread_id\":0,\"thread_offset\":0,\"thread_drafts\":{},\"reply_thread\":0,\"login_return\":0,\"login_restored_through\":0,\"cards\":[],\"stream\":\"\",\"live\":{},\"busy\":false,\"policy\":{},\"permission_entries\":[],\"permission_request\":{},\"attachments\":[],\"workers\":[],\"worker_messages\":[],\"worker_streams\":{},\"expanded\":{},\"used\":0,\"total\":0,\"status\":\"\",\"card_offset\":0}");cu_merge(local,defaults);
+    let defaults=j_parse("{\"session_id\":\"\",\"pending_session_id\":\"\",\"project_id\":\"\",\"project_name\":\"\",\"project_path\":\"\",\"draft\":\"\",\"thread_id\":0,\"thread_offset\":0,\"thread_drafts\":{},\"reply_thread\":0,\"idle_summary_disabled\":false,\"login_return\":0,\"login_restored_through\":0,\"cards\":[],\"stream\":\"\",\"live\":{},\"busy\":false,\"policy\":{},\"permission_entries\":[],\"permission_request\":{},\"attachments\":[],\"workers\":[],\"worker_messages\":[],\"worker_streams\":{},\"expanded\":{},\"used\":0,\"total\":0,\"status\":\"\",\"card_offset\":0}");cu_merge(local,defaults);
     let snapshot=cj_get(p,"chat");if snapshot{cu_merge(local,snapshot);}else if cj_int(p,"id")==1 && (!h_len(cj_text(p,"session_id")) || h_equal(cj_text(p,"session_id"),cj_text(root,"session_id"))){cu_merge(local,cm_snapshot(root));}
     if h_len(cj_text(p,"session_id")){j_set(local,"session_id",j_get(p,"session_id"));}j_set(local,"page",j_string(cj_text(root,"page")));if cm_enabled() && (cj_int(p,"id")!=1 || h_len(cj_text(p,"session_id"))) && !cj_int(local,"total"){j_set(local,"pending_session_id",j_string("opening"));}return local;
 }
@@ -50,7 +50,14 @@ fn cm_restore_main(sid){
 }
 fn cm_event(event){
     let action=cj_text(event,"action");let key=cj_text(event,"key");
-    if cu_single_chat() && (h_equal(action,"new_session") || h_equal(action,"project_new_chat")){return cu_command("none");}
+    if cu_single_chat() && h_equal(action,"project_new_chat"){return cu_command("none");}
+    if cu_single_chat() && h_equal(action,"new_session"){
+        if cu_n("busy") || cu_active() || cu_session_loading(){
+            cu_notice("Wait for the current tasks to finish before starting a new chat.");return cu_command("none");
+        }
+        cu_int("workspace_drawer",0);cu_int("workspace_mode",0);
+        return cu_event(event);
+    }
     if !cm_enabled(){return cu_event(event);}
     if cu_single_chat(){
         if h_equal(action,"open_session") || h_equal(action,"select_project") || h_equal(action,"choose_project_folder"){

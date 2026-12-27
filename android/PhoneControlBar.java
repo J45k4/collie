@@ -8,13 +8,14 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Host-owned so a mini-app or customized chat cannot hide or invoke the
- * control switch. Visible only with a real session or an explicit user pause. */
+ * control switch. Reviewing a request never starts a phone session. */
 final class PhoneControlBar extends LinearLayout {
     private final MainActivity host;
     private final TextView label;
-    private final Button action;
+    private final Button action,cancel;
     private final Runnable refresh = this::render;
     private boolean showingPause;
+    private HardwareConsent.PhoneReview review;
 
     PhoneControlBar(MainActivity host) {
         super(host);
@@ -28,6 +29,16 @@ final class PhoneControlBar extends LinearLayout {
         label.setTextSize(15);
         label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         addView(label, new LayoutParams(0, -2, 1));
+        cancel = new Button(host);
+        cancel.setText("Cancel");
+        cancel.setAllCaps(false);
+        cancel.setTextColor(0xffe6f0e2);
+        cancel.setBackgroundColor(0);
+        cancel.setFilterTouchesWhenObscured(true);
+        cancel.setOnClickListener(v -> {
+            if (host.hardwareResumed && host.hasWindowFocus() && review != null) review.cancel();
+        });
+        addView(cancel, new LayoutParams(-2, dp(48)));
         action = new Button(host);
         action.setFilterTouchesWhenObscured(true);
         action.setAllCaps(false);
@@ -38,9 +49,10 @@ final class PhoneControlBar extends LinearLayout {
         pill.setColor(0xffc5e3ae);
         pill.setCornerRadius(dp(18));
         action.setBackground(pill);
-        addView(action, new LayoutParams(-2, dp(44)));
+        addView(action, new LayoutParams(-2, dp(48)));
         action.setOnClickListener(v -> {
             if (!host.hardwareResumed || !host.hasWindowFocus()) return;
+            if (review != null) { review.open(); return; }
             // Bind to the visible action. A stale Take control click must
             // never turn access back on if another window paused it first.
             if (showingPause) HardwareAccessibility.resumeControl(host);
@@ -52,12 +64,20 @@ final class PhoneControlBar extends LinearLayout {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     void watch() { HardwareAccessibility.watchControls(refresh); render(); }
-    void stopWatching() { HardwareAccessibility.unwatchControls(refresh); }
+    void stopWatching() { HardwareAccessibility.unwatchControls(refresh); review = null; }
 
     private void render() {
         boolean paused = HardwareAccessibility.paused(host);
         boolean active = !HardwareAccessibility.SESSIONS.isEmpty();
-        setVisibility(paused || active ? View.VISIBLE : View.GONE);
+        review = paused || active ? null : host.hardwareConsent.phoneReview();
+        setVisibility(paused || active || review != null ? View.VISIBLE : View.GONE);
+        cancel.setVisibility(review != null ? View.VISIBLE : View.GONE);
+        if (review != null) {
+            label.setText("Phone control needs approval");
+            action.setVisibility(View.VISIBLE);
+            action.setText("Review");
+            return;
+        }
         if (!paused && !active) return;
         showingPause = paused;
         label.setText(!paused ? "Phone control active" :

@@ -54,13 +54,27 @@ fn sv_attach(path){
     j_push(attachments,file);j_set(sv,"attachments",attachments);if !sv_save(){return 0;}return sv_facts();}
 fn sv_add_project(folder){let path=sh_real(folder);if !path || !h_isdir(path){return sh_fail("Choose a project folder");}let rows=sh_array(sv,"projects");let i=0;while i<j_count(rows){let row=j_at(rows,i);if h_equal(cj_text(row,"path"),path){return row;}i=i+1;}if j_count(rows)>=128{return sh_fail("Up to 128 project folders are supported");}let row=j_object();sh_s(row,"id",sh_id());let name=sh_leaf(path);if !h_len(name){name=path;}sh_s(row,"name",name);sh_s(row,"path",path);let next=j_array();i=0;while i<j_count(rows){j_push(next,j_at(rows,i));i=i+1;}j_push(next,row);if !sh_save_json(h_join(sv_s("data"),"projects.json"),next){return 0;}j_set(sv,"projects",next);return row;}
 fn sv_select_project(id){if !sv_n("multi_chat") && sv_task(0){return sh_fail("Stop the current reply before changing projects");}if h_len(id) && !sv_project(id){return 0;}let settings=sv_get("settings");let closed=cj_get(settings,"sidebar_closed");if !closed || j_kind(closed)!=4{closed=j_object();}sh_b(closed,id,0);j_set(settings,"sidebar_closed",closed);let target=0;let rows=sh_array(sv,"sessions");let i=0;while i<j_count(rows) && !target{let row=j_at(rows,i);if h_equal(cj_text(row,"project_id"),id){target=cj_text(row,"id");}i=i+1;}return sv_open(target,id);}
-fn sv_account_idle(){if j_count(sv_tasks()) || (scm_hub && scm_busy()){return sh_fail("Stop active replies and workers before adding or switching accounts");}if c_flag(sv_get("login_view"),"running"){return sh_fail("Finish or cancel sign-in before switching accounts");}return 1;}
+fn sv_account_idle(){
+    // Account settings are shared across open chats. Never make the user
+    // search for a Stop button for an invisible background request.
+    if scm_hub{
+        let fields=j_value(scm_contexts());let i=0;
+        while i<h_count(fields){st_idle_drop(load64(h_at(fields,i)+8));i=i+1;}
+    }else{st_idle_cancel();}
+    if j_count(sv_tasks()) || (scm_hub && scm_busy()){return sh_fail("Stop active replies and workers before adding or switching accounts");}
+    if c_flag(sv_get("login_view"),"running"){return sh_fail("Finish or cancel sign-in before switching accounts");}return 1;
+}
 fn sv_refresh_account(){if sv_n("account_metadata"){sa_refresh(0);}return sv_update(sv_account_facts());}
 fn sv_unquote(text){let out=h_buffer();let i=0;while load8(text+i){let c=load8(text+i);if c==37{let a=load8(text+i+1);let b=0;if a{b=load8(text+i+2);}let digits="0123456789abcdef";let av=-1;let bv=-1;let j=0;if a>=65 && a<=70{a=a+32;}if b>=65 && b<=70{b=b+32;}while j<16{if load8(digits+j)==a{av=j;}if load8(digits+j)==b{bv=j;}j=j+1;}if av<0 || bv<0{return sh_fail("Invalid link escape");}c=av*16+bv;i=i+2;}if c<32 || c==127{return sh_fail("Invalid message link");}let p=h_take(1);store8(p,c);h_append(out,p,1);i=i+1;}return h_data(out);}
 fn sv_uri(text){let out=h_buffer();let hex="0123456789ABCDEF";let i=0;while load8(text+i){let c=load8(text+i);if (c>=65 && c<=90)||(c>=97 && c<=122)||(c>=48 && c<=57)||c==47||c==45||c==95||c==46||c==126{h_append(out,text+i,1);}else{let p=h_take(3);store8(p,37);store8(p+1,load8(hex+(c>>4)));store8(p+2,load8(hex+(c&15)));h_append(out,p,3);}i=i+1;}return h_data(out);}
 fn sv_open_link(href){let n=h_len(href);if !n || n>8192{return sh_fail("Invalid message link");}let i=0;while i<n{let c=load8(href+i);if c<32 || c==127{return sh_fail("Invalid message link");}i=i+1;}let target=href;if h_starts(href,"http://") || h_starts(href,"https://"){let start=7;if h_starts(href,"https://"){start=8;}if !load8(href+start) || load8(href+start)==47{return sh_fail("Invalid web link");}}else{if h_find(href,":")>=0 || h_starts(href,"//"){return sh_fail("Only web links and project files can be opened");}let at=0;while load8(href+at) && load8(href+at)!=63 && load8(href+at)!=35{at=at+1;}let relative=sv_unquote(h_slice(href,at));if !relative{return 0;}let bytes=sh_read_project(sv_files(),relative,67108864);if !bytes{return 0;}target=h_cat3("file://",sv_uri(h_join(sv_files(),relative)),href+at);}if h_equal(h_getenv("COLLIE_HEADLESS"),"1"){return sh_fail("Browser launch is disabled during headless testing");}if !sv_open_external(target){return sh_fail("Could not open the link in your browser");}return 1;}
 fn sv_camera(){if h_equal(h_getenv("COLLIE_HEADLESS"),"1"){return sh_fail("Physical camera capture is disabled during headless testing");}let ffmpeg=h_executable("ffmpeg");if syscall(21,ffmpeg,1,0,0,0,0)<0{return sh_fail("Install ffmpeg to capture a camera image, or attach an existing image");}let names=sh_names("/sys/class/video4linux");let devices=j_array();let i=0;while i<j_count(names){let id=j_value(j_at(names,i));let path=h_join("/dev",id);if h_starts(id,"video") && syscall(21,path,4,0,0,0,0)==0{j_push(devices,j_string(path));}i=i+1;}if !j_count(devices){return sh_fail("No readable Linux camera device is available");}let device=j_value(j_at(devices,0));if j_count(devices)>1 && syscall(21,h_executable("zenity"),1,0,0,0,0)==0{let args=h_vec();h_add(args,"zenity");h_add(args,"--list");h_add(args,"--title=Choose a camera");h_add(args,"--column=Device");h_add(args,"--column=Camera");i=0;while i<j_count(devices){let path=j_value(j_at(devices,i));h_add(args,path);h_add(args,sp_sysfile(h_join(h_join("/sys/class/video4linux",sh_leaf(path)),"name")));i=i+1;}let selected=sv_run_process(args,0,86400000);if !selected{return 0;}selected=h_trim(selected);let found=0;i=0;while i<j_count(devices){if h_equal(selected,j_value(j_at(devices,i))){found=1;}i=i+1;}if !found{return sh_fail("Invalid camera selection");}device=selected;}let path=h_join(sv_s("root"),h_cat3("capture-",sh_id(),".jpg"));sv_update(sh_s(j_object(),"status","Capturing camera image…"));let args=h_vec();let words=j_parse("[\"-hide_banner\",\"-loglevel\",\"error\",\"-nostdin\",\"-f\",\"v4l2\",\"-i\"]");h_add(args,ffmpeg);i=0;while i<j_count(words){h_add(args,j_value(j_at(words,i)));i=i+1;}h_add(args,device);words=j_parse("[\"-frames:v\",\"1\",\"-vf\",\"scale=1536:1536:force_original_aspect_ratio=decrease\",\"-update\",\"1\"]");i=0;while i<j_count(words){h_add(args,j_value(j_at(words,i)));i=i+1;}h_add(args,path);let out=sv_run_process(args,0,12000);let ok=0;if out{ok=sv_attach(path);}else if !se{se="Camera capture failed";}syscall(87,path,0,0,0,0,0);sv_update(sh_s(j_object(),"status",""));return ok;}
 // Keep built-in tools outside project files and model-visible transcripts.
+fn sv_mini_data(id){
+    let saved=sh_read_json(h_join(sv_s("data"),h_cat3("mini-",id,".json")),j_object(),262144);
+    if !saved || j_kind(saved)!=4{return sh_fail("Cannot read saved mini-app data");}
+    return saved;
+}
 fn sv_mini_command(command){
     let id=cj_text(command,"id");
     if !h_equal(id,"notes") && !h_equal(id,"tally") && !h_equal(id,"pomodoro"){return sh_fail("Unknown built-in app");}
@@ -71,15 +85,31 @@ fn sv_mini_command(command){
         let encoded=j_dump(state);if h_len(encoded)>262144{return sh_fail("Mini-app state exceeds 256 KiB");}
         return sh_atomic(path,encoded,h_len(encoded));
     }
-    let saved=sh_read_json(path,j_object(),262144);
-    if !saved || j_kind(saved)!=4{return sh_fail("Cannot read saved mini-app data");}
+    let saved=sv_mini_data(id);if !saved{return 0;}
     let data=j_object();sh_s(data,"mini_open",id);j_set(data,"mini_data",saved);sv_update(data);return 1;
 }
 fn sv_command(command){let kind=cj_text(command,"kind");
+    if h_equal(kind,"app_ready"){return sl_app_ready(command);}
     if h_equal(kind,"box_sound"){return box_sound();}
-    if h_equal(kind,"box_start"){return box_start();}
+    if h_equal(kind,"box_start"){
+        if hub_from_web{return box_start(0,0,0,0);}
+        return box_start(cj_int(command,"phone")==1,cj_int(command,"device")==1,cj_int(command,"profile"),0);
+    }
+    if h_equal(kind,"box_remove"){return box_profile_remove(cj_int(command,"profile"));}
     if h_equal(kind,"box_take") || h_equal(kind,"box_release") || h_equal(kind,"box_input"){return box_control(command,kind);}
-    if h_equal(kind,"box_stop"){if box_proc{box_stop();}return box_status(0,"");}
+    if h_equal(kind,"box_stop"){
+        if hub_from_web && (box_phone || box_profile){return 0;}
+        if box_proc{box_stop();}return box_status(0,"");
+    }
+    if h_equal(kind,"idle_summary_setting"){
+        let value=cj_get(command,"disabled");
+        if !value || j_kind(value)!=5 || sv_task(0){return sh_fail("Wait for the current response to finish.");}
+        let state=sv_get("state");let prior=cj_int(state,"idle_summary_disabled");
+        if j_value(value){st_idle_cancel();j_set(state,"idle_summary",cj_null());}
+        j_set(state,"idle_summary_disabled",value);
+        if !sv_save(){sh_b(state,"idle_summary_disabled",prior);return 0;}
+        sv_update(sh_b(j_object(),"idle_summary_disabled",j_value(value)));return 1;
+    }
     if h_equal(kind,"script_timing"){
         let mode=cj_text(command,"mode");let ms=cj_int(command,"ms");let policy=j_object();
         if !h_equal(mode,"auto"){
@@ -124,7 +154,7 @@ fn sv_command(command){let kind=cj_text(command,"kind");
     else if h_equal(kind,"open_account_login"){if !sl_browser(){se=0;let view=sv_get("login_view");sh_s(view,"message","Could not open a browser automatically. Copy the sign-in link or try device code.");let data=j_object();j_set(data,"account_login",view);sv_update(data);}}
     else if h_equal(kind,"refresh_account"){sv_refresh_account();}
     else if h_equal(kind,"import_auth"){if !sv_account_idle(){return 0;}let path=cj_text(command,"path");if !h_len(path){path=sv_choose("Add OpenAI account · Choose Codex auth.json",0);}if path{path=sh_real(path);if !path{return 0;}let auth=sh_read_json(path,j_object(),1048576);if !auth{return 0;}let request=sv_request("authenticate");j_set(request,"auth",auth);if !sv_call(8,-1,request){return 0;}let added=sa_add(auth,path,0);if !added{return 0;}sh_b(sv,"account_metadata",1);sh_s(sv,"auth_file",sa_path(sa_active()));j_set(sv,"settings",sh_without(sv_get("settings"),"auth_file"));sl_account_saved(h_equal(sa_active(),cj_text(added,"id")));}}
-    else if h_equal(kind,"select_account"){if !sv_account_idle(){return 0;}let id=cj_text(command,"id");if !sa_entry(id){return 0;}sa_refresh(id);let auth=sa_auth(id);if !auth{return 0;}let request=sv_request("authenticate");j_set(request,"auth",auth);if !sv_call(8,-1,request){return 0;}let registry=sh_copy(sa_registry());sh_s(registry,"active",id);if !sa_save(registry){return 0;}sh_b(sv,"account_metadata",1);sh_s(sv,"auth_file",sa_path(id));j_set(sv,"settings",sh_without(sv_get("settings"),"auth_file"));sl_account_saved(1);}
+    else if h_equal(kind,"select_account"){if !sv_account_idle(){return 0;}let id=cj_text(command,"id");if !sa_entry(id){return 0;}sa_refresh(id);let auth=sa_auth(id);if !auth{return 0;}let request=sv_request("authenticate");j_set(request,"auth",auth);if !sv_call(8,-1,request){return 0;}let registry=sh_copy(sa_registry());sh_s(registry,"active",id);if !sa_save(registry){return 0;}sa_clear_limit(id);sh_b(sv,"opencode_fallback",0);sh_b(sv,"account_metadata",1);sh_s(sv,"auth_file",sa_path(id));j_set(sv,"settings",sh_without(sv_get("settings"),"auth_file"));sl_account_saved(1);}
     else if h_equal(kind,"attach_stream"){return sv_attach_stream(command);}
     else if h_equal(kind,"files") || h_equal(kind,"gallery"){let path=cj_text(command,"path");if !h_len(path){let title="Attach a file";if h_equal(kind,"gallery"){title="Attach an image";}path=sv_choose(title,0);}if path{sv_attach(path);}}
     else if h_equal(kind,"camera"){sv_camera();}

@@ -81,10 +81,10 @@ view desktop_session_loading(){
 }
 view desktop_chat_screen(){
     row("chat-lanes",height:-1){
-        if (!cu_thread_open() || cu_thread_split()) && (!mini_in_chat() || mini_split()){
+        if (!cu_thread_open() || cu_thread_split()) && (!mini_in_chat() || aw_attached() || mini_split()){
             stack("main-lane",weight:1,height:-1){use desktop_main_chat();}
         }
-        if mini_in_chat(){
+        if mini_in_chat() && !aw_attached(){
             if mini_split(){column("mini-divider",width:1,height:-1,background:"#324149");}
             stack("mini-lane",width:mini_panel_width(),height:-1){use mini_screen();}
         }
@@ -109,7 +109,10 @@ view desktop_main_chat(){
             text("chat-title",text:cu_main_title(),max_lines:1,size:cu_title_size(),font:"medium",color:"#f8faf8",weight:1);
             if !cu_single_chat() && !cm_enabled() && !cu_sidebar(){button("chat-project",text:cu_project_name(),action:"projects",enabled:!cu_n("busy"),min_height:34,padding_x:8,size:12,color:"#c5e3ae");}
             if !cu_single_chat() && !cm_enabled() && !cu_sidebar(){button("chat-conversations",text:"Chats",description:"Conversations · Ctrl+K",action:"conversations",min_height:34,size:12,color:"#c5e3ae");button("chat-new",text:"＋",description:"New conversation · Ctrl+N",action:"new_session",enabled:!cu_n("busy"),width:34,height:34,align:"center",size:22,color:"#c5e3ae");}
-            if cu_single_chat(){use cu_apps_button(cu_chat_width()<460);}
+            if cu_single_chat(){
+                use cu_new_chat_button("chat-new",cu_chat_width()>=580);
+                use cu_apps_button(cu_chat_width()<480);
+            }
             if (cu_has_threads() || (cu_single_chat() && !cu_welcome())) && !(cu_sidebar() && h_equal(cws_side(),"threads")){use thread_list_button();}
             if !cu_sidebar() && !cu_n("workspace_drawer"){use desktop_settings_icon("chat-menu");}
         }
@@ -126,7 +129,7 @@ view desktop_main_chat(){
         }
         progress("chat-context-meter",progress:cu_progress(),height:1,color:"#5e8065",background:"#1d272e");
         }
-        scroll("chat-scroll",weight:1,follow:1,selection_scope:1){
+        scroll("chat-scroll",weight:1,follow:aw_follow(),selection_scope:1){
             row("desktop-transcript-lane"){
                 column("desktop-transcript-left",weight:1);
                 if cu_session_loading(){use desktop_session_loading();}else{use desktop_chat_transcript();}

@@ -63,9 +63,10 @@ view app_gallery_card(app){
             if cj_int(app,"builtin") && mini_known(id){
                 row(cu_key("app-icon-",id),width:44,height:44,align:"center",radius:12,background:mini_tint(id)){
                     if cu_desktop() && h_equal(id,"terminal"){use term_icon("app-glyph-terminal");}
+                    else{if h_equal(id,"android"){use cu_phone_icon("app-glyph-android");}
                     else{if h_equal(id,"container"){use cu_box_icon("app-glyph-container");}
                     else{if h_equal(id,"streams"){use cu_media_icon("app-glyph-streams");}
-                    else{image(cu_key("app-glyph-",id),source:mini_icon_source(id),width:26,height:26);}}}
+                    else{image(cu_key("app-glyph-",id),source:mini_icon_source(id),width:26,height:26);}}}}
                 }
             }else{
                 text(cu_key("app-symbol-",id),text:cj_text(app,"icon"),width:40,height:40,align:"center",size:21,color:cj_text(app,"color"),background:"#29343e",radius:11);

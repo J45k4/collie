@@ -11,6 +11,9 @@ fn ag_table(name){return flexdb_table(cw_db,name);}
 fn ag_text(row,col){return flexdb_word(flexdb_cell(row,col));}
 fn ag_number(row,col){return flexdb_word(flexdb_cell(row,col));}
 fn ag_terminal(status){return h_equal(status,"done") || h_equal(status,"failed") || h_equal(status,"cancelled") || h_equal(status,"paused");}
+// A scoped job is never reopened as a general worker, even if its grant is
+// missing or the app restarted between the claim and the first observation.
+fn ag_scoped(row){return row && h_starts(ag_text(row,6),"@delegate/");}
 fn ag_reserved(name){return h_starts(name,"collie_");}
 fn ag_schema_valid(table,names,kinds){
     let columns=load64(table+16);if fd_size(columns)!=h_count(names){return cw_fail("Reserved worker table has an incompatible schema.");}let i=0;
@@ -44,7 +47,36 @@ fn ag_message(id,role,text,kind,key,revision){
     let v=flexdb_values(cw_db);flexdb_add(cw_db,v,flexdb_int(cw_db,id));flexdb_add(cw_db,v,flexdb_text(cw_db,role));flexdb_add(cw_db,v,flexdb_text(cw_db,text));flexdb_add(cw_db,v,flexdb_text(cw_db,kind));flexdb_add(cw_db,v,flexdb_text(cw_db,key));flexdb_add(cw_db,v,flexdb_int(cw_db,revision));return flexdb_insert(t,v);
 }
 fn ag_clip(text,limit){let n=h_len(text);if n<=limit{return text;}n=limit;while n>0 && (load8(text+n)&192)==128{n=n-1;}return h_slice(text,n);}
-fn ag_summary(row){let out=db_list();db_add(out,db_int(flexdb_rowid(row)));let values=db_list();let i=0;while i<8{let value=flexdb_cell(row,i);if flexdb_kind(value)==2{let limit=128;if i==0{limit=160;}db_add(values,db_text(ag_clip(flexdb_word(value),limit)));}else{db_add(values,db_int(flexdb_word(value)));}i=i+1;}db_add(out,values);return out;}
+fn ag_summary(row){
+    let out=db_list();db_add(out,db_int(flexdb_rowid(row)));let values=db_list();
+    let size=128;if ag_scoped(row){size=96;}
+    let i=0;while i<8{
+        let value=flexdb_cell(row,i);
+        if flexdb_kind(value)==2{
+            let limit=size;if i==0{limit=160;}
+            db_add(values,db_text(ag_clip(flexdb_word(value),limit)));
+        }else{db_add(values,db_int(flexdb_word(value)));}
+        i=i+1;
+    }
+    db_add(out,values);return out;
+}
+// One-shot tasks must not exhaust the 64 durable worker slots in a single
+// chat. Keep its VM list within one 64 KiB frame, including all active jobs.
+// Older task results and journals remain available by their original IDs.
+fn ag_summaries(){
+    let t=ag_table("collie_workers");let rows=load64(t+24);let i=fd_size(rows);let recent=0;
+    while i>0 && recent<8{
+        i=i-1;let row=fd_table_row(t,i);
+        if ag_scoped(row) && ag_terminal(ag_text(row,2)){recent=recent+1;}
+    }
+    let first=i;let out=db_list();i=0;
+    while i<fd_size(rows){
+        let row=fd_table_row(t,i);
+        if i>=first || !ag_scoped(row) || !ag_terminal(ag_text(row,2)){db_add(out,ag_summary(row));}
+        i=i+1;
+    }
+    return out;
+}
 fn ag_update(id,status,result,error){
     let t=ag_table("collie_workers");let row=flexdb_get(t,id);if !row{return cw_fail("Unknown worker ID.");}
     let v=ag_values(row);ag_replace(v,2,flexdb_text(cw_db,status));if result {ag_replace(v,3,flexdb_text(cw_db,ag_clip(result,32768)));}if error {ag_replace(v,4,flexdb_text(cw_db,ag_clip(error,1024)));}ag_replace(v,7,flexdb_int(cw_db,net_now()));return flexdb_update(t,id,v);
@@ -53,16 +85,21 @@ fn ag_active(){let t=ag_table("collie_workers");let rows=load64(t+24);let n=0;le
 fn ag_create(title,task,key){
     let t=ag_table("collie_workers");let old=ag_find(t,6,key,-1);
     if old {if !h_equal(ag_text(old,0),title) || !h_equal(ag_text(old,1),task){return cw_fail("Worker request key was reused with different input.");}return db_int(flexdb_rowid(old));}
-    if fd_size(load64(t+24))>=64{return cw_fail("This workspace already has 64 workers.");}
+    if !h_starts(key,"@delegate/") && fd_size(load64(t+24))>=64{
+        let i=0;let durable=0;
+        while i<fd_size(load64(t+24)){if !ag_scoped(fd_table_row(t,i)){durable=durable+1;}i=i+1;}
+        if durable>=64{return cw_fail("This workspace already has 64 workers.");}
+    }
     if ag_active()>=8{return cw_fail("At most eight active workers are allowed.");}
     let v=flexdb_values(cw_db);flexdb_add(cw_db,v,flexdb_text(cw_db,title));flexdb_add(cw_db,v,flexdb_text(cw_db,task));flexdb_add(cw_db,v,flexdb_text(cw_db,"queued"));flexdb_add(cw_db,v,flexdb_text(cw_db,""));flexdb_add(cw_db,v,flexdb_text(cw_db,""));flexdb_add(cw_db,v,flexdb_int(cw_db,1));flexdb_add(cw_db,v,flexdb_text(cw_db,key));flexdb_add(cw_db,v,flexdb_int(cw_db,net_now()));
     let id=flexdb_insert(t,v);if !id || !ag_message(id,"user",task,"message",h_cat(key,":task"),1){return 0;}return db_int(id);
 }
 fn ag_dispatch(r){
     if !ag_open(){return 0;}let op=db_word(db_at(r,0));
-    if h_equal(op,"worker_list"){if db_count(r)!=1{return cw_fail("worker_list takes no arguments.");}let out=db_list();let t=ag_table("collie_workers");let rows=load64(t+24);let i=0;while i<fd_size(rows){db_add(out,ag_summary(fd_table_row(t,i)));i=i+1;}return out;}
+    if h_equal(op,"worker_list"){if db_count(r)!=1{return cw_fail("worker_list takes no arguments.");}return ag_summaries();}
     if h_equal(op,"worker_start"){
         if ag_owner {return cw_fail("Only the main conversation can start workers.");}
+        if h_starts(ag_key,"@delegate/"){return cw_fail("Reserved request key.");}
         if db_count(r)!=3 || db_kind(db_at(r,1))!=2 || db_kind(db_at(r,2))!=2 || db_bytes(db_at(r,1))<1 || db_bytes(db_at(r,1))>160 || db_bytes(db_at(r,2))<1 || db_bytes(db_at(r,2))>16384{return cw_fail("worker_start requires a title (1..160 bytes) and task (1..16384 bytes).");}
         ag_sequence=ag_sequence+1;let key=h_cat3(ag_key,":start:",h_int(ag_sequence));return ag_create(db_word(db_at(r,1)),db_word(db_at(r,2)),key);
     }
@@ -81,8 +118,12 @@ fn ag_dispatch(r){
         while i<fd_size(rows) && db_count(out)<db_word(limit){let message=fd_table_row(messages,i);if message && load64(message+8) && flexdb_rowid(message)>db_word(after) && ag_number(message,0)==db_word(id){let n=h_len(ag_text(message,2));if bytes+n>48000 {return out;}db_add(out,cw_row(message));bytes=bytes+n;}i=i+1;}return out;
     }
     if ag_owner{return cw_fail("Only the main conversation can manage workers.");}
-    if h_equal(op,"worker_cancel") && db_count(r)==2{if ag_update(db_word(id),"cancelled",0,""){return db_int(1);}return 0;}
+    if h_equal(op,"worker_cancel") && db_count(r)==2{
+        if ag_scoped(row) && ag_terminal(ag_text(row,2)){return cw_fail("Delegated task already finished.");}
+        if ag_update(db_word(id),"cancelled",0,""){return db_int(1);}return 0;
+    }
     if h_equal(op,"worker_send") && db_count(r)==3{
+        if ag_scoped(row){return cw_fail("A delegated goal is fixed. Start a new delegation for follow-up work.");}
         let text=db_at(r,2);if db_kind(text)!=2 || db_bytes(text)<1 || db_bytes(text)>16384{return cw_fail("Worker messages must contain 1..16384 bytes.");}
         ag_sequence=ag_sequence+1;let key=h_cat3(ag_key,":send:",h_int(ag_sequence));let old=ag_find(ag_table("collie_messages"),4,key,-1);if old{if ag_number(old,0)!=db_word(id) || !h_equal(ag_text(old,2),db_word(text)){return cw_fail("Message request key was reused with different input.");}return db_int(1);}
         let revision=ag_number(row,5)+1;let v=ag_values(row);ag_replace(v,5,flexdb_int(cw_db,revision));let status=ag_text(row,2);if ag_terminal(status){if ag_active()>=8{return cw_fail("At most eight active workers are allowed.");}ag_replace(v,2,flexdb_text(cw_db,"queued"));}ag_replace(v,4,flexdb_text(cw_db,""));
@@ -109,13 +150,16 @@ fn ag_host(request){
     if row{
         let status=ag_text(row,2);
         if h_equal(action,"claim") && h_equal(status,"queued"){ok=ag_update(id,"running",0,"");}
-        else if h_equal(action,"pause") && (h_equal(status,"running") || h_equal(status,"waiting")){ok=ag_update(id,"paused",0,"App stopped. Resume this worker to continue.");}
-        else if h_equal(action,"resume") && h_equal(status,"paused") && ag_active()<8{ok=ag_update(id,"queued",0,"");}
-        else if h_equal(action,"cancel"){ok=ag_update(id,"cancelled",0,"");}
+        else if h_equal(action,"pause") && (h_equal(status,"running") || h_equal(status,"waiting")){
+            if ag_scoped(row){ok=ag_update(id,"cancelled",0,"Delegation ended with its original turn.");}
+            else{ok=ag_update(id,"paused",0,"App stopped. Resume this worker to continue.");}
+        }
+        else if h_equal(action,"resume") && !ag_scoped(row) && h_equal(status,"paused") && ag_active()<8{ok=ag_update(id,"queued",0,"");}
+        else if h_equal(action,"cancel") && (!ag_scoped(row) || !ag_terminal(status)){ok=ag_update(id,"cancelled",0,"");}
         else if h_equal(action,"append") && !h_equal(status,"cancelled"){
             let text=j_s(request,"text");if h_len(text)<=32768{ok=ag_message(id,j_s(request,"role"),text,j_s(request,"kind"),h_cat3(h_int(id),":",j_s(request,"key")),ag_number(row,5));}
         }
-        else if h_equal(action,"finish") && !h_equal(status,"cancelled"){
+        else if h_equal(action,"finish") && !ag_scoped(row) && !h_equal(status,"cancelled"){
             let next=j_s(request,"status");if ag_number(row,5)>ag_n(request,"revision"){next="queued";}
             if h_equal(next,"done") || h_equal(next,"failed") || h_equal(next,"paused") || h_equal(next,"queued"){ok=ag_update(id,next,j_s(request,"result"),j_s(request,"error"));}
         }

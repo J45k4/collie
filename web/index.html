@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#11181c">
+  <meta name="color-scheme" content="dark">
+  <title>Collie</title>
+  <link rel="icon" href="/collie.png">
+  <link rel="apple-touch-icon" href="/collie.png">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-pair" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 1 0-7-7l-1.6 1.6M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 1 0 7 7l1.6-1.6"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect fill="currentColor" stroke="none" x="5" y="5" width="14" height="14" rx="3"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="i-thread" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-6 3v-4a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3Z"/><path d="M8 9h8m-8 4h5"/></symbol>
+    <symbol id="i-chats" viewBox="0 0 24 24"><path d="M5 3h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8l-5 3V6a3 3 0 0 1 2-3Zm6 16h6l4 2V9"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h12M3 18h15"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-5M10 10l8-8 4 4-8 8-5 1Z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="i-host" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2.5"/><path d="M12 17v4m-5 0h10"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m-1-8h12l-5-5m5 5-5 5"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v16m7-7-7 7-7-7"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/><rect x="4" y="10" width="16" height="11" rx="3"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 3c1 6 3 8 9 9-6 1-8 3-9 9-1-6-3-8-9-9 6-1 8-3 9-9ZM19 2v5m-2.5-2.5h5"/></symbol>
+  </svg>
+  <main id="pairing" hidden>
+    <div class="pair-shell">
+      <div class="brand"><img src="/collie.png" alt="">Collie</div>
+      <div class="pair-box">
+        <img class="lake" src="/lake.png" width="1080" height="360" alt="">
+        <form id="pair-form" autocomplete="off">
+          <h1>Pair this browser</h1>
+          <p>Run this on your computer to get a one-time code.</p>
+          <div class="command">
+            <code>collie pair</code>
+            <button type="button" class="icon" id="copy-command" title="Copy command" aria-label="Copy command"><svg><use href="#i-copy"/></svg></button>
+          </div>
+          <label for="pair-code">Pairing code</label>
+          <input id="pair-code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="00000 00000" maxlength="24" autofocus required>
+          <label class="remember"><input id="remember" type="checkbox" checked>Remember this browser</label>
+          <div id="pair-error" class="error" role="alert" hidden></div>
+          <button type="submit" class="primary" id="pair-button">Connect to Collie <svg><use href="#i-arrow"/></svg></button>
+        </form>
+      </div>
+      <div class="pair-foot"><svg><use href="#i-lock"/></svg>Codes expire after 10 minutes</div>
+    </div>
+  </main>
+  <div id="shell" hidden>
+    <button id="shade" hidden aria-label="Close navigation" tabindex="-1"></button>
+    <aside id="rail" aria-label="Conversations">
+      <header>
+        <div class="brand"><img src="/collie.png" alt="">Collie</div>
+        <button id="hide-rail" class="icon mobile" aria-label="Close navigation"><svg><use href="#i-close"/></svg></button>
+      </header>
+      <button id="create" class="new"><svg><use href="#i-new"/></svg>New chat</button>
+      <div class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" aria-label="Search chats" placeholder="Search chats" autocomplete="off"></div>
+      <nav id="sessions"></nav>
+      <button id="host" aria-label="Connection settings">
+        <span class="host-icon"><svg><use href="#i-host"/></svg></span>
+        <span><strong id="device">Your computer</strong><small class="status">Connecting…</small></span>
+        <svg><use href="#i-chevron"/></svg>
+      </button>
+    </aside>
+    <main id="room" aria-label="Chat">
+      <header class="top">
+        <button id="menu" class="icon mobile" aria-label="Show conversations"><svg><use href="#i-menu"/></svg></button>
+        <h1 id="title">Main chat</h1>
+        <button id="access" class="icon" aria-label="Chat permissions" title="Chat permissions" hidden><svg><use href="#i-lock"/></svg></button>
+        <button id="browser" class="subtle" aria-label="Browser" hidden><svg><use href="#i-host"/></svg><span>Browser</span><i class="dot" hidden></i></button>
+        <button id="threads" class="subtle" aria-label="Threads"><svg><use href="#i-chats"/></svg><span>Threads</span><b hidden></b></button>
+        <button id="mobile-new" class="icon mobile" aria-label="New chat"><svg><use href="#i-new"/></svg></button>
+      </header>
+      <div id="banner" role="status" hidden><span></span> <button id="refresh-login" hidden>Check again</button></div>
+      <div id="main-pane" class="pane"></div>
+    </main>
+    <aside id="thread" aria-label="Message thread" hidden>
+      <header class="top">
+        <h2 id="thread-title">Thread</h2>
+        <button id="close-thread" class="icon" aria-label="Close thread" title="Close thread"><svg><use href="#i-close"/></svg></button>
+      </header>
+      <div class="pane" id="thread-pane"></div>
+      <nav id="thread-list" aria-label="Threads" hidden></nav>
+    </aside>
+    <aside id="browser-panel" aria-label="Browser" hidden>
+      <header class="top">
+        <h2 id="browser-title">Browser</h2>
+        <button id="box-stop" class="subtle danger" hidden>Stop</button>
+        <button id="close-browser" class="icon" aria-label="Close browser panel" title="Close browser panel"><svg><use href="#i-close"/></svg></button>
+      </header>
+      <div class="browser-body">
+        <section id="box-idle" class="browser-card">
+          <h3>Guest Firefox</h3>
+          <p>Launch an isolated Firefox session inside Linux. Collie can browse pages while you watch live, or you can take control.</p>
+          <div id="box-error" class="error" role="alert" hidden></div>
+          <button id="box-start" type="button" class="primary">Start guest Firefox</button>
+        </section>
+        <section id="box-starting" class="browser-card" hidden>
+          <div class="working">Starting guest Firefox…</div>
+          <p class="browser-note">Preparing an isolated Linux desktop. Your regular browser and saved profiles stay private.</p>
+        </section>
+        <section id="box-live" hidden>
+          <div class="screen-wrap">
+            <canvas id="screen-canvas" width="960" height="540" tabindex="0" aria-label="Live Firefox screen"></canvas>
+            <div id="screen-loading">Connecting stream…</div>
+          </div>
+          <div class="screen-bar">
+            <span id="box-owner" class="live-badge">Live · Linux</span>
+            <button id="box-control" type="button" class="primary">Take control</button>
+          </div>
+          <div id="screen-input-bar" hidden>
+            <form id="screen-type-form" class="screen-type" autocomplete="off">
+              <input id="screen-type-input" type="text" maxlength="512" placeholder="Type into Firefox…" aria-label="Type into Firefox">
+              <button type="submit" class="primary">Send</button>
+            </form>
+            <div class="screen-keys" role="toolbar" aria-label="Firefox shortcuts">
+              <button type="button" data-key="ctrl+l">Address</button>
+              <button type="button" data-key="enter">Enter</button>
+              <button type="button" data-key="backspace" aria-label="Backspace">⌫</button>
+              <button type="button" data-key="esc">Esc</button>
+              <button type="button" data-key="Up" aria-label="Arrow up">↑</button>
+              <button type="button" data-key="Down" aria-label="Arrow down">↓</button>
+              <button type="button" data-scroll="-4">Scroll ↑</button>
+              <button type="button" data-scroll="4">Scroll ↓</button>
+            </div>
+          </div>
+          <div id="box-activity" class="working" hidden></div>
+          <div id="box-live-error" class="error" role="alert" hidden></div>
+          <p id="box-guide" class="browser-note"></p>
+          <p class="browser-note muted">Guest session — cookies and tabs are deleted when you stop. Screenshots Collie inspects may stay in chat.</p>
+        </section>
+      </div>
+    </aside>
+  </div>
+  <template id="pane">
+    <div class="scroll" tabindex="0" aria-label="Messages">
+      <div class="flow">
+        <section class="intro" hidden>
+          <img class="lake" src="/lake.png" width="1080" height="360" alt="">
+          <h2>What’s on your mind?</h2>
+          <div class="suggestions">
+            <button data-prompt="Help me plan my day. Start by asking what I need to get done."><svg><use href="#i-clock"/></svg>Plan my day</button>
+            <button data-prompt="Help me write a small program. Ask me what it should do."><svg><use href="#i-code"/></svg>Write code</button>
+            <button data-prompt="Help me brainstorm ideas for "><svg><use href="#i-spark"/></svg>Brainstorm</button>
+          </div>
+        </section>
+        <section class="messages"></section>
+        <section class="live" hidden></section>
+      </div>
+    </div>
+    <div class="bottom">
+      <button class="jump icon" aria-label="Jump to latest message" hidden><svg><use href="#i-down"/></svg></button>
+      <div class="decision" hidden></div>
+      <form class="composer">
+        <textarea placeholder="Message Collie…" aria-label="Message Collie" rows="1" maxlength="32000" required></textarea>
+        <button class="send" type="submit" aria-label="Send message" disabled><svg><use href="#i-send"/></svg></button>
+      </form>
+    </div>
+  </template>
+  <dialog id="connection">
+    <header><h2>Connection</h2><button class="icon" id="close-dialog" aria-label="Close"><svg><use href="#i-close"/></svg></button></header>
+    <div class="device"><span class="host-icon"><svg><use href="#i-host"/></svg></span><div><strong id="connected-name"></strong><small class="status"></small></div></div>
+    <label class="grant" id="summary-setting">
+      <span>Automatic summaries for this chat<small>At 32,000 tokens, Collie can summarize this chat about 25 minutes after the last prompt. This uses one ChatGPT request and keeps your history.</small></span>
+      <input type="checkbox" id="idle-summary">
+    </label>
+    <section id="chat-access" hidden>
+      <h3>Saved chat permissions</h3>
+      <div id="grants"></div>
+      <p id="access-hint" hidden>Finish running or paused tasks before changing permissions.</p>
+    </section>
+    <p>Disconnecting removes this browser’s access. Your chats and running tasks stay on the computer.</p>
+    <button class="danger" id="logout"><svg><use href="#i-logout"/></svg>Disconnect this browser</button>
+    <div id="logout-error" class="error" role="alert" hidden></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <noscript>Collie needs JavaScript to connect and display your chats.</noscript>
+</body>
+</html>

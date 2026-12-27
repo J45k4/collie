@@ -39,7 +39,7 @@ jobs:
       - name: Install native test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes build-essential clang lld curl unzip bubblewrap util-linux libssl-dev libsdl2-dev libsdl2-ttf-dev libsqlite3-0 libzstd1 libpng-dev libjpeg-dev libwebp-dev librsvg2-dev xvfb xauth qemu-user libglib2.0-0t64 libxtst6 libgl1-mesa-dri libglx-mesa0 libegl1 pkg-config fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk
+          sudo apt-get install --yes build-essential clang lld curl unzip bubblewrap util-linux libssl-dev libmicrohttpd-dev openssl libsdl2-dev libsdl2-ttf-dev libsqlite3-0 libzstd1 libpng-dev libjpeg-dev libwebp-dev librsvg2-dev xvfb xauth qemu-user libglib2.0-0t64 libxtst6 libgl1-mesa-dri libglx-mesa0 libegl1 pkg-config fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk
           if [ -f /sys/module/apparmor/parameters/enabled ] && grep -q Y /sys/module/apparmor/parameters/enabled; then
             for profile in /etc/apparmor.d/bwrap /etc/apparmor.d/bwrap-userns-restrict; do
               if [ -f "$profile" ]; then sudo apparmor_parser --remove "$profile"; fi
@@ -71,6 +71,7 @@ jobs:
       - name: Test Collie conversations and restricted VM execution
         run: |
           build/tools/test-collie --compiler build/compiler --vm
+          build/tools/test-collie-codex-socket
           build/tools/test-tui --compiler build/compiler --vm
 
       - name: Verify Android worker broker and VM continuation checkpoints under ARM64 QEMU
@@ -145,6 +146,10 @@ jobs:
           build/tools/test-collie-android-test-programs --out build/android-worker-tests
           build/compiler scripts/test-collie-workers.flex -o build/test-collie-workers
           build/test-collie-workers --out build/android-worker-tests
+          build/compiler scripts/test-collie-delegation.flex -o build/test-collie-delegation
+          build/test-collie-delegation --out build/android-worker-tests
+          build/compiler scripts/test-collie-launcher.flex -o build/test-collie-launcher
+          build/test-collie-launcher --out build/android-worker-tests
           build/compiler scripts/test-collie-signals.flex -o build/test-collie-signals
           build/test-collie-signals --out build/android-worker-tests
           build/compiler scripts/test-collie-hardware-reference.flex -o build/test-collie-hardware-reference
@@ -179,11 +184,21 @@ jobs:
           build/compiler tests/ui/browser.flex -o build/test-ui-browser
           build/test-ui-browser build/ui-permissions-web google-chrome build/ui-counter
 
+      - name: Test Collie Web pairing, chat and private HTTPS origins
+        run: |
+          build/compiler web/build.flex -o build/build-web
+          build/build-web --compiler build/compiler
+          node tests/web/api.mjs
+          node tests/web/proxy.mjs
+          node tests/web/shared.mjs
+
       - name: Test native Collie desktop and shared Android core integration
         run: |
           build/compiler desktop/build.flex -o build/build-collie-desktop
           build/build-collie-desktop --compiler build/compiler
           build/test-collie-core --desktop --out build/collie-desktop
+          build/test-collie-delegation --desktop --out build/collie-desktop
+          build/test-collie-launcher --desktop --out build/collie-desktop
           build/test-collie-thinking --desktop --out build/collie-desktop
           build/tools/test-collie-threads --desktop --out build/collie-desktop
           build/tools/test-collie-threads-desktop --out build/collie-desktop
@@ -201,6 +216,7 @@ jobs:
           build/tools/test-collie-native --out build/collie-desktop --compiler build/compiler
           build/tools/test-collie-native-platform --out build/collie-desktop --compiler build/compiler
           build/tools/test-collie-desktop-layout --out build/collie-desktop
+          build/tools/test-collie-phone --out build/collie-desktop
           build/tools/test-collie-imagegen --out build/collie-desktop
           build/tools/test-collie-standalone --out build/collie-desktop --compiler build/compiler
 

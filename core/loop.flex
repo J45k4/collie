@@ -1,6 +1,6 @@
 import "../adapters/linux.flex";
 import "agent-loop.flex";
-import "../flexscript/libs/tui/terminal.flex";
+import "provider-worker.flex";
 
 global cx_usage=0;
 global cx_anchor=0;
@@ -43,47 +43,22 @@ fn collie_checkpoint(messages,pending,replace) {
     j_set(data,"pending_prompt",j_bool(pending));j_set(data,"compactions",j_int(cx_compactions));ce_data("checkpoint",data);tu_reset(mark);return 0;
 }
 
-fn collie_wait_stream(child) {
-    let shown=0;
-    while h_status(child)==-999 || load64(child+40)>=0 || load64(child+48)>=0 {
-        h_pump(child,10);
-        let buffer=load64(child+24);let size=h_size(buffer);
-        if size>shown {h_write(2,h_data(buffer)+shown,size-shown);shown=size;}
-        if net_now()-load64(child+80)>h_timeout {
-            h_stop(child);h_die("model worker timed out");
-        }
-    }
-    h_close(load64(child+32));store64(child+32,-1);return child;
-}
-
 fn collie_adapter(config,operation,request) {
-    let args=h_args("/proc/self/exe","--adapter",operation,0,0,0);
-    // The adapter applies its own network/process deadlines. This watchdog also
-    // bounds an adapter failure. Requests contain paths, never credential values.
-    h_timeout=195000;
-    h_output_limit=4194304;
-    let message_fd=-1;let inherited=h_inherit_fd;
-    if h_equal(operation,"model") {
-        // Preserve a duplicate of the user's stdout across the worker exec.
-        // Worker stdout still carries JSON; this separate fd carries only prose.
-        message_fd=syscall(72,1,0,3,0,0,0);h_assert(message_fd>=3,"cannot open user message channel");
-        j_set(request,"message_fd",j_int(message_fd));h_inherit_fd=message_fd;
+    // Only the provider can retain a connection. Tool programs still run in
+    // fresh, restricted workers that receive no credentials or display fd.
+    h_timeout=195000;h_output_limit=4194304;
+    if h_equal(operation,"model") || h_equal(operation,"compact"){
+        return cx_exchange(config,operation,request);
     }
+    let args=h_args("/proc/self/exe","--adapter",operation,0,0,0);
     let before=h_child_memory;h_child_memory=1073741824;
-    let streaming=c_flag(config,"stream") && h_equal(operation,"model");
-    let mark=tu_mark();let child=h_spawn(args,j_dump(request),0);h_child_memory=before;h_inherit_fd=inherited;
-    if message_fd>=0 {h_close(message_fd);}
-    if streaming {collie_wait_stream(child);}else {h_wait(child);}
+    let mark=tu_mark();let child=h_spawn(args,j_dump(request),0);h_child_memory=before;
+    h_wait(child);
     if h_status(child)!=0 {
         if h_equal(operation,"model_info") {tu_reset(mark);return co_model_limits(j_object(),config);}
-        if !streaming {h_print(2,h_err(child));}
-        h_die("host adapter failed");
+        h_print(2,h_err(child));h_die("host adapter failed");
     }
-    // The parser owns its decoded strings. Keep the raw reply alive only
-    // long enough to parse it outside the worker's temporary arena.
-    let text=h_out(child);let bytes=h_len(text)+1;let copy=alloc(bytes);
-    h_assert(copy>0,"Cannot allocate adapter reply");h_copy(copy,text,bytes);tu_reset(mark);
-    let result=j_parse(copy);syscall(11,copy,bytes,0,0,0,0);return result;
+    return cx_parse(mark,h_out(child));
 }
 
 fn collie_trace(config,trace) {
@@ -111,6 +86,7 @@ fn collie_diagnostics(observation,protocol_error) {
 }
 
 fn collie_complete(messages,trace,status) {
+    cx_close();
     if ce_enabled {let e=ce_event("done");j_set(e,"messages",messages);j_set(e,"trace",trace);j_set(e,"status",j_int(status));j_set(e,"usage",co_context_usage(messages,cx_usage,cx_anchor));j_set(e,"compactions",j_int(cx_compactions));ce_write(1,e);}
     return status;
 }

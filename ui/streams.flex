@@ -81,8 +81,17 @@ fn cu_media_note(){
     return "Live only  ·  Feeds stay out of chat history";
 }
 fn cu_media_height(){
-    let width=cu_n("viewport_width");if cu_desktop(){width=mini_panel_width();}
-    if width<=0{width=392;}let n=(width-32)*9/16;if n<120{n=120;}if n>540{n=540;}return n;
+    let width=cu_n("viewport_width");if cu_desktop() || aw_attached(){width=mini_panel_width();}
+    if width<=0{width=392;}let n=(width-32)*9/16;
+    let limit=540;
+    if aw_inline() || aw_float(){
+        // Leave the live status, stop and takeover controls in reach even
+        // on a short, wide panel. Both renderers letterbox the video.
+        limit=aw_height()-138;
+        if aw_float(){limit=limit-36;}
+        if cu_n("media_audio"){limit=limit-32;}
+    }
+    return aw_limit(n,120,aw_limit(limit,120,540));
 }
 fn cu_media_toggle(active,audio){
     if audio{if active{return "Mute";}return "Listen";}

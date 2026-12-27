@@ -20,8 +20,9 @@ if [ "$#" -gt 0 ]; then shift; fi
 case "$target" in
     cli) "$compiler" scripts/build-collie.flex -o build/build-collie; exec build/build-collie --compiler "$compiler" "$@" ;;
     desktop) "$compiler" desktop/build.flex -o build/build-desktop; exec build/build-desktop --compiler "$compiler" "$@" ;;
+    web) "$compiler" web/build.flex -o build/build-web; exec build/build-web --compiler "$compiler" "$@" ;;
     android) "$compiler" scripts/build-collie-android.flex -o build/build-android; exec build/build-android --compiler "$compiler" "$@" ;;
     tools) "$compiler" scripts/build-tools.flex -o build/build-tools; exec build/build-tools --compiler "$compiler" "$@" ;;
     test) "$compiler" scripts/test-collie.flex -o build/test-collie-driver; exec build/test-collie-driver --compiler "$compiler" "$@" ;;
-    *) echo 'Usage: ./build.sh {cli|desktop|android|tools|test} [builder options]' >&2; exit 2 ;;
+    *) echo 'Usage: ./build.sh {cli|desktop|web|android|tools|test} [builder options]' >&2; exit 2 ;;
 esac

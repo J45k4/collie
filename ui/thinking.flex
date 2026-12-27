@@ -19,7 +19,22 @@ fn cu_timeline_items(cards,start,limit,live,prefix){
     if start+limit>=j_count(cards) && cu_live_activity(live){
         if !panel{panel=cu_panel(entries,prefix,turn,latest);}j_set(panel,"live",live);let parts=cu_array(live,"summaries");i=0;while i<j_count(parts){let text=cj_text(j_at(parts,i),"text");if h_len(text){latest=text;}i=i+1;}j_set(panel,"latest",j_string(latest));
     }
-    return cu_items(entries);
+    return entries;
+}
+// Split only the projected timeline. The main lane gets one live app below
+// the requesting card, even when later tools are folded into activity.
+fn cu_attachment_at(entries,prefix){
+    if !h_equal(prefix,"card-") || !aw_attached() || aw_timer_card(){return -1;}
+    let i=0;let key=cu_s("window_anchor");
+    while i<j_count(entries){if h_equal(cj_text(j_at(entries,i),"key"),key){return i+1;}i=i+1;}
+    // Keep this wrapper mounted while paging. Removing it in the same patch
+    // that moves its child would also tear down the browser or video surface.
+    return 0;
+}
+fn cu_timeline_range(entries,start,end){
+    let out=ui_items();let i=start;if i<0{i=0;}
+    while i<end{ui_item_add(out,j_at(entries,i));i=i+1;}
+    return out;
 }
 fn cu_thinking_description(key){if cu_expanded(cu_key(key,"-toggle")){return "Collapse thinking";}return "Expand thinking";}
 fn cu_thinking_chevron(key){if cu_expanded(cu_key(key,"-toggle")){return "⌄";}return "›";}
@@ -57,10 +72,20 @@ view cu_thinking_panel(panel){
 }
 fn cu_timeline_gap(prefix){if cu_desktop() && h_equal(prefix,"card-"){return 10;}return 16;}
 view cu_timeline(cards,start,limit,live,prefix){
+    let entries=cu_timeline_items(cards,start,limit,live,prefix);let at=cu_attachment_at(entries,prefix);
     column(cu_key(prefix,"timeline"),gap:cu_timeline_gap(prefix)){
-    each entry in cu_timeline_items(cards,start,limit,live,prefix){
-        if h_equal(cj_text(entry,"kind"),"panel"){use cu_thinking_panel(entry);}else{use cu_card(cj_text(entry,"key"),j_need(entry,"card"));}
-    }
+        if at>=0{
+            each prior in cu_timeline_range(entries,0,at){
+                if h_equal(cj_text(prior,"kind"),"panel"){use cu_thinking_panel(prior);}else{use cu_card(cj_text(prior,"key"),j_need(prior,"card"));}
+            }
+            if !at && aw_inline() && !h_equal(cu_s("window_anchor"),"start"){
+                button("window-original",text:"Go to original message",action:"window_dock",min_height:44,align:"center",size:14,color:"#c5e3ae");
+            }
+            use aw_attachment();
+        }
+        each entry in cu_timeline_range(entries,at,j_count(entries)){
+            if h_equal(cj_text(entry,"kind"),"panel"){use cu_thinking_panel(entry);}else{use cu_card(cj_text(entry,"key"),j_need(entry,"card"));}
+        }
     }
 }
 fn cu_worker_cards(){let rows=cu_a("worker_messages");let out=j_array();let i=0;while i<j_count(rows){let row=j_at(rows,i);let v=j_at(row,1);let kind=j_value(j_at(v,3));if h_equal(kind,"message"){kind="assistant";if h_equal(j_value(j_at(v,1)),"user"){kind="user";}}if h_equal(kind,"result"){kind="worker_result";}let card=j_object();j_set(card,"kind",j_string(kind));j_set(card,"text",j_at(v,2));j_set(card,"display_key",j_string(cu_k("worker-message-",j_value(j_at(row,0)))));j_push(out,card);i=i+1;}return out;}

@@ -1,0 +1,23 @@
+[Unit]
+Description=Private Tailscale node for Collie Web
+After=collie-web.service
+BindsTo=collie-web.service
+PartOf=collie-web.service
+
+[Service]
+Type=simple
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+StateDirectory=collie-tailnet
+StateDirectoryMode=0700
+Environment=TS_NO_LOGS_NO_SUPPORT=true
+EnvironmentFile=%h/.config/collie-web/options
+ExecStart=%h/.local/opt/collie/collie-tailnet --domain ${COLLIE_TAILNET_DOMAIN}
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=2
+TimeoutStopSec=15
+
+[Install]
+WantedBy=collie-web.service

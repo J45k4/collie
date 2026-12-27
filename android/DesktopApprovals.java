@@ -48,9 +48,9 @@ public final class DesktopApprovals extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        reserved = HardwareAccessibility.enterApprovals();
+        reserved = HardwareAccessibility.enterExclusive();
         if (!reserved) {
-            Toast.makeText(this, "Close Collie accessibility automation before opening approvals.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Stop app sharing or phone control before opening approvals.", Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -101,7 +101,7 @@ public final class DesktopApprovals extends Activity {
     }
 
     @Override public void onDestroy() {
-        if (reserved) HardwareAccessibility.leaveApprovals();
+        if (reserved) HardwareAccessibility.leaveExclusive();
         if (client != null) client.destroy();
         io.shutdown();
         super.onDestroy();

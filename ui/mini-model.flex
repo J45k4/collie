@@ -3,7 +3,9 @@
 import "model.flex";
 import "clock-text.flex";
 import "terminal.flex";
-fn mini_known(id){return (cu_n("box_available") && h_equal(id,"container")) || (cu_n("streams_ready") && h_equal(id,"streams")) || (cu_desktop() && (h_equal(id,"clock") || h_equal(id,"terminal"))) || h_equal(id,"pomodoro") || h_equal(id,"notes") || h_equal(id,"tally");}
+import "app-window.flex";
+fn mini_browser(){return !cu_desktop() && cu_n("browser_ready");}
+fn mini_known(id){return (mini_browser() && h_equal(id,"browser")) || (h_len(cu_s("phone_serial")) && h_equal(id,"android")) || (cu_n("box_available") && h_equal(id,"container")) || (cu_n("streams_ready") && h_equal(id,"streams")) || (cu_desktop() && (h_equal(id,"clock") || h_equal(id,"terminal"))) || h_equal(id,"pomodoro") || h_equal(id,"notes") || h_equal(id,"tally");}
 fn mini_base_catalog(){
     if cu_desktop(){
         return j_parse("[{\"id\":\"clock\",\"title\":\"Alarms & Timers\",\"subtitle\":\"Alerts on this computer\",\"builtin\":true,\"stock\":true},{\"id\":\"pomodoro\",\"title\":\"Focus Timer\",\"subtitle\":\"25 min focus · 5 min break\",\"builtin\":true,\"stock\":true},{\"id\":\"notes\",\"title\":\"Quick Notes\",\"subtitle\":\"Write down ideas\",\"builtin\":true,\"stock\":true},{\"id\":\"tally\",\"title\":\"Tally Counters\",\"subtitle\":\"Count tasks, reps or habits\",\"builtin\":true,\"stock\":true}]");
@@ -11,12 +13,14 @@ fn mini_base_catalog(){
     return cu_a("apps");
 }
 fn mini_catalog(){
-    let apps=mini_base_catalog();if !cu_desktop() && !cu_n("streams_ready"){return apps;}
+    let apps=mini_base_catalog();if !cu_desktop() && !cu_n("streams_ready") && !mini_browser(){return apps;}
     let all=j_array();let i=0;
+    if mini_browser(){j_push(all,j_parse("{\"id\":\"browser\",\"title\":\"Browser\",\"subtitle\":\"Browse here · Saved Collie profile\",\"builtin\":true,\"stock\":true}"));}
+    if cu_desktop() && h_len(cu_s("phone_serial")){j_push(all,j_parse("{\"id\":\"android\",\"title\":\"Android\",\"subtitle\":\"Control one app or the whole device\",\"builtin\":true,\"stock\":true}"));}
     if cu_n("box_available"){j_push(all,j_parse("{\"id\":\"container\",\"title\":\"Container desktop\",\"subtitle\":\"Control Firefox in isolated Linux\",\"builtin\":true,\"stock\":true}"));}
     if cu_desktop(){j_push(all,j_parse("{\"id\":\"terminal\",\"title\":\"Terminal\",\"subtitle\":\"Local shell in your project · Ctrl+J\",\"builtin\":true,\"stock\":true}"));}
     if cu_n("streams_ready"){j_push(all,j_parse("{\"id\":\"streams\",\"title\":\"Streams\",\"subtitle\":\"Live screens, cameras and audio\",\"builtin\":true,\"stock\":true}"));}
-    while i<j_count(apps){let row=j_at(apps,i);if !h_equal(cj_text(row,"id"),"streams"){j_push(all,row);}i=i+1;}
+    while i<j_count(apps){let row=j_at(apps,i);let id=cj_text(row,"id");if !h_equal(id,"streams") && !(mini_browser() && h_equal(id,"browser")){j_push(all,row);}i=i+1;}
     return all;
 }
 fn mini_entry(id){
@@ -28,13 +32,16 @@ fn mini_stock(id){
     if !mini_known(id){return 0;}
     return cu_desktop() || cj_int(mini_entry(id),"stock");
 }
-fn mini_in_chat(){return !term_open() && mini_known(cu_s("mini_open")) && cu_single_chat() && !cu_thread_open();}
+fn mini_in_chat(){return !term_open() && (aw_native() || mini_known(cu_s("mini_open"))) && cu_single_chat() && !cu_thread_open();}
 fn mini_open(){return term_open() || mini_in_chat();}
 fn mini_wide_width(width){
     let n=width*59/100;if n>width-353{n=width-353;}if n>992{n=992;}return n;
 }
-fn mini_split(){return cu_desktop() && mini_in_chat() && cu_n("panel_width")>=710;}
+fn mini_split(){return cu_desktop() && !aw_attached() && mini_in_chat() && cu_n("panel_width")>=710;}
 fn mini_panel_width(){
+    if aw_inline(){return aw_inline_width();}
+    if aw_float(){return aw_width();}
+    if aw_full(){return aw_space();}
     let width=cu_n("panel_width");let n=cu_thread_width();
     if width>=710{
         if h_equal(cu_s("mini_open"),"streams") || h_equal(cu_s("mini_open"),"container"){
@@ -54,7 +61,9 @@ fn mini_save(id,state){
 }
 fn mini_launch(id){
     if !mini_entry(id){return c_error("This app is no longer available.");}
-    cu_set("page","chat");cu_set("apps_query","");
+    if aw_native(){cu_set("page","chat");cu_notice("Close the current app before opening another.");return cu_command("none");}
+    aw_forget();cu_set("page","chat");cu_set("apps_query","");
+    if mini_browser() && h_equal(id,"browser"){return cu_command("open_browser");}
     if !mini_stock(id){
         let command=cu_command("launch_app");j_set(command,"id",j_string(id));return command;
     }
@@ -62,16 +71,57 @@ fn mini_launch(id){
         let next=cu_thread_switch(0);if cu_thread_open(){return next;}
     }
     if cu_desktop() && h_equal(id,"terminal"){return term_launch();}
-    if h_equal(id,"container"){cu_box_reset();cu_set("mini_open",id);return cu_command("hide_keyboard");}
+    if h_equal(id,"container") || h_equal(id,"android"){cu_box_reset();cu_set("mini_open",id);return cu_command("hide_keyboard");}
     if h_equal(id,"streams"){cu_media_reset();cu_set("mini_open",id);return cu_command("hide_keyboard");}
     if h_equal(id,"pomodoro") || h_equal(id,"clock"){
         cu_set("mini_open",id);return cu_command("hide_keyboard");
     }
     let command=cu_command("load_mini");j_set(command,"id",j_string(id));return command;
 }
+// A host launch request has no UI event or arbitrary command payload. Resolve
+// the ID against this window's current menu, using the normal Apps paths.
+fn mini_from_chat(request,out){
+    let id=cj_text(request,"app_id");let browser=cu_desktop() && h_equal(id,"browser");
+    if browser{id="container";}
+    let none=cu_command("none");
+    if aw_native() || !cu_single_chat() || !h_equal(cu_s("page"),"chat") || cu_session_loading() || cu_thread_open() ||
+        cu_n("workspace_close") || cu_n("workspace_menu") || cu_n("workspace_drawer") ||
+        cj_int(cj_get(cu_state,"permission_request"),"request_id") || cj_int(cj_get(cu_state,"admin_request"),"id"){return none;}
+    if cu_desktop() && (!h_len(cu_s("session_id")) || !h_equal(cj_text(request,"chat_session"),cu_s("session_id"))){return none;}
+    if cu_desktop() && h_starts(id,"linux:"){
+        j_set(out,"launch_ok",j_bool(1));return none;
+    }
+    if cu_n("box_starting") || cu_n("box_forget") || cu_n("media_forget"){return none;}
+    let same=h_equal(cu_s("mini_open"),id);
+    if !same && (cu_n("box_running") || cu_n("media_video") || cu_n("media_audio")){return none;}
+    if browser && cu_n("box_manual"){return none;}
+    if !cu_desktop() && h_equal(id,"clock") && cu_n("clock_ready"){
+        if mini_open(){mini_close();}
+        j_set(out,"launch_ok",j_bool(1));return cu_command("new_alarm_draft");
+    }
+    if !mini_entry(id){return none;}
+    if same && (!browser || cu_n("box_running")){
+        j_set(out,"launch_ok",j_bool(1));return none;
+    }
+    if mini_open(){mini_close();}
+    let command=mini_launch(id);
+    if browser{
+        cu_int("box_starting",1);command=cu_command("box_arm");
+    }else if term_open(){
+        // A chat reply must not redirect the user's next keystrokes to a shell.
+        j_set(command,"from_chat",j_bool(1));j_set(command,"focus_key",j_string(""));
+    }else if h_equal(cj_text(command,"kind"),"load_mini") && cu_desktop(){
+        // The window receives saved notes and counters, never the VM.
+        let saved=cj_get(request,"mini_data");if !saved || j_kind(saved)!=4{return none;}
+        cu_set("mini_open",id);j_set(cu_state,"mini_data",saved);command=cu_command("hide_keyboard");
+    }
+    if cj_get(command,"error") || (term_open() && h_len(cu_s("terminal_error"))){return none;}
+    j_set(out,"launch_ok",j_bool(1));return command;
+}
 fn mini_close(){
+    aw_forget();
     if term_open(){return term_hide();}
-    if h_equal(cu_s("mini_open"),"container"){cu_box_reset();}
+    if h_equal(cu_s("mini_open"),"container") || h_equal(cu_s("mini_open"),"android"){cu_box_reset();}
     if h_equal(cu_s("mini_open"),"streams"){cu_media_reset();}
     cu_set("mini_open","");j_set(cu_state,"mini_data",j_object());return cu_command("hide_keyboard");
 }
@@ -96,6 +146,7 @@ fn mini_pad(n){if n<10{return m_cat("0",m_int(n));}return m_int(n);}
 fn mini_time(){let n=mini_left();return m_cat(mini_pad(n/60),m_cat(":",mini_pad(n%60)));}
 fn mini_progress(){let total=mini_duration(mini_timer());return (total-mini_left())*1000/total;}
 fn mini_timer_visible(){
+    if aw_attached() && h_equal(cu_s("mini_open"),"pomodoro") && !aw_timer_card(){return 0;}
     return cu_single_chat() && !cu_thread_open() && !cu_session_loading() && cj_int(mini_timer(),"pinned") && mini_stock("pomodoro");
 }
 fn mini_focus_wake(){

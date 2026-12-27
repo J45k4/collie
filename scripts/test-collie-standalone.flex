@@ -1,5 +1,6 @@
 // Build and exercise the app with only the native toolchain in PATH.
 import "lib/qa-desktop.flex";
+import "../lib/version.flex";
 fn sa_check(name){
     let path=qa_bin(name);let data=h_read(path);let size=h_file_size;
     h_assert(size>=4 && load8(data)==127 && h_bytes(data+1,"ELF",3),h_cat("Expected native executable ",name));
@@ -14,7 +15,9 @@ fn main(argc,argv){
     let builder=qa_path("builder");let env=h_env;h_setenv("PATH",commands);qa_out=qa_path("package");
     h_timeout=90000;h_ok(h_args(qa_cc,"desktop/build.flex","-o",builder,0,0));
     h_ok(h_args(builder,"--compiler",qa_cc,"--out",qa_out,0));
-    sa_check("collie");sa_check("service-native");sa_check("container-start");
+    sa_check("collie");sa_check("service-native");sa_check("container-start");sa_check("phone-device");
+    let version=h_out(h_ok(h_args(qa_bin("collie"),"--version",0,0,0,0)));
+    h_assert(h_equal(h_trim(version),h_cat("Collie ",collie_version())),"Packaged Collie version mismatch");
     h_assert(h_exists(qa_bin("resources/collie/desktop/icons/settings.png")),"Missing packaged icon");
     qa_pass("Compiler, assembler and linker alone suffice to package the desktop");
     qa_data=qa_dir("data");qa_fixture=qa_path("fixture.json");qa_width=1280;qa_height=860;qa_events=j_array();qa_extra=h_vec();

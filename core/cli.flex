@@ -1,9 +1,23 @@
 import "tui.flex";
+import "../providers/cli.flex";
+import "../lib/version.flex";
 
 fn collie_worker(operation) {
+    if h_equal(operation,"provider"){
+        while 1{
+            let mark=h_mark();let request=cx_read_request();
+            if !request{co_disconnect();return 0;}
+            let kind=j_s(request,"operation");
+            h_assert(h_equal(kind,"model") || h_equal(kind,"compact"),"Invalid provider operation");
+            collie_operation(kind,request);h_print(1,"\n");h_reset(mark);
+        }
+    }
     let text=c_read("/proc/self/fd/0",16777216);
     if !text {h_print(1,j_dump(c_error("Invalid or oversized adapter request.")));return 0;}
-    let request=c_json(text);let config=j_need(request,"config");let reply=0;
+    return collie_operation(operation,c_json(text));
+}
+fn collie_operation(operation,request) {
+    let config=j_need(request,"config");let reply=0;
     ce_enabled=c_flag(config,"events");
     if h_equal(operation,"model") {
         co_message_fd=-1;let fd=j_get(request,"message_fd");
@@ -55,6 +69,7 @@ fn collie_cli(argc,argv) {
     while i<argc {
         let arg=load64(argv+i*8);
         if !positional && h_equal(arg,"--help") {return collie_help();}
+        if !positional && h_equal(arg,"--version") {return collie_show_version();}
         if !positional && h_equal(arg,"--") {positional=1;}
         else if !positional && h_equal(arg,"--stream") {stream=1;}
         else if !positional && h_equal(arg,"--tui") {tui=1;}

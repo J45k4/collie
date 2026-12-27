@@ -9,7 +9,7 @@ fn cp_effective(saved,key,mode){
         if cp_workspace_key(key){return "allow";}return "ask";
     }return mode;
 }
-// A feedback/image effect continues an already-reviewed VM operation. This
+// A deferred task or effect continues an already-reviewed VM operation. This
 // ticket is produced only by the trusted capability broker, never by the guest.
 fn cp_deferred_allowed(saved,key,signal){
     let mode=cp_mode(saved,key);if h_equal(mode,"allow"){return 1;}
@@ -19,7 +19,7 @@ fn cp_deferred_allowed(saved,key,signal){
 // Keep old boolean grants readable. New conversations ask only on first use.
 fn cp_mode(saved,key){
     if !saved || j_kind(saved)==0{return "ask";}
-    if j_kind(saved)!=4{return "deny";}let value=cj_get(saved,key);if !value && (cp_hardware_key(key) || h_equal(key,"self_ui") || h_equal(cp_profile(saved),"workspace")){return cp_effective(saved,key,"ask");}
+    if j_kind(saved)!=4{return "deny";}let value=cj_get(saved,key);if !value && (cp_hardware_key(key) || h_equal(key,"self_ui") || h_equal(key,"desktop_apps") || h_equal(cp_profile(saved),"workspace")){return cp_effective(saved,key,"ask");}
     if value && j_kind(value)==5{if j_value(value){return cp_effective(saved,key,"allow");}return "deny";}
     if value && j_kind(value)==2 && h_equal(j_value(value),"ask"){return cp_effective(saved,key,"ask");}
     return "deny";
@@ -73,8 +73,9 @@ fn cp_permissions(saved){
     cp_permission(rows,"db_read","Read database","Read tables, columns and saved rows in this conversation's FlexDB.");
     cp_permission(rows,"db_write","Write database","Create tables, change schemas, and add, update or delete saved rows.");
     cp_permission(rows,"history","Read past messages","Search and read saved conversations, previous programs and results. Conversations with this permission off are excluded from recall.");
-    cp_permission(rows,"workers","Model tools and workers","Start helper agents, ask the model for feedback, and generate images inside a running program. Workers share this workspace and inherit its permissions.");
+    cp_permission(rows,"workers","Model tools and workers","Run helpers, request model feedback and generate images. General workers share workspace access. Specialists receive only a supplied task and its approved input, which can include screenshots.");
     cp_permission(rows,"self_ui","Modify UI & Mini-Apps","Inspect, edit, compile and test Collie's Flexscript UI and App Gallery mini-apps. Stock Safe Boot UI stays immutable for recovery.");
+    cp_permission(rows,"desktop_apps","Open Linux apps","Find matching app names and open Terminal or installed apps as you. Apps may be signed in. Collie cannot pass arguments or see your desktop through this permission.");
     cp_hardware_permissions(rows);
     let policy=j_object();let i=0;while i<j_count(rows){let key=j_s(j_at(rows,i),"key");j_set(policy,key,cp_value(cp_mode(saved,key)));i=i+1;}
     j_set(policy,"approval_reviewer",j_string(cp_reviewer(saved)));

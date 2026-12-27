@@ -1,3 +1,4 @@
+import "account-link.flex";
 // Desktop settings use ordinary page navigation, not a modal menu.
 import "pages.flex";
 fn cu_settings_section(){let section=cu_s("settings_section");if h_equal(section,"access") || h_equal(section,"account"){return section;}return "model";}
@@ -8,43 +9,168 @@ fn cu_settings_nav_bg(section){if h_equal(cu_settings_section(),section){return 
 fn cu_settings_nav_weight(){if cu_settings_rail(){return 0;}return 1;}
 fn cu_settings_model_label(){if cu_settings_rail(){return "Model & context";}return "Model";}
 fn cu_settings_access_label(){return "Permissions";}
-fn cu_settings_login_label(){return "Add OpenAI account…";}
+fn cu_settings_login_label(){
+    if !j_count(cu_a("accounts")) && cu_phone_needs_login(){return "Sign in again";}
+    return "Add OpenAI account…";
+}
+fn cu_account_login_message(){
+    let login=cj_get(cu_state,"account_login");let status=cj_text(login,"status");
+    if h_equal(status,"rejected") && cu_phone_needs_login(){return "";}
+    if h_equal(status,"verified") && cu_login_expired(cj_get(cu_state,"account")){return "";}
+    return cj_text(login,"message");
+}
 fn cu_account_login_running(){return cj_int(cj_get(cu_state,"account_login"),"running");}
-fn cu_account_login_color(){if h_equal(cj_text(cj_get(cu_state,"account_login"),"status"),"error"){return "#f1aaa6";}return "#c5e3ae";}
-view desktop_account_login(){
+fn cu_account_login_color(){let status=cj_text(cj_get(cu_state,"account_login"),"status");if h_equal(status,"error") || h_equal(status,"rejected"){return "#f1aaa6";}return "#c5e3ae";}
+fn cu_open_login_label(login){if !cu_desktop() && h_equal(cj_text(login,"method"),"browser"){return "Open in browser";}return "Open sign-in page";}
+view cu_account_login(){
     let login=cj_get(cu_state,"account_login");
     column("settings-signin",padding:18,gap:12,background:"#191f25",radius:12){
-        text("settings-signin-title",text:"Sign in with ChatGPT",size:17,font:"medium",color:"#edf2ed");
+        if h_equal(cj_text(login,"status"),"checking"){
+            text("settings-signin-title",text:cu_check_title(login),size:17,font:"medium",color:"#edf2ed");
+        }else{text("settings-signin-title",text:"Sign in with ChatGPT",size:17,font:"medium",color:"#edf2ed");}
         text("settings-signin-message",text:cj_text(login,"message"),size:14,color:"#a4b2b5");
         if h_len(cj_text(login,"code")){
             text("settings-signin-code-label",text:"Enter this one-time code on the sign-in page:",size:13,color:"#a4b2b5");
             text("settings-signin-code",text:cj_text(login,"code"),selectable:1,font:"mono",size:25,color:"#c5e3ae");
+            button("settings-signin-copy-code",text:"Copy code",action:"copy_account_code",min_height:38,padding_x:12,size:13,color:"#10151a",background:"#c5e3ae",radius:9);
         }
         if h_len(cj_text(login,"url")){
-            button("settings-signin-open",text:"Open sign-in page",action:"open_account_login",min_height:42,padding_x:12,size:14,color:"#10151a",background:"#c5e3ae",radius:9);
+            button("settings-signin-open",text:cu_open_login_label(login),action:"open_account_login",min_height:42,padding_x:12,size:14,color:"#10151a",background:"#c5e3ae",radius:9);
             button("settings-signin-copy",text:"Copy sign-in link",action:"copy_account_login",min_height:36,padding_x:12,size:13,color:"#a4b2b5");
         }
-        if h_equal(cj_text(login,"method"),"browser"){button("settings-signin-device",text:"Use device code instead",action:"start_account_login",action_id:1,min_height:38,padding_x:12,size:13,color:"#c5e3ae");}
-        else{button("settings-signin-browser",text:"Use browser sign-in instead",action:"start_account_login",action_id:0,min_height:38,padding_x:12,size:13,color:"#c5e3ae");}
-        button("settings-signin-cancel",text:"Cancel sign-in",action:"cancel_account_login",min_height:38,padding_x:12,size:13,color:"#edf2ed",background:"#242d34",radius:9);
+        if h_equal(cj_text(login,"status"),"checking"){
+            button("settings-signin-cancel",text:"Cancel check",action:"cancel_account_login",min_height:38,padding_x:12,size:13,color:"#edf2ed",background:"#242d34",radius:9);
+        }else{
+            if !h_equal(cj_text(login,"status"),"finishing"){
+                if h_equal(cj_text(login,"method"),"browser"){button("settings-signin-device",text:"Use device code instead",action:"start_account_login",action_id:1,min_height:38,padding_x:12,size:13,color:"#c5e3ae");}
+                else{button("settings-signin-browser",text:"Use browser sign-in instead",action:"start_account_login",action_id:0,min_height:38,padding_x:12,size:13,color:"#c5e3ae");}
+            }
+            button("settings-signin-cancel",text:"Cancel sign-in",action:"cancel_account_login",min_height:38,padding_x:12,size:13,color:"#edf2ed",background:"#242d34",radius:9);
+        }
     }
 }
 fn cu_saved_account_name(entry){let name=cj_text(entry,"name");if !h_len(name){name=cj_text(entry,"email");}if !h_len(name){name=cj_text(entry,"account_id");}if !h_len(name){name="Saved account";}return name;}
-fn cu_saved_account_border(entry){if cj_int(entry,"active"){return "#54734b";}return "#2c353b";}
-view desktop_saved_account(entry){
+fn cu_saved_account_border(entry){
+    if cu_needs_signin(entry,cj_int(entry,"active")){return "#755637";}
+    if cj_int(entry,"active"){return "#54734b";}return "#2c353b";
+}
+fn cu_saved_login_title(entry){if cu_login_expired(entry){return "Login expired";}return "Sign-in required";}
+fn cu_selected_color(blocked){if blocked{return "#b6c1c3";}return "#c5e3ae";}
+view cu_saved_account(entry){
     let key=cu_key("settings-saved-",cj_text(entry,"id"));
+    let active=cj_int(entry,"active");
+    let blocked=cu_needs_signin(entry,active);
     column(key,padding:16,gap:10,background:"#191f25",radius:12,border_width:1,border_color:cu_saved_account_border(entry)){
         row(cu_key(key,"-heading"),gap:12){
             text(cu_key(key,"-name"),text:cu_saved_account_name(entry),size:16,font:"medium",color:"#edf2ed",weight:1,selectable:1);
-            if cj_int(entry,"active"){text(cu_key(key,"-selected"),text:"Selected",size:13,color:"#c5e3ae");}
-            else{button(cu_key("settings-account-use-",cj_text(entry,"id")),text:"Use account",description:cu_key("Use ",cu_saved_account_name(entry)),action:"select_account",enabled:!cu_n("busy") && !cu_n("account_busy") && !cu_account_login_running() && cj_int(entry,"available"),min_height:36,padding_x:12,size:13,color:"#edf2ed",background:"#28382d",radius:8);}
+            if active{text(cu_key(key,"-selected"),text:"Selected",size:13,color:cu_selected_color(blocked));}
+            else{if !blocked{button(cu_key("settings-account-use-",cj_text(entry,"id")),text:"Use account",description:cu_key("Use ",cu_saved_account_name(entry)),action:"select_account",enabled:!cu_n("busy") && !cu_n("account_busy") && !cu_account_login_running() && cj_int(entry,"available"),min_height:36,padding_x:12,size:13,color:"#edf2ed",background:"#28382d",radius:8);}}
         }
         if h_len(cj_text(entry,"email")){text(cu_key(key,"-email"),text:cj_text(entry,"email"),selectable:1,size:14,color:"#a4b2b5");}
         if h_len(cj_text(entry,"plan")){text(cu_key(key,"-plan"),text:m_cat("Plan · ",cj_text(entry,"plan")),size:13,color:"#a4b2b5");}
-        if cj_int(entry,"active") && !cu_account_login_running(){
+        if blocked{
+            text(cu_key(key,"-expired"),text:cu_saved_login_title(entry),size:15,font:"medium",color:"#ffce92");
+            text(cu_key(key,"-reason"),text:cu_login_reason(entry),size:14,color:"#c4cecf");
+            if !cu_account_login_running(){
+                button(cu_key(key,"-signin"),text:"Sign in again",action:"start_account_login",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:44,padding_x:12,size:15,align:"center",color:"#10151a",background:"#c5e3ae",radius:10);
+                if active{button(cu_key(key,"-device"),text:"Use device code instead",action:"start_account_login",action_id:1,enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:44,size:14,color:"#c5e3ae",align:"center");}
+            }
+        }else{if cu_login_expired(entry) && (!active || !cj_int(cj_get(cu_state,"account_login"),"can_refresh")){
+            text(cu_key(key,"-renew"),text:"Collie will try to renew this login automatically on your next message.",size:14,color:"#a4b2b5");
+        }}
+        if active && !blocked && !cu_account_login_running(){
+            if !cu_desktop() && cu_n("authenticated") && cj_int(entry,"available"){
+                if cj_int(cj_get(cu_state,"account_login"),"can_refresh"){
+                    button(cu_key(key,"-refresh"),text:"Refresh login",action:"refresh_login",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:40,padding_x:12,size:14,color:"#c5e3ae",background:"#242d34",radius:9);
+                }else{button(cu_key(key,"-check"),text:"Check sign-in",action:"check_account",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:40,padding_x:12,size:14,color:"#c5e3ae",background:"#242d34",radius:9);}
+            }
             button(cu_key(key,"-signin"),text:"Sign in again",action:"start_account_login",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:40,padding_x:12,size:14,color:"#c5e3ae",background:"#242d34",radius:9);
         }
+        if !cu_desktop() && !cu_account_login_running(){
+            button(cu_key("settings-account-remove-",cj_text(entry,"id")),text:"Remove account",description:cu_key("Remove ",cu_saved_account_name(entry)),action:"remove_account",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:36,padding_x:12,size:13,color:"#f1aaa6",background:"#242d34",radius:8);
+        }
         if !cj_int(entry,"available"){text(cu_key(key,"-missing"),text:"Login unavailable. Sign in again or import a new login file.",size:13,color:"#f1aaa6");}
+    }
+}
+fn cu_accounts_detail_text(){
+    if cu_desktop(){return "Sign in securely through Codex using your browser or a one-time device code. Existing accounts stay selected until you choose Use account.";}
+    return "Sign in with ChatGPT in your browser or with a one-time device code.";
+}
+fn cu_go_status(){
+    if cu_n("opencode_rejected"){return "Key rejected · Replace it to reconnect";}
+    if cu_n("opencode_active"){
+        if cu_desktop_route(){return "Saved on this phone · GLM-5.4";}
+        return "In use · GLM-5.4";
+    }
+    if cu_n("opencode_enabled"){return "Ready for fallback · GLM-5.4";}
+    return "Optional fallback · GLM-5.4";
+}
+fn cu_go_color(){if cu_n("opencode_rejected"){return "#ffce92";}if cu_n("opencode_enabled"){return "#c5e3ae";}return "#a4b2b5";}
+fn cu_go_button(){if cu_n("opencode_enabled"){return "Replace key";}return "Add API key";}
+view cu_go_account(){
+    let ready=!cu_n("busy") && !cu_n("account_busy") && !cu_account_login_running();
+    column("settings-go",padding:16,gap:9,background:"#191f25",radius:12){
+        text("settings-go-title",text:"OpenCode Go",size:17,font:"medium",color:"#edf2ed");
+        text("settings-go-status",text:cu_go_status(),size:14,color:cu_go_color());
+        text("settings-go-detail",text:"Use Go when all ChatGPT accounts reach their limits or none are saved. Collie returns to ChatGPT when quota resets.",size:14,color:"#a4b2b5");
+        row("settings-go-actions",gap:8){
+            button("settings-go-key",text:cu_go_button(),action:"opencode_key",enabled:ready,weight:1,min_height:44,size:14,color:"#c5e3ae",background:"#242d34",radius:9,align:"center");
+            if cu_n("opencode_enabled"){
+                button("settings-go-remove",text:"Remove",action:"opencode_remove",enabled:ready,weight:1,min_height:44,size:14,color:"#f1aaa6",align:"center");
+            }
+        }
+    }
+}
+view cu_accounts_content(){
+    column("settings-accounts-content",gap:18){
+        if cu_desktop(){use cu_link_phone();}
+        else{
+            use cu_link_desktop();
+            text("settings-local-title",text:"On this phone",size:18,font:"medium",color:"#edf2ed");
+        }
+        if cu_desktop(){text("settings-account-title",text:"OpenAI accounts",size:24,font:"medium",color:"#edf2ed");}
+        if cu_desktop(){text("settings-account-scope",text:"The selected account is used for messages, image generation and workers. Adding a login keeps your current selection.",size:14,color:"#a4b2b5");}
+        else{text("settings-account-scope",text:"Collie tries your selected ChatGPT account first. At a usage limit, it tries the next available login.",size:14,color:"#a4b2b5");}
+        if cu_account_login_running(){use cu_account_login();}
+        else{if h_len(cu_account_login_message()){text("settings-account-login-result",text:cu_account_login_message(),size:14,color:cu_account_login_color());}}
+        if j_count(cu_a("accounts")){
+            each entry in cu_items(cu_a("accounts")){use cu_saved_account(entry);}
+        }else{if !cu_n("opencode_active"){
+        column("settings-account-card",padding:18,gap:12,background:"#191f25",radius:12){
+            text("settings-account-provider",text:"ChatGPT",size:16,font:"medium",color:"#edf2ed");
+            if cu_phone_login(){
+                if h_len(cj_text(cj_get(cu_state,"account"),"name")){text("settings-account-name",text:cj_text(cj_get(cu_state,"account"),"name"),selectable:1,size:18,font:"medium",color:"#edf2ed");}
+                if h_len(cj_text(cj_get(cu_state,"account"),"email")){text("settings-account-email",text:cj_text(cj_get(cu_state,"account"),"email"),selectable:1,size:14,color:"#edf2ed");}
+                if h_len(cj_text(cj_get(cu_state,"account"),"plan")){text("settings-account-plan",text:m_cat("Plan · ",cj_text(cj_get(cu_state,"account"),"plan")),size:13,color:"#a4b2b5");}
+                if !h_len(cj_text(cj_get(cu_state,"account"),"email")) && !h_len(cj_text(cj_get(cu_state,"account"),"name")) && h_len(cj_text(cj_get(cu_state,"account"),"account_id")){text("settings-account-id",text:m_cat("Account · ",cj_text(cj_get(cu_state,"account"),"account_id")),selectable:1,size:13,color:"#a4b2b5");}
+            }
+            if cu_phone_needs_login(){
+                text("settings-account-status",text:cu_saved_login_title(cj_get(cu_state,"account")),size:15,font:"medium",color:"#ffce92");
+                text("settings-account-reason",text:cu_login_reason(cj_get(cu_state,"account")),size:14,color:"#c4cecf");
+            }else{
+                if cu_phone_login(){text("settings-account-status",text:"Connected with your Codex login",size:14,color:"#c5e3ae");}
+                else{text("settings-account-status",text:"Connect ChatGPT to send messages and generate images.",size:14,color:"#a4b2b5");}
+            }
+        }
+        }}
+        if !cu_account_login_running(){
+            button("settings-account-login",text:cu_settings_login_label(),action:"start_account_login",action_id:0,enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:44,padding_x:12,size:14,color:"#10151a",background:"#c5e3ae",radius:9);
+            button("settings-account-device",text:"Sign in with device code",action:"start_account_login",action_id:1,enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:40,padding_x:12,size:14,color:"#c5e3ae",background:"#191f25",radius:9);
+            button("settings-account-import",text:"Import an existing login file…",action:"import_auth",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:36,padding_x:12,size:12,color:"#a4b2b5");
+        }
+        text("settings-account-detail",text:cu_accounts_detail_text(),size:13,color:"#a4b2b5");
+        if !cu_desktop(){use cu_go_account();}
+        if cu_n("account_busy"){text("settings-account-busy",text:"Stop active replies and workers before adding or switching accounts.",size:13,color:"#c5e3ae");}
+    }
+}
+view mobile_accounts_screen(){
+    column("accounts",height:-1,background:"#10151a"){
+        use cu_header("accounts","Accounts","Back to conversation");
+        scroll("accounts-scroll",weight:1){
+            column("accounts-body",padding:20){
+                use cu_accounts_content();
+            }
+        }
     }
 }
 view desktop_settings_nav_item(key,section,label,id){
@@ -62,6 +188,7 @@ view desktop_settings_content(){
             column("settings-context-card",padding:18,gap:12,background:"#191f25",radius:12){
                 text("settings-context-title",text:"Conversation context",size:14,font:"medium",color:"#edf2ed");
                 text("settings-context-usage",text:cu_context(),size:14,color:"#a4b2b5");
+                use cu_idle_summary_setting();
                 text("settings-context-detail",text:"Summarize earlier messages to make room for new replies. Saved history and workspace files are kept.",size:13,color:"#a4b2b5");
                 button("settings-context-compact",text:"Compact this conversation",action:"compact",enabled:!cu_n("busy") && !cu_n("continuation"),min_height:42,padding_x:12,size:14,color:"#edf2ed",background:"#242d34",radius:9);
                 if cu_single_chat(){button("settings-history",text:"Chat history",description:"Search saved chats · Ctrl+K",action:"conversations",enabled:!cu_n("busy"),min_height:42,padding_x:12,size:14,color:"#c5e3ae");}
@@ -77,32 +204,7 @@ view desktop_settings_content(){
             text("settings-access-note",text:"Changes are saved automatically for this conversation. Denying access blocks future calls; it does not erase information already in the chat.",size:12,color:"#a4b2b5");
         }
         if h_equal(cu_settings_section(),"account"){
-            text("settings-account-title",text:"OpenAI accounts",size:24,font:"medium",color:"#edf2ed");
-            text("settings-account-scope",text:"The selected account is used for messages, image generation and workers. Adding a login keeps your current selection.",size:14,color:"#a4b2b5");
-            if cu_account_login_running(){use desktop_account_login();}
-            if j_count(cu_a("accounts")){
-                each entry in cu_items(cu_a("accounts")){use desktop_saved_account(entry);}
-            }else{
-            column("settings-account-card",padding:18,gap:12,background:"#191f25",radius:12){
-                text("settings-account-provider",text:"ChatGPT",size:16,font:"medium",color:"#edf2ed");
-                if cu_n("authenticated"){
-                    if h_len(cj_text(cj_get(cu_state,"account"),"name")){text("settings-account-name",text:cj_text(cj_get(cu_state,"account"),"name"),selectable:1,size:18,font:"medium",color:"#edf2ed");}
-                    if h_len(cj_text(cj_get(cu_state,"account"),"email")){text("settings-account-email",text:cj_text(cj_get(cu_state,"account"),"email"),selectable:1,size:14,color:"#edf2ed");}
-                    if h_len(cj_text(cj_get(cu_state,"account"),"plan")){text("settings-account-plan",text:m_cat("Plan · ",cj_text(cj_get(cu_state,"account"),"plan")),size:13,color:"#a4b2b5");}
-                    if !h_len(cj_text(cj_get(cu_state,"account"),"email")) && !h_len(cj_text(cj_get(cu_state,"account"),"name")) && h_len(cj_text(cj_get(cu_state,"account"),"account_id")){text("settings-account-id",text:m_cat("Account · ",cj_text(cj_get(cu_state,"account"),"account_id")),selectable:1,size:13,color:"#a4b2b5");}
-                }
-                if cu_n("authenticated"){text("settings-account-status",text:"Connected with your Codex login",size:14,color:"#c5e3ae");}
-                else{text("settings-account-status",text:"Connect ChatGPT to send messages and generate images.",size:14,color:"#a4b2b5");}
-            }
-            }
-            if !cu_account_login_running(){
-                if h_len(cj_text(cj_get(cu_state,"account_login"),"message")){text("settings-account-login-result",text:cj_text(cj_get(cu_state,"account_login"),"message"),size:14,color:cu_account_login_color());}
-                button("settings-account-login",text:cu_settings_login_label(),action:"start_account_login",action_id:0,enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:44,padding_x:12,size:14,color:"#10151a",background:"#c5e3ae",radius:9);
-                button("settings-account-device",text:"Sign in with device code",action:"start_account_login",action_id:1,enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:40,padding_x:12,size:14,color:"#c5e3ae",background:"#191f25",radius:9);
-                button("settings-account-import",text:"Import an existing login file…",action:"import_auth",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:36,padding_x:12,size:12,color:"#a4b2b5");
-            }
-            text("settings-account-detail",text:"Sign in securely through Codex using your browser or a one-time device code. Existing accounts stay selected until you choose Use account.",size:13,color:"#a4b2b5");
-            if cu_n("account_busy"){text("settings-account-busy",text:"Stop active replies and workers before adding or switching accounts.",size:13,color:"#c5e3ae");}
+            use cu_accounts_content();
         }
     }
 }

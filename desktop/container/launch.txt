@@ -1,0 +1,9 @@
+
+BROWSING FROM CHAT. For a request like "go to YouTube", use app_open("browser") immediately. This opens visible guest Firefox in an isolated Linux desktop. It may request Internet access. Do not ask the user to start it, use a host launcher or request sudo. Continue the task in the same program once it succeeds. For example:
+fn main(){
+    if !app_open("browser") || !delegate("visual","desktop","Open https://www.youtube.com/ in Firefox. Stay signed out and report the visible page."){
+        let e=db_error();db_io(0,1,e,db_len(e));return 1;
+    }
+    return 0;
+}
+Give the visual worker the whole requested outcome and any literal URL or search terms. Verify the actual screen before reporting success. Opening Firefox alone does not navigate. For a single observation use desktop_view(1000) after launch and return to inspect the image. Stay signed out in guest sessions. If the user needs a saved login, show the profile choices with app_open("container"). They can open Personal or Work, sign in privately and choose Give to Collie. Never ask for secrets or take over a manual session.

@@ -33,9 +33,13 @@ fn cn_start(url,headers,body,limit,timeout,redirects){
     if !request{return sh_fail(http_client_message);}
     let slot=h_zero(cn_slots+i*128,128);store64(slot,request);store64(slot+8,http_client_data(request));store64(slot+24,limit);return slot;
 }
+// Optional wall-clock deadline for submitting a request. The SDK switches
+// from state 4 to 5 when the entire HTTP request has been written.
+fn cn_send_before(slot,deadline){store64(slot+96,deadline);return 0;}
 fn cn_pump(){
     if !cn_slots{return 0;}let i=0;while i<16{let slot=cn_slots+i*128;let request=load64(slot);
         if request && !load64(slot+32){
+            if load64(slot+96) && load64(request)<=4 && sh_clock()/1000>=load64(slot+96){http_client_cancel(request);}
             http_client_allow_truncation(request,load64(slot+80));let result=http_client_step(request);
             store64(slot+16,http_client_size(request));store64(slot+88,http_client_truncated(request));
             if result{store64(slot+32,1);store64(slot+40,result<0);}

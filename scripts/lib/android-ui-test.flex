@@ -5,9 +5,23 @@ fn au_node_key(xml,key,label){return au_select(xml,key,label,0);}
 fn au_contains(key,label){let end=net_now()+20000;while net_now()<end{let node=au_select(at_xml(),key,label,1);if node{return node;}h_sleep(100);}h_die(h_cat("Missing actual shared-view item: ",label));return 0;}
 fn au_tap_contains(key,label){ut_tap(au_contains(key,label));h_sleep(400);return 0;}
 fn au_node(xml,label){let node=au_node_key(xml,"content-desc",label);if !node{node=au_node_key(xml,"text",label);}return node;}
-// Transcript controls repeat across turns. Explicitly target the last rendered
-// matching row when a scenario is inspecting its newest program/result.
-fn au_latest(xml,label){let offset=0;let found=0;while load8(xml+offset){let at=h_find(xml+offset,"<node ");if at<0{return found;}offset=offset+at;let end=h_find(xml+offset,">");h_assert(end>=0,"Malformed transcript control");let node=h_slice(xml+offset,end+1);if h_equal(ut_attr(node,"enabled"),"true")&&(h_equal(ut_attr(node,"content-desc"),label)||h_equal(ut_attr(node,"text"),label)){found=node;}offset=offset+end+1;}return found;}
+// Transcript controls repeat across turns. Select the requested end of the
+// visible transcript without relaxing the unique match for other controls.
+fn au_transcript(xml,label,last){
+    let offset=0;let found=0;
+    while load8(xml+offset){
+        let at=h_find(xml+offset,"<node ");if at<0{return found;}
+        offset=offset+at;let end=h_find(xml+offset,">");h_assert(end>=0,"Malformed transcript control");
+        let node=h_slice(xml+offset,end+1);
+        if h_equal(ut_attr(node,"enabled"),"true") && (h_equal(ut_attr(node,"content-desc"),label) || h_equal(ut_attr(node,"text"),label)){
+            if !last{return node;}found=node;
+        }
+        offset=offset+end+1;
+    }
+    return found;
+}
+fn au_latest(xml,label){return au_transcript(xml,label,1);}
+fn au_first(xml,label){return au_transcript(xml,label,0);}
 fn au_find(label){let end=net_now()+20000;while net_now()<end{let node=au_node(at_xml(),label);if node{return node;}h_sleep(100);}h_die(h_cat("Missing actual shared-view control: ",label));return 0;}
 fn au_tap(label){ut_tap(au_find(label));h_sleep(300);return 0;}
 fn au_value(label){let node=au_find(label);let text=ut_attr(node,"text");let hint=ut_attr(node,"hint");if !text||h_equal(text,hint){return "";}return ap_unescape(text);}

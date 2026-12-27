@@ -977,6 +977,19 @@ static long capacity(void *env, void *buffer) {
     const void *const *t = *(const void *const **)env;
     return ((long (*)(void *, void *))t[231])(env, buffer);
 }
+/* No VM entry, arena or callbacks here. The pure Flexscript pixel comparison
+ * runs on the capture thread while the VM waits for Android's reply. */
+extern long phone_touch_stale(long, long, long, long, long, long);
+__attribute__((visibility("default"))) int
+Java_org_flexscript_collie_AppShare_nativeTouchStale(void *env, void *clazz, void *before,
+        void *after, int x1, int y1, int x2, int y2) {
+    (void)clazz;
+    if (capacity(env, before) != 540 * 960 * 4 || capacity(env, after) != 540 * 960 * 4)
+        return 1;
+    void *a = address(env, before), *b = address(env, after);
+    if (!a || !b) return 1;
+    return (int)phone_touch_stale((long)a, (long)b, x1, y1, x2, y2);
+}
 __attribute__((visibility("default"))) long
 Java_org_flexscript_collie_MainActivity_nativeCall(void *env, void *clazz, long op, void *input,
                                                    long size, void *output_buffer, void *session) {

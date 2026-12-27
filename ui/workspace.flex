@@ -201,7 +201,7 @@ view desktop_workspace(){
     let width=cu_main_width();
     stack("workspace",height:-1){
         row("workspace-lanes",height:-1){
-            if term_open(){
+            if term_open() && !aw_attached(){
                 if width>=710{
                     use workspace_content(width-term_width()-1);
                     column("terminal-divider",width:1,height:-1,background:"#324149");

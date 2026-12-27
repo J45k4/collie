@@ -28,6 +28,7 @@ final class MiniAppManager {
 
     private final MainActivity host;
     private final Set<String> stockSources = Collections.synchronizedSet(new HashSet<>());
+    private volatile JSONArray menu = new JSONArray();
     final File appsRoot, sdkDir;
     private final Handler main = new Handler(Looper.getMainLooper());
     private String pendingId;
@@ -104,7 +105,6 @@ final class MiniAppManager {
             if (id != null) host.openChatDraft("Edit my mini-app '" + id + "': ");
         });
         bar.addView(askBtn);
-        container.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
         bodySlot = new FrameLayout(host);
         appRenderer = new UiRenderer(host, event -> dispatchApp("event", event));
@@ -139,6 +139,7 @@ final class MiniAppManager {
         bodySlot.addView(errorPanel, new FrameLayout.LayoutParams(-1, -1));
 
         container.addView(bodySlot, new LinearLayout.LayoutParams(-1, 0, 1f));
+        container.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         return container;
     }
 
@@ -178,7 +179,10 @@ final class MiniAppManager {
             runningInitialized = false;
             if (appRenderer != null) appRenderer.reset();
             if (errorPanel != null) errorPanel.setVisibility(View.GONE);
-            if (container != null) container.setVisibility(View.GONE);
+            if (container != null) {
+                container.setVisibility(View.GONE);
+                host.appWindows().unmount(container);
+            }
             host.refreshAppsGallery();
         });
     }
@@ -195,6 +199,12 @@ final class MiniAppManager {
     }
 
     private void launchCompiled(String id) throws Exception {
+        main.post(prepareCompiled(id,false));
+    }
+
+    // Load bytecode and private state off the UI thread. The active chat
+    // and foreground Activity are checked again before mounting the app.
+    private Runnable prepareCompiled(String id,boolean fromChat) throws Exception {
         File dir = appDir(id);
         JSONObject meta = readMeta(dir);
         File fui = new File(dir, "app.fui");
@@ -206,7 +216,7 @@ final class MiniAppManager {
         JSONObject saved = loadAppState(id);
         String title = meta.optString("title", id);
         String icon = meta.optString("icon", "◆");
-        main.post(() -> {
+        return () -> {
             stopTicker();
             runningId = id;
             runningTitle = title;
@@ -214,13 +224,14 @@ final class MiniAppManager {
             runningImageSize = bytes.length;
             runningState = saved;
             runningInitialized = false;
-            headerTitle.setText(icon + "  " + title);
             errorPanel.setVisibility(View.GONE);
             appRenderer.setVisibility(View.VISIBLE);
             appRenderer.reset();
             container.setVisibility(View.VISIBLE);
+            boolean mounted=host.appWindows().mount(container,"app",title,fromChat,this::closeApp);
+            headerTitle.setText(mounted ? "" : icon + "  " + title);
             dispatchApp("update", null);
-        });
+        };
     }
 
     private void dispatchApp(String action, JSONObject event) {
@@ -371,7 +382,32 @@ final class MiniAppManager {
             return Long.compare(b.optLong("updated_at", 0), a.optLong("updated_at", 0));
         });
         for (JSONObject row : rows) out.put(row);
+        menu = out;
         return out;
+    }
+
+    void addLaunchApps(JSONObject config, boolean streams) throws JSONException {
+        JSONArray entries = menu;
+        JSONObject names = new JSONObject(), custom = new JSONObject();
+        names.put("clock", "New alarm");
+        if (config.optBoolean("local_browser")) names.put("browser", "Collie Browser");
+        if (streams) names.put("streams", "Streams");
+        for (int i = 0; i < entries.length(); ++i) {
+            JSONObject row = entries.getJSONObject(i);
+            String id = row.optString("id");
+            if (!validId(id) || names.has(id) || "browser".equals(id)) continue;
+            String title = row.optString("title");
+            names.put(id, title.isEmpty() || title.length() > 80 ? id : title);
+            if (!stock(id)) custom.put(id, true);
+        }
+        config.put("launch_apps", names).put("launch_custom", custom);
+    }
+
+    Runnable prepareFromChat(String id, boolean custom) throws Exception {
+        if (!custom) return null;
+        if (stock(id)) throw new IOException("That app has changed.");
+        ensureBuilt(id, false);
+        return prepareCompiled(id,true);
     }
 
     /** Synchronous bridge for self_app_* guest operations. */

@@ -51,6 +51,16 @@ permissions. Missing dialogs, cameras and platform adapters return actionable
 errors. Camera capture happens only after selecting Camera; opening Collie does
 not open a camera or make a model request.
 
+The same executable runs [Collie Web](../web/README.md). Build with the
+libmicrohttpd development headers to include HTTP support. Run `collie serve`
+to keep the host online, then `collie` to attach the window and `collie pair`
+to add a browser. Either frontend can start first. They connect through a
+private Linux socket under the data directory. One host holds the storage
+lock and runs the model and VM. The web server works without a display and
+closing the desktop leaves chat tasks running while the server is online.
+Closing the window releases its screen share, terminals and local approval
+channel. An attached browser cannot enter an administrator password.
+
 By default the app reads the existing `$CODEX_HOME/auth.json` (or
 `~/.codex/auth.json`) and stores its own conversations under
 `$XDG_DATA_HOME/collie` (or `~/.local/share/collie`). Connect ChatGPT can import a
@@ -59,11 +69,25 @@ credentials are never passed to guest HTTPS or hardware operations. Model TLS
 uses the shared provider's exact endpoint and headers, rejects redirects, and
 feeds all stream events back through the shared provider validator.
 
+Chat uses a [Codex WebSocket](../docs/codex-latency.md) by default. Each
+task reuses its connection for tool follow-ups. When an upgrade is blocked
+before the first request, that task can continue with HTTPS streaming.
+Set `COLLIE_TRACE_TRANSPORT=1` to print connection opens, reuse and HTTPS
+fallback on the service's standard error. These diagnostics omit account
+details, request bodies and response content.
+
 ```sh
 build/collie-desktop/collie --data /path/to/private/collie --auth /path/to/auth.json
 ```
 
-The default view shows the main conversation. **Reply in thread** opens the
+Opening a desktop window starts a fresh chat in the current project. An
+already empty chat is reused. Active work or a pending approval stays visible.
+Choose **New chat** in the header or press **Ctrl+N** to start a conversation
+without closing the window. Run `collie --resume` to open the current chat.
+The web app follows the desktop's selected chat. Refreshing a web page
+doesn't start a new one.
+
+**Reply in thread** opens the
 selected message and its replies on the right, or full screen in a narrow pane.
 Use **Threads** to find recent replies. Escape or **×** returns to the main chat
 and restores its draft.
@@ -120,10 +144,30 @@ See the [Flexscript timing syntax](../guest/README.md#script-timing-on-linux).
 
 ## Apps and clocks
 
-Open **Apps** in the main chat to find **Alarms & Timers**, **Focus Timer**,
-**Quick Notes** and **Tally Counters**. Apps open to the right of the chat
-or fill the conversation area in a narrow window. Closing an app returns to
-your draft. Notes, counters and clocks are local to the desktop data folder.
+Ask **Show Quick Notes** or **Open Focus Timer** in the main chat. Collie
+can open any available **Apps** entry. Opening **Streams** or **Android**
+shows the controls and leaves playback or sharing up to you. Opening a
+panel does not send its contents to the model.
+
+An app requested in the main chat opens directly below your message.
+**Detach** floats it inside Collie. Drag its title to move it or drag the
+bottom-right grip to resize it. **Dock** or **Dock here** returns it to
+that message. Use **Expand** for the full conversation area. The app keeps
+running while you move it, including a guest desktop, a shell or a live feed.
+Window positions and live views are temporary and stay out of chat history.
+
+The **Apps** menu works without a model connection. It opens a panel beside
+the chat or fills the conversation area in a narrow window. Choose **In chat**
+to place it at the latest message. Closing an app returns to your draft.
+Notes, counters and clocks are local to the desktop data folder.
+
+For installed programs, try **Open Blender on this computer**. **Open Linux
+apps** covers launching a program or opening Collie’s Terminal. When asked,
+check the requested name. Collie uses visible desktop menu entries and can
+suggest matching names or ask you to choose between duplicate names.
+It passes no additional arguments. The program opens as your Linux user
+and may already be signed in. Launching gives Collie no access to the
+program’s screen or keyboard. You can change the grant in Permissions.
 
 Send a complete English request in the main chat to start a clock immediately.
 For example, try **Set a timer for five minutes and ten seconds**, **Wake me
@@ -174,22 +218,66 @@ saved program never repeats an unresolved administrator command automatically.
 
 ## Container desktop
 
-In the Linux main chat, open **Apps → Container desktop → Start desktop**.
-Then send a message such as “Open Firefox in this container and play Noisestorm’s
-Crab Rave on YouTube. Stay signed out and decline optional cookies.” The button
-**Draft a YouTube request** puts an editable example in an empty composer.
+Ask **Go to YouTube** in the main chat. With the local image installed,
+Collie can open guest Firefox in a visible panel and continue the task.
+Allow **Internet access** when prompted. New guests start signed out.
+Use **Take control** to interrupt Collie or **Stop** to end the session,
+including while Firefox is opening. A second request can use the active
+desktop. Collie cannot replace a phone share or a desktop under your control.
+
+For a saved login, ask **Show Firefox profiles** or open **Apps → Container desktop**.
+
+- **Personal** and **Work** each have a separate Firefox profile. Choose one
+  and click **Open Personal** or **Open Work**. Firefox opens under your
+  control. Click in the preview to sign in and complete verification. The
+  model cannot request screenshots or send input during manual control.
+  Firefox saves persistent cookies and site data automatically. If a site
+  offers **Stay signed in**, use it to request a longer session.
+- **Start guest desktop** opens a fresh desktop with Collie in control.
+  Closing it discards all browser data. **Draft a YouTube request** puts
+  an editable example in an empty composer.
+
+Close sensitive tabs before choosing **Give to Collie**. This grants access
+to the whole running desktop, including sites signed in with that profile.
+Send a new message with your task. If a site asks you to sign in again,
+choose **Take control** first. Never send a password or login code in chat.
+
+For a multi-step goal, Astra can [delegate the desktop](../docs/delegation.md)
+to Terra. Allow **Model tools and workers** when prompted. Terra picks one
+action per screenshot and Astra checks the returned view. The current task
+and step appear in the same chat.
 
 - **Sound** plays the container’s own audio. Playback starts muted.
 - **Take control** cancels the current turn and blocks model input and screenshots.
   Click the preview to use your mouse and keyboard. Typing supports printable
   ASCII, common shortcuts and navigation keys. There is no host clipboard bridge.
 - **Give to Collie** returns control. Send a new message to continue.
-- **Stop**, closing the panel, leaving the chat or quitting Collie deletes the
-  container. Each session lasts up to one hour. Screenshots requested by the
-  model are sent with the next turn and remain in chat history. Avoid sensitive data.
+- **Stop**, closing the panel, leaving the chat or quitting Collie ends
+  access and removes the container. Each session lasts up to one hour.
+  Terra receives intermediate screenshots. The final view and direct
+  chat screenshots stay in history.
 
-Each start creates a rootless Podman container with its own X11 display, Firefox
-profile and virtual audio output. There is no host display socket, home directory
+### What stays on this computer
+
+The saved profiles belong to the local Collie data folder. Chats using the
+same folder can reuse a profile when you explicitly open and share it again.
+Firefox keeps its history, cookies, site storage and settings. Sites can
+expire sessions or require verification. Collie disables Firefox password
+saving and form autofill in these profiles. Files elsewhere in the container,
+including ordinary downloads, disappear with the desktop.
+
+After stopping, select a profile and choose **Clear Personal data…** or
+**Clear Work data…**, then **Clear data**. This removes that local profile.
+Chat history, the other profile and your regular browser are unaffected.
+
+The directories `browser-profiles/personal` and `browser-profiles/work` under
+Collie's data folder are owner-only (0700). Only the chosen profile is
+mounted into Firefox's container. Do not share that folder as a project.
+Treat it and its backups as sensitive. Collie adds no encryption or
+cross-device synchronization to these Firefox files.
+
+Each start creates a rootless Podman container with its own X11 display and
+virtual audio output. There is no host display socket, host home directory
 mount or published control port. The browser has network access through pasta.
 The model uses [Flexscript desktop controls](../guest/README.md#container-desktop-on-linux).
 The Linux host requires Podman with crun and pasta, plus `pacat` for sound.
@@ -202,14 +290,90 @@ podman build -t localhost/collie-youtube-demo:2 -f examples/linux-desktop/Contai
 ```
 
 For an offline check with a temporary chat, run
-`build/tools/test-collie-container --audio`. It uses a local Firefox page
+`build/tools/test-collie-container --audio`. Use `--auto-only` for the
+chat launch, cancellation, reuse and visual handoff checks. It uses a local Firefox page
 and a second isolated audio sink. No account or physical audio device is needed.
+Use `--profiles-only` for the offline sign-in, restart, handoff, isolation
+and clear-data checks. These use a temporary data folder and a loopback
+site running inside the test container.
+
+## Control an Android app
+
+Install Collie on an Android 14+ emulator or device. Use a trusted computer
+with a running local Android debugging server and an authorized device.
+Choose exactly one serial from `adb devices`. For example, start the Linux
+desktop with the emulator on the standard local server using
+
+```sh
+build/collie-desktop/collie --android-device emulator-5554
+```
+
+For a separate local server, add `--android-adb-port PORT` (default 5037).
+For launcher use, save both fields in `android-device.json` in Collie's data
+directory, normally `~/.local/share/collie` or the directory given to `--data`.
+Use an owner-only file and restart Collie. Command-line selection takes precedence.
+
+```json
+{"serial":"emulator-5554","port":5037}
+```
+
+In [Collie on Android](../android/README.md#share-an-app-with-collie-desktop)
+choose a scope and confirm. Within two minutes open **Apps → Android** in the
+main desktop chat and select the matching connection.
+
+| Android | Desktop | Example request |
+| --- | --- | --- |
+| **⋮ → Share an app** → Clock | **Connect app** | “Start the stopwatch, pause it after a moment and read the time.” |
+| **⋮ → Share device** | **Connect device** | “Open Clock, switch to Chrome, go to news.ycombinator.com and scroll down a bit.” |
+
+A device share starts on Home. It exposes the whole display, including
+notifications, the keyboard and Recents. Keep private information off screen.
+A single-app share is limited to one app and ends on switching apps. Changing
+the scope requires a new confirmation. **Connect device** supports visual
+delegation with taps and swipes. **Connect app** uses the existing
+[single-app controls](../guest/README.md#shared-android-app-on-linux).
+
+Choose **Take control** to cancel the current turn. Click in the preview,
+use the wheel to scroll or type into a focused field. Typing appends text
+and Backspace removes the last character. In device mode you can also drag
+to swipe and use the Android navigation buttons under the preview.
+**Give to Collie** allows another chat request. **Stop** on either device ends sharing.
+
+The packaged `phone-device` helper talks to the selected Collie sharing socket
+through ADB. It does not publish a network port. Trust every computer authorized
+for Android debugging while the picker is waiting. The first accepted connection
+uses the session. The live preview updates roughly twice a second. Screenshots
+requested for a model decision go to the provider. Anything
+left visible after manual control may appear in a later view.
+
+After an action Collie can choose how long to wait for the next screen.
+The helper can return a changed screen early and checks for moved targets
+before gestures. If a target has changed, Collie needs a new view to try
+again. [Android timing tests](../docs/android-adaptive-waits.md) cover
+the behavior and the limits of these checks.
+
+Leaving the chat, closing the panel, locking Android or losing the connection
+ends sharing. Protected screens, password fields and some system dialogs can
+also disconnect it. Sessions expire after 15 minutes. Only one Android share
+or Linux container can be active at a time. Android audio is unavailable.
+
+Run `build/tools/test-collie-phone --out build/collie-desktop` for offline checks.
+For a real integration test, share Google Clock on a dedicated English-language
+test emulator with the stopwatch stopped. Add `--serial emulator-5554` and,
+if needed, `--port 5037`. This test operates the stopwatch. Share Clock again
+and add `--interrupt` to check takeover during a program. That test types a
+city search without adding a clock. Add `--captures DIRECTORY` to inspect the result.
+To test device scope, choose **Share device** on that emulator and run with
+`--serial emulator-5554 --device`. This opens Clock, returns to Home, opens
+Recents, takes manual control and uses the Home button. Add `--stale` to
+check that a tap based on Home is refused after Clock opens. No website
+is required.
 
 ## Live streams
 
 The optional `collie-stream` worker publishes or receives WebRTC video and audio.
 [Set up Streams](../docs/streams.md) to watch a window, monitor, webcam or RTSP
-camera in the chat's side panel. Capture starts only for subscribed tracks.
+camera in Collie. Capture starts only for subscribed tracks.
 The worker uses a bounded anonymous frame buffer. Playback alone sends no media
 to the model. **Attach 5s** saves an explicit sample in the current workspace
 and puts it in the composer. Open it to review the sampled frames or listen
@@ -371,6 +535,11 @@ lets you compact the conversation. Login import leaves the Account section open.
 to the conversation with its draft intact. The sidebar footer contains Workers
 and the settings gear.
 
+**Settings → Model & context → Automatic summaries** controls whether
+Collie asks ChatGPT to [summarize an idle conversation](../README.md#automatic-chat-summaries).
+The shared host handles this even when the window is closed if the web
+service stays running.
+
 If ChatGPT rejects a login, choose **Sign in again** in the notice or under
 the failed message. Finish sign-in in your browser. Refreshing the selected
 account returns you to the same chat or thread and preserves your draft.
@@ -494,7 +663,8 @@ or the current personal conversation's `files` folder, stored under
 `~/.local/share/collie/sessions/SESSION/files`). Merely displaying a message never
 opens a link. Raw HTML is displayed as text. Pipe tables are bounded to 16 columns and 256
 rows per table.
-All conversations, threads, and workers use **GPT-6.3 Astra · Persistent**.
+All conversations, threads and general workers use **GPT-6.3 Astra · Persistent**.
+Visual and supplied-text specialists use **GPT-6.1 Terra**.
 Older saved model choices are ignored. Press Ctrl+, to see the model and
 manage context in Settings. Stop ends the current run.
 
@@ -621,6 +791,7 @@ build/tools/test-collie-imagegen --out build/collie-desktop
 build/tools/test-collie-core --desktop --out build/collie-desktop
 build/tools/test-collie-signals --desktop --out build/collie-desktop
 build/tools/test-collie-workers --desktop --out build/collie-desktop
+build/tools/test-collie-delegation --desktop --out build/collie-desktop
 build/tools/test-collie-lazy-permissions --desktop --out build/collie-desktop
 build/tools/test-collie-recall --desktop --out build/collie-desktop
 build/tools/test-collie-thinking --desktop --out build/collie-desktop
@@ -700,7 +871,7 @@ queue byte counts and service command timings on stderr, without message text.
 ### Idle service memory
 
 The desktop service keeps the shared field list in its chat state and skips
-idle chats unless a scheduler update is pending. Every 32 polls it checks
+idle chats unless a scheduler update or an automatic summary is due. Every 32 polls it checks
 arena growth, even if the UI has sent no commands. More than 8 MiB of growth
 since the last compaction triggers another compaction.
 

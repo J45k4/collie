@@ -11,6 +11,55 @@ global cu_entries_matches=0;
 fn cu_s(key){return cj_text(cu_state,key);}
 fn cu_n(key){return cj_int(cu_state,key);}
 fn cu_desktop(){return h_equal(cu_s("platform"),"linux");}
+// Selection identifies the saved account. Expiry and refresh capability
+// determine whether the user actually needs to sign in again.
+fn cu_login_expired(entry){
+    let expiry=cj_int(entry,"expires_at");
+    return !cu_desktop() && expiry>0 && expiry<=cu_n("now_ms")/1000;
+}
+fn cu_needs_signin(entry,active){
+    if cu_desktop(){return 0;}
+    let login=cj_get(cu_state,"account_login");
+    if active && h_equal(cj_text(login,"status"),"rejected") && !cj_int(login,"can_refresh"){return 1;}
+    return cu_login_expired(entry) && !cj_int(entry,"can_refresh");
+}
+fn cu_link(){return cj_get(cu_state,"desktop_link");}
+fn cu_link_active(){return !cu_desktop() && cj_int(cu_link(),"enabled");}
+fn cu_desktop_route(){return cu_link_active() && !h_equal(cj_text(cu_link(),"state"),"offline");}
+fn cu_using_go(){
+    if cu_desktop_route(){return h_equal(cj_text(cu_link(),"provider"),"opencode_go");}
+    return cu_n("opencode_active");
+}
+fn cu_phone_login(){
+    if cj_get(cu_state,"phone_login"){return cu_n("phone_login");}
+    return cu_n("authenticated");
+}
+fn cu_phone_needs_login(){
+    return !cu_desktop() && !cu_n("opencode_active") && cu_phone_login() && cu_needs_signin(cj_get(cu_state,"account"),1);
+}
+fn cu_login_blocked(){return !cu_desktop_route() && cu_phone_needs_login();}
+fn cu_login_reason(entry){
+    if cj_int(entry,"imported"){return "Collie can’t renew this imported login automatically. Sign in again on this phone.";}
+    return "Collie can’t renew this login automatically. Sign in again to continue.";
+}
+fn cu_login_wake(wake){
+    if cu_desktop(){
+        let left=cu_n("phone_until")-cu_n("now_ms");
+        if left>0 && (!wake || left<wake){return left;}
+        return wake;
+    }
+    if !cu_n("now_ms"){return wake;}
+    let active_delay=cj_int(cj_get(cu_state,"account"),"expires_at")*1000-cu_n("now_ms");
+    if active_delay>0 && (!wake || active_delay<wake){wake=active_delay;}
+    if !h_equal(cu_s("page"),"accounts"){return wake;}
+    let accounts=cu_a("accounts");let i=0;
+    while i<j_count(accounts){
+        let delay=cj_int(j_at(accounts,i),"expires_at")*1000-cu_n("now_ms");
+        if delay>0 && (!wake || delay<wake){wake=delay;}
+        i=i+1;
+    }
+    return wake;
+}
 // The desktop host can still route independent projects and workers. A normal
 // window presents a single conversation, including inside the workspace.
 fn cu_single_chat(){return !cu_desktop() || !cu_n("chat_tabs");}
@@ -129,7 +178,12 @@ fn cu_active(){let rows=cu_a("workers");let i=0;let n=0;while i<j_count(rows){le
 fn cu_terminal(status){return h_equal(status,"done") || h_equal(status,"failed") || h_equal(status,"cancelled") || h_equal(status,"paused");}
 fn cu_worker(){let rows=cu_a("workers");let i=0;while i<j_count(rows){let row=j_at(rows,i);if j_value(j_at(row,0))==cu_n("worker"){return j_at(row,1);}i=i+1;}return 0;}
 fn cu_worker_rows(){let rows=cu_a("workers");let out=ui_items();let phase=0;while phase<2{let i=j_count(rows);while i>0{i=i-1;let row=j_at(rows,i);let v=j_at(row,1);let status=j_value(j_at(v,2));let first=!cu_terminal(status) || h_equal(status,"paused");if first==(phase==0){ui_item_add(out,row);}}phase=phase+1;}return out;}
-fn cu_worker_preview(v){let text=j_value(j_at(v,4));if !h_len(text){text=j_value(j_at(v,3));}if !h_len(text){text=j_value(j_at(v,1));}return cu_clip(text,180);}
+fn cu_worker_preview(v){
+    let text=j_value(j_at(v,4));
+    if !h_len(text) && !(j_count(v)>6 && h_starts(j_value(j_at(v,6)),"@delegate/")){text=j_value(j_at(v,3));}
+    if !h_len(text){text=j_value(j_at(v,1));}
+    return cu_clip(text,180);
+}
 fn cu_filter_sessions(){
     let rows=cu_a("sessions");let out=ui_items();let query=h_trim(cu_s("query"));let skip=cu_n("session_offset");let matches=0;let all=0;let i=0;
     while i<j_count(rows){let row=j_at(rows,i);if !cu_desktop() || h_equal(cj_text(row,"project_id"),cu_s("project_id")){all=all+1;if !h_len(query) || cu_has(m_cat(cj_text(row,"title"),cj_text(row,"preview")),query){if matches>=skip && load64(out)<50{ui_item_add(out,row);}matches=matches+1;}}i=i+1;}

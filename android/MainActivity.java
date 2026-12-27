@@ -10,13 +10,13 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.widget.*;
 import java.io.*;
-import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import javax.net.ssl.HttpsURLConnection;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import org.json.*;
 
 /**
@@ -70,9 +70,9 @@ public class MainActivity extends Activity {
     private static final ByteBuffer NATIVE_OUTPUT = ByteBuffer.allocateDirect(LIMIT);
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean stopped, busy, destroyed;
-    private volatile HttpsURLConnection connection;
     private volatile Thread nativeThread, turnThread;
     private CollieUi ui;
+    AppWindowHost appWindows() { return ui.windows; }
     StreamPlayback streams;
     JSONObject streamCall(JSONObject request) throws Exception {
         return stockUiCall(request.put("action",request.has("sdp") ? "stream_offer" : "stream_pairing"));
@@ -98,12 +98,31 @@ public class MainActivity extends Activity {
     private int trialSecondsLeft;
     private WorkerManager workers;
     private String lastWorkers = "";
+    private boolean lastWorkersActive;
+    private AccountStore accounts;
+    private ModelAccounts modelAccounts;
+    private DesktopAccounts desktopAccounts;
+    private boolean changingDesktop;
+    ModelClient modelClient;
+    private boolean savingGoKey;
+    private OpenAiLogin openAiLogin;
     private ApprovalWatcher approvalWatcher;
     private PhoneControlBar phoneControls;
+    LocalBrowser browser;
     private android.window.OnBackInvokedCallback uiBack;
     private JSONObject pendingExecution;
     private JSONObject harness = new JSONObject();
-    private PlatformTask activeTask;
+    private volatile PlatformTask activeTask;
+    private final android.os.Handler summaryTimer = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable summaryWake = this::startIdleSummary;
+    // Serialize local commits with cancellation and workspace switches. Never
+    // hold this lock while calling the engine or waiting for the network.
+    private final Object summaryGuard = new Object();
+    private volatile PlatformTask summaryTask;
+    PhonePixels phoneTurn(File workspace) {
+        PlatformTask task=activeTask;
+        return task!=null && task.root.equals(workspace) && ownsPermissionRequest(workspace) ? task.phone : null;
+    }
     final HardwareConsent hardwareConsent = new HardwareConsent(this);
     volatile boolean hardwareVisible,hardwareResumed;
     final PermissionPrompts permissionPrompts = new PermissionPrompts(this);
@@ -157,8 +176,14 @@ public class MainActivity extends Activity {
         }
 
         JSONObject result = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
-        if (result.has("error"))
+        if (result.has("error")) {
+            if (op == 8 && "stream".equals(request.optString("action"))) {
+                if (result.optBoolean("key_rejected")) throw new ModelClient.Rejected(403);
+                if (result.optBoolean("usage_limit"))
+                    throw new ModelAccounts.Limit(result.getString("error"), result.optLong("resets_at"));
+            }
             throw new IOException(result.getString("error"));
+        }
         return result;
     }
     JSONObject uiVmCall(ByteBuffer image, int imageSize, int op, JSONObject request) throws Exception {
@@ -195,11 +220,76 @@ public class MainActivity extends Activity {
         }
         return stockUiCall(request);
     }
+    private JSONObject providerConfig() throws JSONException {
+        JSONObject config = new JSONObject().put("has_local_utc_offset", true)
+            .put("local_utc_offset", java.time.OffsetDateTime.now().getOffset().getTotalSeconds());
+        if (modelAccounts != null && (desktopAccounts == null ? modelAccounts.usingGo()
+                : desktopAccounts.usingGo(modelAccounts.usingGo()))) config.put("provider", ModelAccounts.GO);
+        return config;
+    }
     JSONObject workerConfig(File workspace, long id) throws JSONException {
-        return new JSONObject()
+        JSONObject config = providerConfig()
             .put("permissions", new JSONObject(permissions.toString()))
             .put("agent_id", id)
+            .put("local_phone", id==0 && android.os.Build.VERSION.SDK_INT>=34)
             .put("workspace_file", new File(workspace, "agent.flexdb").getAbsolutePath());
+        PlatformTask owner=activeTask;
+        if (owner!=null && !owner.cancelled && !owner.closed &&
+                workspace.equals(owner.root) && ownsPermissionRequest(workspace)) {
+            config.put("delegation_turn",owner.turn);
+            BrowserGrant grant=owner.browserGrant;
+            boolean shared=grant!=null && grant.active();
+            if (id == 0 && miniApps != null && !selfUi.usingCustomUi()) {
+                boolean available=browser!=null && !browser.manual() && !owner.phone.requested() &&
+                    (!owner.browserAttempted || shared);
+                config.put("local_browser",available);
+                miniApps.addLaunchApps(config, streams != null);
+            }
+            if (owner.browserAttempted || (browser!=null && browser.manual())) {
+                config.put("local_phone",false);
+                if (shared) config.put("delegation_target","browser").put("browser_control",true);
+            } else if (owner.phone.available()) config.put("delegation_target","this_phone");
+            else if (id==0 && owner.phone.requested()) config.put("phone_control_error",owner.phone.endReason());
+        }
+        return config;
+    }
+    void openAppFromChat(PlatformTask task, JSONObject signal) throws Exception {
+        String id = signal.getString("app_id");
+        if (task.id != 0 || task != delegationOwner(task.root, signal.getString("turn")))
+            throw new IOException("Only the active chat can open apps.");
+        boolean local = "browser".equals(id);
+        if (local && signal.optBoolean("custom")) throw new IOException("Invalid browser launch.");
+        if (local && task.browserGrant!=null && task.browserGrant.active()) return;
+        Runnable prepared = local ? null : miniApps.prepareFromChat(id, signal.optBoolean("custom"));
+        FutureTask<Boolean> launch = new FutureTask<>(() -> {
+            if (activeTask != task || task.cancelled || task.closed || !ownsPermissionRequest(task.root)
+                || !hardwareResumed || !hasWindowFocus() || selfUi.usingCustomUi() || miniApps.isRunning() || browser.visible())
+                return false;
+            return ui.openFromChat(id, prepared);
+        });
+        runOnUiThread(launch);
+        try {
+            if (!launch.get(8, TimeUnit.SECONDS))
+                throw new IOException("Keep the main Collie chat visible to open this app.");
+        } finally {
+            launch.cancel(false);
+        }
+        if (local) browser.request(task);
+    }
+    void cancelBrowserTurn(PlatformTask task) {
+        if (activeTask==task && !task.cancelled) cancel();
+    }
+    void cancelBrowserWorker(File root,String turn,long id) {
+        PlatformTask task=activeTask;
+        if (task!=null && task.root.equals(root) && task.browserGrant!=null)
+            task.browserGrant.cancelDelegate(turn,id);
+    }
+    PlatformTask delegationOwner(File workspace,String turn) throws Exception {
+        PlatformTask owner=activeTask;
+        if (owner==null || !workspace.equals(owner.root) || !owner.turn.equals(turn) || !ownsPermissionRequest(workspace))
+            throw new IOException("The original conversation turn has ended.");
+        owner.check();
+        return owner;
     }
     private JSONObject loadPermissions(Object saved) throws Exception {
         JSONObject result = engine(8, new JSONObject()
@@ -215,6 +305,8 @@ public class MainActivity extends Activity {
         if (!destroyed) ui.update(CollieUi.object("permission_request",request));
     }
     void savePermission(String key,Object value) throws Exception {
+        cancelIdleSummary();
+        harness.remove("idle_summary");
         JSONObject previous=permissions;
         try {
             // A running program holds ENGINE, possibly while waiting for the
@@ -233,19 +325,59 @@ public class MainActivity extends Activity {
             if(revoked.length()>0 && nativeThread!=null) {
                 nativeCancel();VmInternet.cancel();VmHardware.cancel();
             }
-            for(int i=0;i<revoked.length();i++) VmHardware.revoke(session,revoked.getString(i));
+            for(int i=0;i<revoked.length();i++) {
+                String name=revoked.getString(i);
+                PhonePixels phone=phoneTurn(session);
+                if(phone!=null && (name.equals("accessibility") || name.equals("screen_capture"))) phone.end();
+                if (browser!=null && (name.equals("workers") || name.equals("internet"))) browser.permissionChanged();
+                VmHardware.revoke(session,name);
+            }
             updateUiFacts();if(key.equals("permission_profile") || key.equals("approval_reviewer")) permissionPrompts.changed();
             if(backgroundCleanupFailed) ui.notice("NFC access is disabled. Android could not finish removing the background card.");
         } catch(Exception error) { permissions=previous;updateUiFacts();throw error; }
     }
+    boolean accountBusy() {
+        return busy || savingGoKey || changingDesktop || (workers != null && workers.hasActive());
+    }
     boolean hasAuthentication() {
-        return new File(getFilesDir(), "credentials/auth.json").isFile();
+        return hasPhoneLogin() || (desktopAccounts != null && desktopAccounts.enabled());
+    }
+    private boolean hasPhoneLogin() {
+        return accounts != null && (accounts.hasAuthentication() || modelAccounts.usingGo());
+    }
+    // Keep recovery attached to the saved transcript. A new rejection appends a
+    // new card and must never inherit permission to retry the previous one.
+    private void saveLoginRecovery(boolean restored) throws JSONException {
+        int through = restored ? cards.length() : 0;
+        if (through == harness.optInt("login_restored_through")) return;
+        harness.put("login_restored_through", through);
+        final File owner = session;
+        final JSONObject conversation = harness;
+        worker.execute(() -> {
+            if (destroyed || session != owner || harness != conversation) return;
+            try { save(); }
+            catch (Exception error) { showNotice("Couldn’t save the sign-in status for this conversation."); }
+        });
+    }
+
+    private void publishAccount(boolean loginUpdated) throws JSONException {
+        JSONObject facts = modelAccounts.facts(new JSONObject())
+                .put("desktop_link", desktopAccounts.facts()).put("phone_login", hasPhoneLogin())
+            .put("authenticated", hasAuthentication())
+            .put("account", accounts.activeDetails())
+            .put("accounts", accounts.displayList())
+            .put("account_busy", accountBusy())
+            .put("account_login", openAiLogin.currentState())
+            .put("login_updated", loginUpdated)
+            .put("login_restored_through", harness.optInt("login_restored_through"));
+        ui.update(facts);
     }
     private static final java.time.format.DateTimeFormatter MESSAGE_TIME =
         java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT);
     private JSONObject config() throws JSONException {
-        return new JSONObject()
+        return providerConfig()
             .put("agent_id", 0)
+            .put("local_phone", android.os.Build.VERSION.SDK_INT>=34)
             .put("local_stamp", java.time.LocalDateTime.now().format(MESSAGE_TIME))
             .put("permissions", new JSONObject(permissions.toString()))
             .put("workspace_file", new File(session, "agent.flexdb").getAbsolutePath());
@@ -263,6 +395,43 @@ public class MainActivity extends Activity {
             nativeBegin();
             VmInternet.begin();
         }
+        accounts = new AccountStore(this);
+        modelAccounts = new ModelAccounts(accounts,
+            new PairingFile(this, "collie.model.opencode.go.v1", "opencode-go"));
+        openAiLogin = new OpenAiLogin(accounts, new OpenAiLogin.Host() {
+            @Override public JSONObject validateAuth(JSONObject auth) throws Exception {
+                return MainActivity.this.validateAuth(auth);
+            }
+            @Override public okhttp3.OkHttpClient httpClient(int timeoutMs) {
+                return authHttpClient(timeoutMs);
+            }
+            @Override public boolean openUrl(String url) {
+                return openAuthUrl(url, true);
+            }
+            @Override public void bringToForeground() {
+                MainActivity.this.bringToForeground();
+            }
+            @Override public void onStateChanged(JSONObject loginView, boolean loginUpdated, boolean restored) {
+                runOnUiThread(() -> {
+                    if (destroyed || ui == null || !loginView.toString().equals(openAiLogin.currentState().toString())) return;
+                    try {
+                        if (loginUpdated) {
+                            AccountStore.Entry entry = accounts.activeEntry();
+                            modelAccounts.changed(entry == null ? null : entry.id);
+                        }
+                        if (!busy && (restored || "rejected".equals(loginView.optString("status"))))
+                            saveLoginRecovery(restored);
+                        publishAccount(loginUpdated);
+                    } catch (JSONException error) {
+                        throw new IllegalArgumentException(error);
+                    }
+                });
+            }
+        });
+        desktopAccounts = new DesktopAccounts(
+            new PairingFile(this, "collie.desktop.models.v1", "desktop-models"),
+            new okhttp3.OkHttpClient(), () -> providerChanged(null));
+        modelClient = new ModelClient(this, modelAccounts, openAiLogin, new ModelClient.Wire(), desktopAccounts);
         selfUi = new SelfUiManager(this, () -> runOnUiThread(this::onSelfUiRuntimeChanged));
         SELF_UI = selfUi;
         boolean forceSafe = getIntent() != null && getIntent().getBooleanExtra("safe_mode", false);
@@ -295,6 +464,7 @@ public class MainActivity extends Activity {
         FrameLayout stage = new FrameLayout(this);
         stage.addView(ui.page, new FrameLayout.LayoutParams(-1, -1));
         stage.addView(miniApps.buildHostView(), new FrameLayout.LayoutParams(-1, -1));
+        browser = new LocalBrowser(this, shell, stage);
         shell.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1f));
         navigation.addView(shell, new FrameLayout.LayoutParams(-1,-1));
         setContentView(navigation);
@@ -314,7 +484,7 @@ public class MainActivity extends Activity {
         try{modelRoute=new HardwareNetwork.ModelRoute(this,modelNetwork);}catch(Exception error){modelNetwork="default";try{modelRoute=new HardwareNetwork.ModelRoute(this,modelNetwork);}catch(Exception ignored){}}
         try {
             String id=getPreferences(0).getString("session",null);
-            if (id==null) newSession(); else loadSession(id);
+            if (id==null) newSession(); else loadSession(id, state==null && launcherOpen(getIntent()));
         } catch(Exception error) { newSession(); showError("Previous session could not be loaded: "+safe(error)); }
         try { ui.update(CollieUi.object("focus_timer", miniApps.stockData("pomodoro"))); }
         catch (Exception ignored) { /* Customized timers run inside the mini-app host. */ }
@@ -324,7 +494,7 @@ public class MainActivity extends Activity {
             catch(JSONException ignored) {}
         }
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            uiBack = () -> { if (miniApps != null && miniApps.isRunning()) miniApps.back(); else ui.back(); };
+            uiBack = () -> { if (ui.windows.back() || browser.back()) return; if (miniApps != null && miniApps.isRunning()) miniApps.back(); else ui.back(); };
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,uiBack);
         }
         HardwareWifi.recoverAsync(this);
@@ -333,18 +503,21 @@ public class MainActivity extends Activity {
         permissionRationale(getIntent());
     }
     @Override
-    public boolean dispatchTouchEvent(android.view.MotionEvent event){HardwareInput.motion(this,event,1);return super.dispatchTouchEvent(event);}
+    public boolean dispatchTouchEvent(android.view.MotionEvent event){if (browser==null || !browser.busy()) HardwareInput.motion(this,event,1);return super.dispatchTouchEvent(event);}
     @Override
-    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event){HardwareInput.motion(this,event,4);return super.dispatchGenericMotionEvent(event);}
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event){if (browser==null || !browser.busy()) HardwareInput.motion(this,event,4);return super.dispatchGenericMotionEvent(event);}
     @Override
-    public boolean dispatchKeyEvent(android.view.KeyEvent event){HardwareInput.key(this,event);return super.dispatchKeyEvent(event);}
+    public boolean dispatchKeyEvent(android.view.KeyEvent event){if (browser==null || !browser.busy()) HardwareInput.key(this,event);return super.dispatchKeyEvent(event);}
     @Override
     protected void onStart(){super.onStart();hardwareVisible=true;}
     @Override
     protected void onResume() {
         super.onResume();
+        scheduleIdleSummary();
         hardwareResumed = true;
+        if (browser != null) browser.resumed();
         if (approvalWatcher != null) approvalWatcher.resume();
+        if (openAiLogin != null) openAiLogin.onResume();
         if (phoneControls != null) phoneControls.watch();
         if (miniApps != null) miniApps.onResume();
         clockActions.publish();
@@ -357,6 +530,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         hardwareResumed = false;
+        if (browser != null) browser.hidden();
+        if (openAiLogin != null) openAiLogin.onPause();
         if (streams != null) streams.pause();
         if (approvalWatcher != null) approvalWatcher.pause();
         if (phoneControls != null) phoneControls.stopWatching();
@@ -366,13 +541,29 @@ public class MainActivity extends Activity {
         super.onPause();
     }
     @Override
-    protected void onStop(){hardwareVisible=false;VmHardware.appHidden();super.onStop();}
+    protected void onStop(){
+        hardwareVisible=false;
+        try { saveDrafts(); }
+        catch (Exception error) { ui.notice("Could not save your draft."); }
+        VmHardware.appHidden();super.onStop();
+    }
+    private static boolean launcherOpen(Intent intent) {
+        return intent != null && Intent.ACTION_MAIN.equals(intent.getAction())
+            && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+            && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+            && !intent.hasExtra("test_case") && !intent.hasExtra("safe_mode");
+    }
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (CollieBrowserService.view(intent)) return;
         setIntent(intent);
         if (intent != null && intent.getBooleanExtra("safe_mode", false) && selfUi != null) {
             selfUi.enterSafeBoot("Safe Boot requested manually.");
+        }
+        if (launcherOpen(intent) && !browser.busy() && pendingExecution == null && !accountBusy() && !openAiLogin.isRunning()
+                && !miniApps.isRunning()) {
+            startFreshChat();
         }
         onTestIntent(intent);
         permissionRationale(intent);
@@ -459,9 +650,62 @@ public class MainActivity extends Activity {
     private void permissionRationale(Intent intent) {
         if(intent!=null && ("android.intent.action.VIEW_PERMISSION_USAGE".equals(intent.getAction()) || "androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE".equals(intent.getAction()))) ui.healthRationale();
     }
-    private void prepareSession(String id) throws IOException {
+    private void discardLoginCheck() {
+        if ("check".equals(openAiLogin.currentState().optString("method"))) {
+            if (openAiLogin.isRunning()) openAiLogin.cancel();
+            openAiLogin.clearResult();
+            ui.update(CollieUi.object("account_login", new JSONObject()));
+        }
+    }
+    private static boolean hasDraft(JSONObject drafts) {
+        if (!drafts.optString("draft").isEmpty()) return true;
+        JSONObject threads = drafts.optJSONObject("thread_drafts");
+        if (threads != null) {
+            for (java.util.Iterator<String> it = threads.keys(); it.hasNext(); )
+                if (!threads.optString(it.next()).isEmpty()) return true;
+        }
+        return false;
+    }
+    private static boolean hasChat(JSONArray messages, JSONArray archive, JSONArray cards,
+                                   JSONArray attachments, JSONObject drafts) {
+        if (messages.length() > 0 || archive != null && archive.length() > 0
+                || attachments != null && attachments.length() > 0 || hasDraft(drafts)) return true;
+        // Older versions saved a hidden onboarding card even in a blank chat.
+        if (cards != null) for (int i = 0; i < cards.length(); i++) {
+            JSONObject card = cards.optJSONObject(i);
+            if (card == null || !"info".equals(card.optString("kind"))
+                    || !card.optString("text").startsWith("App-private workspace ready.")) return true;
+        }
+        return false;
+    }
+    private JSONObject readDrafts(File root) throws Exception {
+        File file = new File(root, "drafts.json");
+        if (!file.isFile()) return new JSONObject();
+        return CollieUi.draftFields(new JSONObject(read(new AtomicFile(file).openRead(), LIMIT)));
+    }
+    private void saveDrafts() throws Exception {
+        if (ui == null || session == null || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) return;
+        File file = new File(session, "drafts.json");
+        JSONObject drafts = ui.drafts();
+        if (!file.isFile() && !hasDraft(drafts) && drafts.optInt("thread_id") == 0) return;
+        atomic(file, drafts.toString());
+    }
+    private void startFreshChat() {
+        if (accountBusy()) return;
+        try {
+            if (pendingExecution != null || hasChat(messages, archive, cards, pendingAttachments, ui.drafts())) {
+                newSession();
+            } else {
+                ui.update(CollieUi.object("page", "chat"));
+            }
+        } catch (Exception error) { ui.notice("Could not start a new chat. " + safe(error)); }
+    }
+    private void prepareSession(String id) throws Exception {
         if (!id.matches("[A-Za-z0-9-]{1,80}"))
             throw new IOException("Invalid session ID.");
+        saveDrafts();
+        cancelIdleSummary();
+        discardLoginCheck();
         if (workers != null)
             workers.close();
         if(session!=null)VmHardware.closeWorkspace(session);
@@ -492,8 +736,6 @@ public class MainActivity extends Activity {
             ui.clear();
             ui.continuation(false);
             save();
-            addCard("info",
-                "App-private workspace ready. Import ChatGPT auth.json from Menu to connect.");
             startWorkers();
             updateUiFacts();
             updateContext();
@@ -502,10 +744,23 @@ public class MainActivity extends Activity {
         }
     }
     private void loadSession(String id) throws Exception {
+        loadSession(id, false);
+    }
+    private void loadSession(String id, boolean fresh) throws Exception {
+        if (!id.matches("[A-Za-z0-9-]{1,80}")) throw new IOException("Invalid session ID.");
+        File root = new File(getFilesDir(), "workspaces/" + id);
+        File file = new File(root, "session.json");
+        JSONObject saved = file.isFile() ? new JSONObject(read(new FileInputStream(file), LIMIT)) : null;
+        JSONObject drafts = readDrafts(root);
+        if (fresh && saved != null && saved.optJSONObject("pending_execution") == null && saved.optJSONObject("pending") == null
+                && !openAiLogin.isRunning() && hasChat(saved.getJSONArray("messages"), saved.optJSONArray("archive"),
+                    saved.optJSONArray("cards"), saved.optJSONArray("pending_attachments"), drafts)) {
+            newSession();
+            ui.update(CollieUi.object("check_saved_login", true));
+            return;
+        }
         prepareSession(id);
-        File file = new File(session, "session.json");
-        if (file.isFile()) {
-            JSONObject saved = new JSONObject(read(new FileInputStream(file), LIMIT));
+        if (saved != null) {
             harness = saved;
             permissions = loadPermissions(saved.opt("permissions"));
             messages = saved.getJSONArray("messages");
@@ -541,27 +796,28 @@ public class MainActivity extends Activity {
             if (streams != null) streams.pause();
             ui.clear();
             ui.cards(visible);
+            if (drafts.length() > 0) ui.update(drafts);
             ui.continuation(pendingExecution != null);
             ui.update(CollieUi.object("reply_thread", harness.optInt("active_thread")));
+            ui.update(CollieUi.object("check_saved_login", true));
             updateUiFacts();
+            scheduleIdleSummary();
         });
         updateContext();
     }
-    private void save() throws Exception {
+    private JSONObject savedConversation() throws JSONException {
         JSONObject data = snapshotConversation()
-                              .put("messages", messages)
-                              .put("archive", archive)
-                              .put("cards", cards)
                               .put("pending_attachments", pendingAttachments)
-                              .put("permissions", permissions)
-                              .put("anchor", anchor);
-        if (usage != null)
-            data.put("usage", usage);
-        if (pendingExecution != null)
-            data.put("pending_execution", pendingExecution);
-        else
-            data.remove("pending_execution");
-        atomic(new File(session, "session.json"), data.toString());
+                              .put("permissions", permissions);
+        if (pendingExecution == null) data.remove("pending_execution");
+        return data;
+    }
+    private void save() throws Exception {
+        synchronized (summaryGuard) {
+            File owner = session;
+            JSONObject data = savedConversation();
+            if (owner == session) atomic(new File(owner, "session.json"), data.toString());
+        }
     }
     static void atomic(File file, String text) throws IOException {
         AtomicFile atomic = new AtomicFile(file);
@@ -621,7 +877,11 @@ public class MainActivity extends Activity {
     }
     private void working(boolean value) {
         busy = value;
-        runOnUiThread(() -> ui.working(value));
+        runOnUiThread(() -> {
+            ui.working(value);
+            ui.update(CollieUi.object("account_busy", accountBusy()));
+            if (!value) scheduleIdleSummary();
+        });
     }
     private void cancel() {
         stopped = true;
@@ -632,9 +892,6 @@ public class MainActivity extends Activity {
             nativeCancel();
             VmInternet.cancel();VmHardware.cancel();
         }
-        HttpsURLConnection c = connection;
-        if (c != null)
-            c.disconnect();
         ui.status("Stopping…");
     }
     private void checkStop() throws IOException {
@@ -647,6 +904,9 @@ public class MainActivity extends Activity {
     private void begin(int threadId, Runnable action) {
         if (busy)
             return;
+        cancelIdleSummary();
+        // A delayed check of an older failure must not resolve this new turn.
+        discardLoginCheck();
         VmInternet.begin();
         working(true);
         stopped = false;
@@ -684,9 +944,11 @@ public class MainActivity extends Activity {
             ui.page.post(() -> ui.toBottom(true));
             return;
         }
-        if (!hasAuthentication()) {
+        // Local actions above work offline. Keep the draft and attachments
+        // when the login can't be renewed or renewal was already rejected.
+        if (!desktopAccounts.enabled() && !modelAccounts.usingGo() && openAiLogin.needsSignIn()) {
             ui.update(CollieUi.object("draft", text));
-            ui.notice("Import ChatGPT auth.json from Menu first.");
+            ui.notice("Sign in with ChatGPT before sending a message");
             return;
         }
         final JSONArray attached=pendingAttachments;
@@ -696,11 +958,56 @@ public class MainActivity extends Activity {
         });
     }
     private JSONObject authentication() throws Exception {
-        File f = new File(getFilesDir(), "credentials/auth.json");
-        if (!f.isFile())
-            throw new IOException("Import ChatGPT auth.json from Menu first.");
-        JSONObject auth = new JSONObject(read(new FileInputStream(f), 1048576));
-        return validateAuth(auth);
+        AccountStore.Entry entry = accounts.activeEntry();
+        if (entry == null || entry.auth == null)
+            throw new IOException("Sign in with ChatGPT before sending a message");
+        JSONObject activeAuth = openAiLogin.refreshIfNeeded(entry);
+        return validateAuth(activeAuth);
+    }
+    private okhttp3.OkHttpClient authHttpClient(int timeoutMs) {
+        HardwareNetwork.ModelRoute route = modelRoute;
+        android.net.Network network = null;
+        try { network = route == null ? HardwareVpn.modelNetwork() : route.network(); }
+        catch (Exception ignored) {}
+        okhttp3.OkHttpClient.Builder builder = new okhttp3.OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .connectTimeout(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .writeTimeout(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        if (network != null) {
+            final android.net.Network bound = network;
+            builder.socketFactory(bound.getSocketFactory())
+                .dns(host -> java.util.Arrays.asList(bound.getAllByName(host)))
+                .proxy(java.net.Proxy.NO_PROXY);
+        }
+        return builder.build();
+    }
+    private boolean openAuthUrl(String url, boolean customTab) {
+        if (url == null || !(url.startsWith("https://auth.openai.com/") || url.startsWith("https://chatgpt.com/")))
+            return false;
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            if (customTab) {
+                Bundle extras = new Bundle();
+                extras.putBinder("android.support.customtabs.extra.SESSION", null);
+                intent.putExtras(extras);
+                intent.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", 0xFF10151A);
+            }
+            startActivity(intent);
+            return true;
+        } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+            return false;
+        }
+    }
+    private void bringToForeground() {
+        runOnUiThread(() -> {
+            if (destroyed) return;
+            Intent intent = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            try { startActivity(intent); } catch (RuntimeException ignored) {}
+        });
     }
     private JSONObject validateAuth(JSONObject auth) throws Exception {
         return engine(8, new JSONObject()
@@ -713,17 +1020,25 @@ public class MainActivity extends Activity {
         String text = e.getMessage();
         return text == null ? e.getClass().getSimpleName() : text;
     }
+    HardwareNetwork.ModelRoute modelRoute() { return modelRoute; }
+
+    void providerChanged(String message) {
+        runOnUiThread(() -> {
+            if (destroyed || ui == null) return;
+            try { publishAccount(false); }
+            catch (JSONException ignored) {}
+            if (message != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+        });
+    }
+
     JSONObject responseAt(JSONObject body, boolean compact, JSONArray fixture, int index,
                           File workspace, JSONObject baseRequest, PlatformTask job)
         throws Exception {
-        if (job == null)
-            checkStop();
-        else
-            job.check();
+        job.check();
         final long streamId=baseRequest.getJSONObject("config").optLong("agent_id");
         final boolean feedback=baseRequest.optBoolean("feedback");
         Object token=null;
-        if(!compact && !baseRequest.optBoolean("autoreview")) {
+        if(!compact && !job.idleSummary && !baseRequest.optBoolean("autoreview") && !baseRequest.optBoolean("delegated")) {
             java.util.concurrent.FutureTask<Object> start=new java.util.concurrent.FutureTask<>(() -> ui.beginStream(streamId));
             runOnUiThread(start);token=start.get();
         }
@@ -738,121 +1053,42 @@ public class MainActivity extends Activity {
                 JSONObject stream=new JSONObject();
                 for(int n=0;n<events.length();n++) {
                     int delay=Math.max(0,Math.min(20000,event.optInt("_event_delay_ms")));
-                    for(int elapsed=0;elapsed<delay;elapsed+=100) { if(job==null) checkStop();else job.check();Thread.sleep(100); }
+                    for(int elapsed=0;elapsed<delay;elapsed+=100) { job.check();Thread.sleep(100); }
                     JSONObject processed=streamPacket(workspace,baseRequest,compact,stream,events.getJSONObject(n).toString(),streamId,preview,feedback);
                     stream=processed.getJSONObject("stream");
                     if(processed.optBoolean("complete")) return processed.getJSONObject("reply");
                 }
                 throw new IOException("Fixture stream ended without a completed response.");
             }
-            if (job != null) {
-                int delay = Math.max(0, Math.min(20000, event.optInt("_delay_ms")));
-                for (int elapsed = 0; elapsed < delay; elapsed += 100) {
-                    job.check();
-                    Thread.sleep(100);
-                }
+            // Coordinator feedback and approval fixtures also need an
+            // interruptible window in which to inspect the saved session.
+            int delay = Math.max(0, Math.min(20000, event.optInt("_delay_ms")));
+            for (int elapsed = 0; elapsed < delay; elapsed += 100) {
+                job.check();
+                Thread.sleep(100);
             }
             return engineAt(workspace, compact ? 5 : 2,
                             new JSONObject(baseRequest.toString()).put("event", event));
         }
-        JSONObject transport = authentication();
-        HttpsURLConnection c =
-            (HttpsURLConnection) (modelRoute==null?new URL(transport.getString("url")).openConnection():modelRoute.open(new URL(transport.getString("url"))));
-        if (job == null)
-            connection = c;
-        else
-            job.connection = c;
-        c.setInstanceFollowRedirects(false);
-        c.setConnectTimeout(transport.getInt("connect_timeout_ms"));
-        c.setReadTimeout(transport.getInt("read_timeout_ms"));
-        c.setRequestMethod(transport.getString("method"));
-        c.setDoOutput(true);
-        JSONObject headers = transport.getJSONObject("headers");
-        for (java.util.Iterator<String> keys = headers.keys(); keys.hasNext();) {
-            String key = keys.next();
-            c.setRequestProperty(key, headers.getString(key));
-        }
-        byte[] data = body.toString().getBytes(StandardCharsets.UTF_8);
-        if (data.length > LIMIT) throw new IOException("Model request exceeds 8 MiB. Compact context first.");
-        c.setFixedLengthStreamingMode(data.length);
-        try {
-            if (job == null)
-                checkStop();
-            else
-                job.check();
-            try (OutputStream out = c.getOutputStream()) {
-                out.write(data);
-            }
-            int statusCode = c.getResponseCode();
-            if (statusCode != 200) {
-                JSONObject error = engineAt(workspace, 8,
-                                            new JSONObject()
-                                                .put("config", baseRequest.getJSONObject("config"))
-                                                .put("action", "transport_error")
-                                                .put("status", statusCode));
-                throw new IOException(error.getString("message"));
-            }
-            String type = c.getContentType();
-            if (type != null
-                && !type.toLowerCase(java.util.Locale.ROOT).startsWith("text/event-stream"))
-                throw new IOException("Unexpected Codex response type.");
-            try (InputStream in = c.getInputStream()) {
-                ByteArrayOutputStream line = new ByteArrayOutputStream();
-                StringBuilder event = new StringBuilder();
-                JSONObject stream = new JSONObject();
-                int total = 0;
-                for (;;) {
-                    if (job == null)
-                        checkStop();
-                    else
-                        job.check();
-                    int b = in.read();
-                    if (b < 0)
-                        throw new IOException("Codex stream ended without a completed response.");
-                    if (++total > LIMIT)
-                        throw new IOException("Model stream exceeds 8 MiB.");
-                    if (b == 0)
-                        throw new IOException("Invalid SSE stream.");
-                    if (b != 10) {
-                        line.write(b);
-                        if (line.size() > 2097152)
-                            throw new IOException("SSE line exceeds limit.");
-                        continue;
-                    }
-                    String s = new String(line.toByteArray(), StandardCharsets.UTF_8);
-                    line.reset();
-                    if (s.endsWith("\r"))
-                        s = s.substring(0, s.length() - 1);
-                    if (s.startsWith("data:")) {
-                        if (event.length() > 0)
-                            event.append('\n');
-                        event.append(s.substring(s.startsWith("data: ") ? 6 : 5));
-                    } else if (s.isEmpty() && event.length() > 0) {
-                        String json = event.toString();
-                        event.setLength(0);
-                        JSONObject processed = streamPacket(workspace,baseRequest,compact,stream,json,streamId,preview,feedback);
-                        stream = processed.getJSONObject("stream");
-                        if (processed.optBoolean("complete")) {
-                            return processed.getJSONObject("reply");
-                        }
-                    }
-                }
-            }
-        } finally {
-            if (job == null)
-                connection = null;
-            else
-                job.connection = null;
-            c.disconnect();
-        }
+        return job.client.response(body, compact, baseRequest, job, preview);
         } finally { if(preview!=null) runOnUiThread(() -> ui.removeStream(streamId,preview)); }
     }
-    private JSONObject streamPacket(File workspace,JSONObject base,boolean compact,JSONObject stream,
+    JSONObject streamPacket(File workspace,JSONObject base,boolean compact,JSONObject stream,
                                     String event,long id,Object preview,boolean feedback) throws Exception {
         JSONObject packet=new JSONObject().put("config",base.getJSONObject("config"))
             .put("action","stream").put("stream",stream).put("event_json",event).put("compact",compact).put("feedback",feedback);
         if(compact) packet.put("messages",base.getJSONArray("messages"));
-        JSONObject result=engineAt(workspace,8,packet);
+        if(base.optBoolean("delegated")) packet.put("delegated", true);
+        JSONObject result;
+        try { result = engineAt(workspace, 8, packet); }
+        catch (ModelAccounts.Limit limit) {
+            // Metadata and response.created are safe. Once the model has
+            // produced output or started a tool call, don't try another key.
+            limit.partial = stream.has("text") || stream.has("source") || stream.has("key")
+                || stream.has("call_id") || stream.has("tool_name") || stream.has("tool_args")
+                || stream.optJSONArray("summaries") != null && stream.optJSONArray("summaries").length() > 0;
+            throw limit;
+        }
         JSONObject visible=result.getJSONObject("display");
         if(preview!=null) runOnUiThread(() -> ui.stream(id,preview,visible));
         return result;
@@ -918,16 +1154,120 @@ public class MainActivity extends Activity {
         try {
             task.run(action, snapshotConversation(), input, fixture, this::applyConversation);
         } finally {
+            if (browser!=null && task.browserAttempted) browser.finish(task);
             activeTask = null;
+            task.phone.end();
         }
     }
     private void compact() throws Exception { runConversation("compact", new JSONObject(), null); }
+
+    // Scheduled on the main looper so leaving the activity doesn't cancel
+    // the timer. Recheck wall time on resume after device sleep or a restart.
+    private void scheduleIdleSummary() {
+        summaryTimer.removeCallbacks(summaryWake);
+        JSONObject ticket = harness.optJSONObject("idle_summary");
+        if (destroyed || busy || summaryTask != null || ticket == null || ticket.optLong("due_at") <= 0) return;
+        long wait = ticket.optLong("due_at") * 1000L - System.currentTimeMillis();
+        summaryTimer.postDelayed(summaryWake, Math.max(0, wait));
+    }
+    private void cancelIdleSummary() {
+        summaryTimer.removeCallbacks(summaryWake);
+        PlatformTask job;
+        synchronized (summaryGuard) {
+            job = summaryTask;
+            summaryTask = null;
+        }
+        if (job != null) job.cancel();
+    }
+    private void startIdleSummary() {
+        JSONObject owner = harness;
+        JSONObject ticket = owner.optJSONObject("idle_summary");
+        if (destroyed || busy || summaryTask != null || session == null || ticket == null) return;
+        if (ticket.optLong("due_at") > System.currentTimeMillis() / 1000L) {
+            scheduleIdleSummary();
+            return;
+        }
+        File workspace = session;
+        PlatformTask job = new PlatformTask(this, workspace, 0, () -> {
+            if (destroyed || busy || session != workspace || harness != owner || changingDesktop ||
+                    savingGoKey || openAiLogin.isRunning()) throw new IOException("Chat changed.");
+        });
+        job.idleSummary = true;
+        job.summaryRoute = ticket.optString("route");
+        summaryTask = job;
+        Runnable timeout = job::cancel;
+        summaryTimer.postDelayed(timeout, 180000);
+        worker.execute(() -> {
+            try (PlatformTask ignored = job) {
+                job.check();
+                JSONObject request = new JSONObject().put("action", "summarize").put("state", snapshotConversation())
+                    .put("summary_route", job.summaryRoute).put("config", workerConfig(workspace, 0));
+                JSONObject result = engineAt(workspace, 8, request);
+                JSONObject state = result.getJSONObject("state");
+                JSONObject command = result.getJSONObject("command");
+                // Consume the timer durably before any model traffic. Only
+                // commit a replacement context after the shared parser accepts it.
+                synchronized (summaryGuard) {
+                    if (summaryTask != job) return;
+                    job.check();
+                    owner.put("idle_summary", state.opt("idle_summary"));
+                    save();
+                }
+                if (!"summary".equals(command.getString("kind"))) return;
+                JSONObject reply = job.summarize(state, command);
+                job.check();
+                result = engineAt(workspace, 8, request.put("action", "summarized")
+                    .put("state", state).put("reply", reply));
+                if (result.getJSONObject("command").optBoolean("summarized")) {
+                    JSONObject updated = result.getJSONObject("state");
+                    synchronized (summaryGuard) {
+                        if (summaryTask != job) return;
+                        job.check();
+                        // Keep any UI changes made during the request. Publish
+                        // the new context only after the atomic write succeeds.
+                        JSONObject live = savedConversation();
+                        live.remove("idle_summary");
+                        if (ticket.optLong("thread_id") == 0) {
+                            live.put("messages", updated.getJSONArray("messages"))
+                                .put("usage", JSONObject.NULL).put("anchor", 0);
+                        } else live.put("thread_contexts", updated.getJSONObject("thread_contexts"));
+                        atomic(new File(workspace, "session.json"), live.toString());
+                        harness = live;
+                        messages = live.getJSONArray("messages");
+                        usage = live.optJSONObject("usage");
+                        anchor = live.optInt("anchor");
+                    }
+                    updateContext();
+                }
+            } catch (Exception ignored) {
+                // Best effort only. Never add error cards or retry in the background.
+            } finally {
+                summaryTimer.removeCallbacks(timeout);
+                runOnUiThread(() -> {
+                    if (summaryTask == job) summaryTask = null;
+                });
+            }
+        });
+    }
     private void turn(String text, JSONArray fixture) throws Exception {
         turn(text, fixture, new JSONArray(), 0);
     }
     private void turn(String text, JSONArray fixture, JSONArray attached, int threadId) throws Exception {
-        if (fixture == null)
-            authentication();
+        if (fixture == null && !modelAccounts.usingGo()) {
+            File owner = session;
+            try {
+                if (!desktopAccounts.enabled()) authentication();
+                else if (!hasPhoneLogin() || openAiLogin.needsSignIn()) {
+                    // Check before consuming attachments when this phone has no
+                    // usable fallback. No conversation or prompt is sent here.
+                    desktopAccounts.requireAvailable();
+                    checkStop();
+                }
+            } catch (Exception failed) {
+                if (!destroyed && attached == pendingAttachments) ui.restoreDraft(owner, text, threadId);
+                throw failed;
+            }
+        }
         if (attached == pendingAttachments) {
             pendingAttachments = new JSONArray();
             refreshAttachments();
@@ -1097,6 +1437,8 @@ public class MainActivity extends Activity {
             .hideSoftInputFromWindow(navigation.getWindowToken(),0);
     }
     @Override public void onBackPressed() {
+        if (ui!=null && ui.windows.back()) return;
+        if (browser!=null && browser.back()) return;
         if (miniApps != null && miniApps.isRunning()) { miniApps.back(); return; }
         ui.back();
     }
@@ -1105,7 +1447,13 @@ public class MainActivity extends Activity {
         state.putString("ui_navigation",ui.navigation().toString());
         clockActions.save(state);
     }
-    void waitingFor(long id) { runOnUiThread(() -> ui.status("Waiting for worker #"+id+"…")); }
+    void waitingFor(long id) {
+        runOnUiThread(()->{
+            PlatformTask job=workers==null?null:workers.runningTask(id);
+            String status=job==null?null:job.progress;
+            ui.status(status==null?"Waiting for worker #"+id+"…":status);
+        });
+    }
     private void resumeMain() {
         if (busy || pendingExecution==null) return;
         begin(harness.optInt("active_thread"), () -> {
@@ -1121,21 +1469,33 @@ public class MainActivity extends Activity {
     private void refreshWorkers() {
         if (destroyed || workers==null) return;
         JSONArray rows=workers.snapshot(); String error=workers.problem();
-        String signature=rows.toString()+error;
+        boolean active = workers.hasActive();
+        String signature=rows.toString()+error+active;
         if (signature.equals(lastWorkers)) return;
         lastWorkers=signature; ui.workers(rows,error);
+        if (active != lastWorkersActive) {
+            lastWorkersActive = active;
+            ui.update(CollieUi.object("account_busy", accountBusy()));
+        }
     }
     private void updateUiFacts() {
         try {
-            JSONObject facts = new JSONObject()
+            JSONObject facts = modelAccounts.facts(new JSONObject())
+                .put("desktop_link", desktopAccounts.facts()).put("phone_login", hasPhoneLogin())
                 .put("policy",permissions)
                 .put("authenticated",hasAuthentication())
+                .put("account",accounts != null ? accounts.activeDetails() : new JSONObject())
+                .put("accounts",accounts != null ? accounts.displayList() : new JSONArray())
+                .put("account_busy",accountBusy())
+                .put("account_login",openAiLogin != null ? openAiLogin.currentState() : new JSONObject())
                 .put("login_restored_through",harness.optInt("login_restored_through"))
+                .put("idle_summary_disabled",harness.optBoolean("idle_summary_disabled"))
                 .put("model_network",modelNetwork);
             if (selfUi != null) {
                 facts.put("custom", selfUi.loadCustomState())
                      .put("self_ui_mode", selfUi.modeName());
             }
+            facts.put("browser_ready",browser!=null && !selfUi.usingCustomUi());
             if (streams != null && !selfUi.usingCustomUi()) {
                 facts.put("streams_ready",true).put("media_sources",streams.sources());
             } else facts.put("streams_ready",false).put("media_sources",new JSONArray());
@@ -1163,6 +1523,61 @@ public class MainActivity extends Activity {
             } catch (JSONException ignored) {}
         });
     }
+    void changeDesktop(String action, String address, String code) {
+        if (accountBusy() || openAiLogin.isRunning() || selfUi.usingCustomUi()) return;
+        if (summaryTask != null) cancelIdleSummary();
+        changingDesktop = true;
+        updateUiFacts();
+        worker.execute(() -> {
+            String result = null;
+            try {
+                switch (action) {
+                    case "desktop_pair":
+                        desktopAccounts.pair(address, code);
+                        result = "Desktop linked. Your phone logins are still saved.";
+                        break;
+                    case "desktop_disable": desktopAccounts.enable(false); break;
+                    case "desktop_enable": desktopAccounts.enable(true); break;
+                    case "desktop_check": desktopAccounts.check(); break;
+                    case "desktop_forget":
+                        result = desktopAccounts.forget() ? "Desktop disconnected."
+                            : "Link removed here. Revoke phones on your desktop to remove its grant.";
+                        break;
+                }
+            } catch (DesktopAccounts.Problem e) { result = e.getMessage(); }
+            catch (Exception ignored) { result = "Couldn’t update the link. Check the desktop address and private network."; }
+            String message = result;
+            runOnUiThread(() -> {
+                changingDesktop = false;
+                if (destroyed) return;
+                updateUiFacts();
+                if (message != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            });
+        });
+    }
+
+    void changeGoKey(String value) {
+        if (destroyed || accountBusy() || openAiLogin.isRunning() || selfUi.usingCustomUi()) return;
+        savingGoKey = true;
+        updateUiFacts();
+        worker.execute(() -> {
+            String result;
+            try {
+                if (value == null) modelAccounts.removeKey();
+                else modelAccounts.saveKey(value);
+                result = value == null ? "OpenCode Go key removed." : "OpenCode Go key saved on this phone.";
+            } catch (Exception ignored) {
+                result = "Couldn’t update the OpenCode Go key. Try again.";
+            }
+            String message = result;
+            runOnUiThread(() -> {
+                savingGoKey = false;
+                if (destroyed) return;
+                updateUiFacts();
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            });
+        });
+    }
     void showNotice(String text) {
         if (destroyed || ui == null) return;
         ui.notice(text);
@@ -1176,6 +1591,8 @@ public class MainActivity extends Activity {
             case "none": return;
             case "hide_keyboard": hideKeyboard(); return;
             case "desktop_approvals": hideKeyboard(); startActivity(new Intent(this, DesktopApprovals.class)); return;
+            case "share_app": hideKeyboard(); startActivity(new Intent(this, ShareAppActivity.class)); return;
+            case "share_device": hideKeyboard(); startActivity(new Intent(this, ShareAppActivity.class).putExtra("device",true)); return;
             case "exit": finish(); return;
             case "focus": ui.page.focus(command.getString("key")); return;
             case "submit": submit(command.getString("text"), command.optInt("thread_id"), composer); return;
@@ -1190,8 +1607,8 @@ public class MainActivity extends Activity {
                 return;
             }
             case "cancel": cancel(); return;
-            case "new_session": newSession(); return;
-            case "open_session": loadSession(command.getString("id")); return;
+            case "new_session": startFreshChat(); return;
+            case "open_session": if (!accountBusy()) loadSession(command.getString("id")); return;
             case "load_sessions": hideKeyboard(); loadConversationEntries(); return;
             case "load_apps": hideKeyboard(); refreshAppsGallery(); return;
             case "load_mini": miniApps.openStock(command.getString("id")); return;
@@ -1236,8 +1653,96 @@ public class MainActivity extends Activity {
             case "read_preview": readPreview(command.getJSONObject("file")); return;
             case "remove_attachment": removeAttachment(command.getInt("index")); return;
             case "resume_main": resumeMain(); return;
+            case "idle_summary_setting": {
+                if (busy) return;
+                boolean disabled = command.getBoolean("disabled");
+                if (disabled) {
+                    cancelIdleSummary();
+                    harness.remove("idle_summary");
+                }
+                harness.put("idle_summary_disabled", disabled);
+                save();
+                ui.update(CollieUi.object("idle_summary_disabled", disabled));
+                return;
+            }
             case "compact": begin(() -> { try { compact(); } catch(Exception error) { throw new RuntimeException(error); } }); return;
-            case "import_auth": hideKeyboard(); importLogin(); return;
+            case "refresh_account":
+                updateUiFacts();
+                if (desktopAccounts.enabled()) changeDesktop("desktop_check", null, null);
+                return;
+            case "desktop_pair":
+            case "desktop_forget":
+                if (accountBusy() || openAiLogin.isRunning() || selfUi.usingCustomUi()) return;
+                hideKeyboard();
+                DesktopAccountDialog.show(this, desktopAccounts.address(), "desktop_forget".equals(command.optString("kind")));
+                return;
+            case "desktop_enable":
+            case "desktop_disable":
+            case "desktop_check":
+                changeDesktop(command.getString("kind"), null, null);
+                return;
+            case "check_account":
+                if (!accountBusy() && accounts.hasAuthentication()) {
+                    if (command.optBoolean("recover")) openAiLogin.recoverSelected();
+                    else openAiLogin.checkSelected();
+                }
+                return;
+            case "refresh_login":
+                if (!accountBusy() && accounts.hasAuthentication()) openAiLogin.refreshSelected();
+                return;
+            case "start_account_login":
+                if (accountBusy()) {
+                    ui.notice("Stop active replies and workers before adding or switching accounts.");
+                    return;
+                }
+                if (summaryTask != null) cancelIdleSummary();
+                hideKeyboard();
+                openAiLogin.start(command.optString("method", "browser"));
+                return;
+            case "cancel_account_login": openAiLogin.cancel(); return;
+            case "open_account_login": {
+                if (!openAuthUrl(openAiLogin.currentUrl(), false)) {
+                    ui.notice("Could not open a browser automatically. Copy the sign-in link or try device code.");
+                }
+                return;
+            }
+            case "select_account": {
+                if (accountBusy() || openAiLogin.isRunning()) return;
+                if (summaryTask != null) cancelIdleSummary();
+                String id = command.getString("id");
+                if (!accounts.select(id)) throw new IOException("Saved account no longer exists.");
+                modelAccounts.changed(id);
+                openAiLogin.clearResult();
+                AccountStore.Entry selected = accounts.activeEntry();
+                boolean ready = selected != null && !selected.needsSignIn();
+                saveLoginRecovery(ready);
+                publishAccount(ready);
+                return;
+            }
+            case "remove_account": {
+                if (accountBusy() || openAiLogin.isRunning()) return;
+                if (summaryTask != null) cancelIdleSummary();
+                String id = command.getString("id");
+                if (!accounts.remove(id)) throw new IOException("Saved account no longer exists.");
+                modelAccounts.changed(id);
+                openAiLogin.clearResult();
+                if (!hasAuthentication()) saveLoginRecovery(false);
+                updateUiFacts();
+                return;
+            }
+            case "opencode_key":
+            case "opencode_remove":
+                if (accountBusy() || openAiLogin.isRunning() || selfUi.usingCustomUi()) return;
+                hideKeyboard();
+                OpenCodeDialog.show(this, modelAccounts.hasGo(), "opencode_remove".equals(command.optString("kind")));
+                return;
+            case "import_auth":
+                if (accountBusy() || openAiLogin.isRunning()) {
+                    ui.notice("Stop active replies and workers before adding or switching accounts.");
+                    return;
+                }
+                if (summaryTask != null) cancelIdleSummary();
+                hideKeyboard(); importLogin(); return;
             case "gallery": hideKeyboard(); pickPhoto(); return;
             case "camera": hideKeyboard(); takePhoto(); return;
             case "files": hideKeyboard(); pickFile(); return;
@@ -1300,7 +1805,12 @@ public class MainActivity extends Activity {
                         if(!dir.getName().matches("[A-Za-z0-9-]{1,80}")) continue;
                         File saved=new File(dir,"session.json"); if(!saved.isFile()) continue;
                         JSONObject summary;
-                        try { summary=uiCall(new JSONObject().put("action","summary").put("saved",new JSONObject(read(new FileInputStream(saved),LIMIT)))); }
+                        try {
+                            JSONObject data = new JSONObject(read(new FileInputStream(saved),LIMIT));
+                            if (data.getJSONArray("messages").length() == 0 && hasDraft(readDrafts(dir)))
+                                data.put("has_draft", true);
+                            summary = uiCall(new JSONObject().put("action","summary").put("saved",data));
+                        }
                         catch(Exception unavailable) { summary=new JSONObject().put("title",dir.getName()).put("preview",""); }
                         summary.put("id",dir.getName()).put("updated",saved.lastModified()).put("current",dir.getName().equals(sessionId));
                         rows.put(summary);
@@ -1349,18 +1859,23 @@ public class MainActivity extends Activity {
             begin(() -> {
                 try {
                     String text = read(getContentResolver().openInputStream(uri), 1048576);
-                    validateAuth(new JSONObject(text));
-                    File dir = new File(getFilesDir(), "credentials");
-                    if (!dir.isDirectory() && !dir.mkdirs())
-                        throw new IOException("Cannot create credential directory.");
-                    atomic(new File(dir, "auth.json"), text);
-                    // Keep the failed turn last so the shared engine can validate a retry.
-                    harness.put("login_restored_through", cards.length());
-                    updateUiFacts();
-                    runOnUiThread(() -> android.widget.Toast.makeText(this, "ChatGPT login updated",
+                    JSONObject auth = new JSONObject(text);
+                    validateAuth(auth);
+                    AccountStore.AddResult added = accounts.addOrUpdate(auth, true);
+                    modelAccounts.changed(added.id);
+                    boolean expired = new AccountStore.Entry(added.id, auth, true).needsSignIn();
+                    if (added.updatedActive) {
+                        harness.put("login_restored_through", expired ? 0 : cards.length());
+                    }
+                    openAiLogin.clearResult();
+                    publishAccount(added.updatedActive && !expired);
+                    String toast = expired ? "Imported login expired. Sign in again on this phone."
+                        : added.updatedActive ? "ChatGPT login updated" : "ChatGPT account added";
+                    runOnUiThread(() -> android.widget.Toast.makeText(this, toast,
                             android.widget.Toast.LENGTH_SHORT).show());
                 } catch (Exception e) {
-                    ui.notice(safe(e));
+                    // JSON parse errors can contain the contents of the credential file.
+                    ui.notice("Couldn’t import that login. Choose a valid Codex auth.json file or sign in with ChatGPT.");
                 }
             });
         }
@@ -1394,7 +1909,19 @@ public class MainActivity extends Activity {
                     save();updateUiFacts();
                 }
                 workers.fixtures = test.optJSONObject("worker_responses");
-                if (test.optBoolean("hardware_tests")) {
+                if (test.has("desktop_account_tests")) {
+                    Class<?> checks = Class.forName("org.flexscript.collie.ModelClientChecks");
+                    JSONObject result = (JSONObject) checks.getMethod("desktop", MainActivity.class, File.class, JSONObject.class)
+                        .invoke(null, this, session, test.getJSONObject("desktop_account_tests"));
+                    report.put("desktop_accounts", result);
+                    if (!result.optBoolean("ok")) throw new IOException("Desktop account checks failed.");
+                } else if (test.optBoolean("model_account_tests")) {
+                    Class<?> checks = Class.forName("org.flexscript.collie.ModelClientChecks");
+                    JSONObject result = (JSONObject) checks.getMethod("run", MainActivity.class, File.class)
+                        .invoke(null, this, session);
+                    report.put("model_accounts", result);
+                    if (!result.optBoolean("ok")) throw new IOException("Model account checks failed.");
+                } else if (test.optBoolean("hardware_tests")) {
                     Class<?> checks=Class.forName(test.optBoolean("hardware_hid_adapter_tests")?"org.flexscript.collie.HardwareHidAdapterChecks":
                             test.optBoolean("hardware_bluetooth_loss_tests")?"org.flexscript.collie.HardwareBluetoothLossChecks":test.optBoolean("hardware_bluetooth_io_tests")?"org.flexscript.collie.HardwareBluetoothIoChecks":test.optBoolean("hardware_bluetooth_deadline_tests")?"org.flexscript.collie.HardwareBluetoothDeadlineChecks":test.optBoolean("hardware_usb_iso_tests")?"org.flexscript.collie.HardwareUsbIsoChecks":test.optBoolean("hardware_sensor_tests")?"org.flexscript.collie.HardwareSensorChecks":test.optBoolean("hardware_document_provider_tests")?"org.flexscript.collie.HardwareDocumentProviderChecks":test.optBoolean("hardware_haptic_tests")?"org.flexscript.collie.HardwareHapticChecks":test.optBoolean("hardware_uwb_aosp_tests")?"org.flexscript.collie.HardwareUwbAospChecks":test.optBoolean("hardware_uwb_gms_tests")?"org.flexscript.collie.HardwareUwbGmsChecks":test.optBoolean("hardware_hce_control_tests")?"org.flexscript.collie.HardwareHceControlChecks":test.optBoolean("hardware_ble_set_tests")?"org.flexscript.collie.HardwareBleSetChecks":test.optBoolean("hardware_accessibility_tests")?"org.flexscript.collie.HardwareAccessibilityChecks":test.optBoolean("hardware_screen_tests")?"org.flexscript.collie.HardwareScreenChecks":test.optBoolean("hardware_hce_tests")?"org.flexscript.collie.HardwareHceChecks":test.optBoolean("hardware_camera_tests")?"org.flexscript.collie.HardwareCameraChecks":test.optBoolean("hardware_document_tests")?"org.flexscript.collie.HardwareDocumentChecks":test.optBoolean("hardware_uwb_tests")?"org.flexscript.collie.HardwareUwbChecks":test.optBoolean("hardware_biometric_tests")?"org.flexscript.collie.HardwareBiometricChecks":test.optBoolean("hardware_input_tests")?"org.flexscript.collie.HardwareInputChecks":"org.flexscript.collie.HardwareNetworkChecks");
                     JSONObject result=(JSONObject)checks.getMethod(test.optBoolean("hardware_bluetooth_radio_tests")?"runRadio":test.optBoolean("hardware_bluetooth_revoke_tests")?"runRevoke":test.optBoolean("hardware_usb_iso_prepare_tests")?"runPrepare":test.optBoolean("hardware_sensor_prepare_tests")?"runPrepare":test.optBoolean("hardware_document_provider_write_tests")?"runWrite":test.optBoolean("hardware_document_provider_binder_tests")?"runBinder":test.optBoolean("hardware_document_provider_death_tests")?"runDeath":test.optBoolean("hardware_document_provider_recovered_tests")?"runRecovered":test.optBoolean("hardware_document_provider_baseline_tests")?"runBaseline":test.optBoolean("hardware_document_provider_prepare_tests")?"runPrepare":test.optBoolean("hardware_document_provider_cleanup_tests")?"runCleanup":test.optBoolean("hardware_hce_control_restore_tests")?"runRestore":test.optBoolean("hardware_hce_control_recovered_tests")?"runRecovered":test.optBoolean("hardware_hce_control_orphan_tests")?"runOrphan":test.optBoolean("hardware_ble_hidden_tests")?"runHidden":test.optBoolean("hardware_ble_startup_deadline_tests")?"runStartupDeadline":test.optBoolean("hardware_ble_request_deadline_tests")?"runRequestDeadline":test.optBoolean("hardware_screen_background_tests")?"runBackground":test.optBoolean("hardware_screen_frame_tests")?"runFrame":test.optBoolean("hardware_screen_video_tests")?"runVideo":test.optBoolean("hardware_hce_background_tests")?"runBackground":test.optBoolean("hardware_hce_orphan_tests")?"runOrphan":test.optBoolean("hardware_hce_recovered_tests")?"runRecovered":test.optBoolean("hardware_camera_yuv_tests")?"runYuv":test.optBoolean("hardware_camera_lifecycle_tests")?"runLifecycle":test.optBoolean("hardware_camera_physical_tests")?"runPhysical":test.optBoolean("hardware_camera_manual_tests")?"runManual":test.optBoolean("hardware_camera_video_tests")?"runVideo":test.optBoolean("hardware_document_read_grant_tests")?"runReadGrant":test.optBoolean("hardware_document_live_tests")?"runLive":test.optBoolean("hardware_document_revoke_tests")?"runRevoke":test.optBoolean("hardware_uwb_lifecycle_tests")?"runLifecycle":test.optBoolean("hardware_biometric_late_tests")?"runLate":test.optBoolean("hardware_biometric_live_tests")?"runLive":test.optBoolean("hardware_nfc_tests")?"runNfc":test.optBoolean("hardware_bluetooth_tests")?"runBluetooth":test.optBoolean("hardware_aware_tests")?"runAware":test.optBoolean("hardware_revocation_tests")?"runRevocation":test.optBoolean("hardware_wifi_tests")?"runWifi":test.optBoolean("hardware_wifi_request_tests")?"runWifiRequest":test.optBoolean("hardware_wifi_recovery_tests")?"runWifiRecovery":test.optBoolean("hardware_cellular_tests")?"runCellular":test.optBoolean("hardware_microphone_tests")?"runMicrophone":test.optBoolean("hardware_vpn_tests")?"runVpn":"run",MainActivity.class,File.class).invoke(null,this,session);
@@ -1468,6 +1995,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode,String[] requested,int[] results) {
         super.onRequestPermissionsResult(requestCode,requested,results);
+        if(requestCode==LocalBrowser.NOTIFICATIONS){ if(browser!=null) browser.notificationResult(); return; }
         if(requestCode==57){
             String owner=getPreferences(0).getString("manual_camera_session","");getPreferences(0).edit().remove("manual_camera_session").commit();
             if(!destroyed&&owner.equals(sessionId)){
@@ -1479,13 +2007,16 @@ public class MainActivity extends Activity {
     }
     @Override
     protected void onDestroy() {
+        if (browser != null) browser.close();
         if (streams != null) streams.close();
         destroyed = true;
+        cancelIdleSummary();
         stopTrialTimer();
         if (SELF_UI == selfUi) SELF_UI = null;
         if (MINI_APPS == miniApps) MINI_APPS = null;
         if (miniApps != null) miniApps.onPause();
         if (approvalWatcher != null) approvalWatcher.close();
+        if (openAiLogin != null) openAiLogin.close();
         hardwareConsent.close();
         if (activeTask != null)
             activeTask.close();
@@ -1493,9 +2024,6 @@ public class MainActivity extends Activity {
         nativeCancel();
         VmInternet.cancel();VmHardware.cancel();VmHardware.closeWorkspace(null);
         if(modelRoute!=null)modelRoute.close();
-        HttpsURLConnection c = connection;
-        if (c != null)
-            c.disconnect();
         if (workers != null)
             workers.close();
         worker.shutdown();

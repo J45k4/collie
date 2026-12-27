@@ -25,12 +25,12 @@ final class HardwareNetwork {
             callback=new ConnectivityManager.NetworkCallback(){public void onAvailable(Network network){selected=network;ready.countDown();}public void onLost(Network network){if(network.equals(selected))selected=null;}public void onUnavailable(){ready.countDown();}};
             manager.requestNetwork(new NetworkRequest.Builder().addTransportType(transport).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),callback);
         }
-        URLConnection open(URL url)throws Exception{
+        Network network()throws Exception{
             if(closed)throw new IOException("Model network selection changed.");
-            if(selector.equals("default"))return HardwareVpn.modelConnection(url);
+            if(selector.equals("default"))return HardwareVpn.modelNetwork();
             if(selected==null)ready.await(8,TimeUnit.SECONDS);Network network=selected;
             if(network==null || closed)throw new IOException("Selected model network is unavailable: "+selector);
-            return network.openConnection(url);
+            return network;
         }
         public void close(){if(closed)return;closed=true;if(callback!=null)try{manager.unregisterNetworkCallback(callback);}catch(IllegalArgumentException ignored){}ready.countDown();}
     }

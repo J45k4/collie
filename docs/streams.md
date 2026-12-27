@@ -2,7 +2,9 @@
 
 Open **Apps → Streams**. Pick **Watch** next to one source and **Listen** next to any audio source. For example, watch a camera connected to the studio PC and listen to a microphone connected to a second computer. Choosing a different video keeps the audio playing. **Hide** and **Mute** disconnect just that track. **Stop** disconnects both.
 
-Streams opens beside the current chat in a wide Linux window and fills the chat area on Android or in a narrow window. Closing the panel, changing sessions or backgrounding Android stops playback. Returning to the panel never starts a device automatically.
+Ask **Open Streams** in the main chat to put the viewer below your message. **Detach** floats the same viewer inside Collie. Drag the title to move it or the bottom-right grip to resize it. **Dock** returns it to the message. Moving or expanding the viewer keeps the selected tracks playing.
+
+From the **Apps** menu, Streams opens beside the current chat in a wide Linux window and fills the chat area on Android or in a narrow window. Choose **In chat** to move it into the conversation. Closing the panel, changing sessions or backgrounding Android stops playback. Returning to the panel never starts a device automatically.
 
 ## Ask Collie about a clip
 

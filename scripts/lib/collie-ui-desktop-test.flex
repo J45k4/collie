@@ -12,7 +12,7 @@ fn cud_index(children,key){let i=0;while i<j_count(children){if h_equal(j_value(
 fn cud_request(action,data,id){let extra=j_object();j_set(extra,"session_request",j_int(id));return cu_step(action,data,extra);}
 fn cu_desktop(){
     cud_clear("{\"platform\":\"linux\",\"viewport_width\":1280,\"viewport_height\":860,\"chat_tabs\":false,\"workspace_mode\":0,\"busy\":false}");
-    h_assert(uw_has("composer-draft") && !uw_has("chat-conversations") && !uw_has("chat-new") && !uw_has("workspace-sidebar"),"Default desktop chat still offers multiple conversations");
+    h_assert(uw_has("composer-draft") && !uw_has("chat-conversations") && uw_has("chat-new") && h_equal(uw_text("chat-new-label"),"New chat") && !uw_has("workspace-sidebar"),"Default desktop chat needs a New chat button in a single panel");
     cu_click("desktop-toggle");
     h_assert(uw_has("workspace-side-threads") && !uw_has("workspace-side-chats") && !uw_has("desktop-new"),"Default workspace shows a chat list");
     cu_click("sidebar-main");cu_click("chat-menu");cu_click("settings-nav-model");

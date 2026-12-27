@@ -1,10 +1,23 @@
 // Init for a single disposable Podman session. The inherited display mapping
 // and stdin are passed to the input device only. Demo mode has no mapping.
-import "../../flexscript/scripts/lib/host.flex";
+import "process.flex";
 
-fn boot_config(){
+fn boot_config(saved){
     let home="/home/demo";h_mkdir("/home/demo/firefox");
     let prefs=h_buffer();
+    if saved{
+        // Keep this lock in the display process across exec, never in the
+        // children. A second container must not write the same profile.
+        let lock=syscall(2,"/home/demo/firefox",0x30000,0,0,0,0);
+        h_assert(lock>=0 && !syscall(73,lock,6,0,0,0,0),"Firefox profile is already open");
+        // Keep site sessions. Do not invite users to save passwords or
+        // reopen sensitive tabs after an interrupted session.
+        h_text(prefs,"user_pref(\"signon.rememberSignons\", false);\n");
+        h_text(prefs,"user_pref(\"signon.autofillForms\", false);\n");
+        h_text(prefs,"user_pref(\"browser.formfill.enable\", false);\n");
+        h_text(prefs,"user_pref(\"browser.sessionstore.resume_from_crash\", false);\n");
+        h_text(prefs,"user_pref(\"browser.sessionstore.resume_session_once\", false);\n");
+    }
     h_text(prefs,"user_pref(\"browser.aboutwelcome.enabled\", false);\n");
     h_text(prefs,"user_pref(\"layout.css.devPixelsPerPx\", \"0.85\");\n");
     h_text(prefs,"user_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");\n");
@@ -23,12 +36,20 @@ fn boot_config(){
     h_text(prefs,"user_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\n");
     h_text(prefs,"user_pref(\"toolkit.telemetry.enabled\", false);\n");
     h_text(prefs,"user_pref(\"media.autoplay.default\", 5);\n");
-    h_save("/home/demo/firefox/user.js",h_data(prefs));
+    // Replace the directory entry instead of following a link in a reused profile.
+    let file="/home/demo/firefox/user.js";
+    if saved{
+        syscall(87,file,0,0,0,0,0);
+        let out=syscall(2,file,0xa00c1,384,0,0,0);
+        h_assert(out>=0 && h_write(out,h_data(prefs),h_size(prefs))==h_size(prefs),"Cannot configure saved Firefox");
+        h_close(out);
+    }else{h_save(file,h_data(prefs));}
     let browser=h_buffer();
     h_text(browser,"[Desktop Entry]\n");
     h_text(browser,"Type=Application\n");
     h_text(browser,"Name=Firefox\n");
-    h_text(browser,"Exec=/usr/bin/firefox-esr --no-remote --profile /home/demo/firefox about:newtab\n");
+    if saved || h_equal(h_getenv("COLLIE_OPEN_FIREFOX"),"1"){h_text(browser,"Exec=/usr/bin/touch /home/demo/runtime/open-firefox\n");}
+    else{h_text(browser,"Exec=/usr/bin/firefox-esr --no-remote --profile /home/demo/firefox about:newtab\n");}
     h_text(browser,"Icon=/usr/share/icons/hicolor/48x48/apps/firefox-esr.png\n");
     h_text(browser,"Terminal=false\n");
     h_save(h_join(home,"firefox.desktop"),h_data(browser));
@@ -74,21 +95,6 @@ fn boot_config(){
     h_save(h_join(home,"tint2rc"),h_data(panel));
 }
 
-// Keep stdout available for readiness and the control protocol. Do not pipe
-// background processes through an undrained buffer, even for long sessions.
-fn boot_child(args){
-    let exe=h_executable(h_at(args,0));let pid=syscall(57,0,0,0,0,0,0);
-    h_assert(pid>=0,"Cannot start desktop process");
-    if !pid{
-        syscall(157,1,9,0,0,0,0);h_restore_sigpipe();h_close_inherited();
-        let null=syscall(2,"/dev/null",0,0,0,0,0);
-        if null>=0{syscall(33,null,0,0,0,0,0);if null>2{h_close(null);}}
-        syscall(33,2,1,0,0,0,0);
-        syscall(59,exe,args+8,h_env,0,0,0);syscall(60,127,0,0,0,0,0);
-    }
-    return pid;
-}
-fn boot_alive(pid){return syscall(61,pid,0,1,0,0,0)==0;}
 fn boot_symbol(lib,name){let p=ffi_symbol(lib,name);h_assert(p,h_cat("Missing runtime symbol ",name));return p;}
 fn boot_broadcast(x,wm,panel){
     // Only the explicit recording demo uses RTSP. Never bind a server in
@@ -129,7 +135,7 @@ fn main(argc,argv){
         if !ready{h_sleep(40);}i=i+1;
     }
     h_assert(ready && boot_alive(x),"Private X display did not start");
-    boot_config();
+    boot_config(h_getenv("COLLIE_FRAME_FD") && h_equal(h_getenv("COLLIE_SAVED_FIREFOX"),"1"));
     let wm=boot_child(h_args("jwm",0,0,0,0,0));
     h_sleep(400);h_ok(h_args("xsetroot","-solid","#224267","-cursor_name","left_ptr",0));
     let panel=boot_child(h_args("tint2","-c","/home/demo/tint2rc",0,0,0));

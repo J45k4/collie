@@ -40,11 +40,13 @@ view permission_request_screen(){
 view mobile_app_view(){
     stack("mobile-shell",height:-1,background:"#10151a"){
         use chat_screen();
+        if aw_float() || aw_full(){use mini_screen();}
         if h_equal(cu_s("page"),"conversations"){use conversations_screen();}
         if h_equal(cu_s("page"),"threads"){use thread_list_screen();}
         if h_equal(cu_s("page"),"apps"){use apps_screen();}
         if h_equal(cu_s("page"),"workers"){use workers_screen();}
         if h_equal(cu_s("page"),"permissions"){use permission_screen();}
+        if h_equal(cu_s("page"),"accounts"){use mobile_accounts_screen();}
         if h_equal(cu_s("page"),"preview"){use preview_screen();}
         if h_equal(cu_s("page"),"menu"){use menu_screen();}
         if h_equal(cu_s("page"),"attachments"){use attachment_menu();}
@@ -60,6 +62,7 @@ view app_view(){
                 if cu_sidebar(){use workspace_sidebar();column("desktop-sidebar-divider",width:6,height:-1,background:"#192329",focus_background:"#78966d",action:"sidebar_resize",description:"Resize sidebar · Drag or use Left/Right when focused");}
                 stack("desktop-main",weight:1,height:-1){
                     use desktop_workspace();
+                    if aw_float() || aw_full(){use mini_screen();}
                     if h_equal(cu_s("page"),"conversations"){use conversations_screen();}
                     if h_equal(cu_s("page"),"threads"){use thread_list_screen();}
                     if h_equal(cu_s("page"),"apps"){use apps_screen();}
@@ -97,12 +100,12 @@ view app_view(){
     }
 }
 
-fn cu_prepare(){cws_prepare();cm_prepare();cu_policy=j_get(cp_permissions(cj_get(cu_state,"policy")),"policy");cu_entries=cj_get(cu_state,"permission_entries");cu_platform=cu_s("platform");let width=cu_main_width();if cu_settings_visible(){width=cu_settings_content_width();}cu_permission_compact=cu_desktop() && width>=700;cu_previews=ui_items();cu_copies=ui_items();return app_view();}
+fn cu_prepare(){cws_prepare();cm_prepare();aw_fit();cu_policy=j_get(cp_permissions(cj_get(cu_state,"policy")),"policy");cu_entries=cj_get(cu_state,"permission_entries");cu_platform=cu_s("platform");let width=cu_main_width();if cu_settings_visible(){width=cu_settings_content_width();}cu_permission_compact=cu_desktop() && width>=700;cu_previews=ui_items();cu_copies=ui_items();return app_view();}
 fn cu_restore_settings(){
     cu_set("model",collie_model());
     // Older builds saved the picker as an open page.
     if h_equal(cu_s("page"),"model"){cu_set("page","chat");}
-    if cu_desktop(){if h_equal(cu_s("page"),"menu"){cu_set("page","settings");}if h_equal(cu_s("page"),"permissions"){cu_set("page","settings");cu_set("settings_section","access");}}return 0;}
+    if cu_desktop(){if h_equal(cu_s("page"),"menu"){cu_set("page","settings");}if h_equal(cu_s("page"),"permissions"){cu_set("page","settings");cu_set("settings_section","access");}if h_equal(cu_s("page"),"accounts"){cu_set("page","settings");cu_set("settings_section","account");}}return 0;}
 fn cu_command(kind){let command=j_object();j_set(command,"kind",j_string(kind));
     if h_equal(kind,"new_session") || h_equal(kind,"open_session") || h_equal(kind,"read_preview"){j_set(command,"keyboard",j_string("hide"));}return command;}
 fn cu_back(){
@@ -115,6 +118,7 @@ fn cu_back(){
         let back=cu_s("preview_back");if !h_len(back){back="chat";}cu_set("page",back);return cu_command("none");}
     if h_equal(page,"notice"){let back=cu_s("notice_return");if !h_len(back){back="chat";}cu_set("page",back);return cu_command("none");}
     if !h_equal(page,"chat"){cu_set("page","chat");return cu_command("hide_keyboard");}
+    if aw_full() || aw_float(){return aw_action("window_dock","");}
     if mini_open(){return mini_close();}
     if cu_thread_open(){return cu_thread_switch(0);}
     if cu_desktop(){let command=cu_command("focus");j_set(command,"key",j_string("composer-draft"));return command;}
@@ -180,16 +184,24 @@ fn cu_event(event){
         command=cu_command("script_timing");j_set(command,"mode",j_string(mode));j_set(command,"ms",j_int(ms));return command;
     }
     if cu_desktop() && h_equal(action,"discard_script") && cu_n("script_paused") && !cu_n("busy"){return cu_command(action);}
+    let linked=cu_link_event(action);if linked{return linked;}
     if cu_desktop() && h_equal(action,"settings_section"){
         if id<0 || id>2{return c_error("Invalid settings section.");}let section="model";if id==1{section="access";}if id==2{section="account";command=cu_command("refresh_account");}cu_set("settings_section",section);return command;
     }
-    if cu_desktop() && h_equal(action,"select_account"){
+    if h_equal(action,"select_account"){
         if cu_n("busy") || cu_n("account_busy") || cu_account_login_running(){return command;}if !h_starts(key,"settings-account-use-"){return c_error("Invalid account selection.");}
         let rows=cu_a("accounts");let i=0;while i<j_count(rows){let row=j_at(rows,i);if h_equal(cj_text(row,"id"),key+21) && cj_int(row,"available") && !cj_int(row,"active"){command=cu_command("select_account");j_set(command,"id",j_need(row,"id"));return command;}i=i+1;}return c_error("Saved account is no longer available.");
     }
-    if cu_desktop() && (h_equal(action,"cancel_account_login") || h_equal(action,"open_account_login")){return cu_command(action);}
-    if cu_desktop() && h_equal(action,"copy_account_login"){
+    if !cu_desktop() && h_equal(action,"remove_account"){
+        if cu_n("busy") || cu_n("account_busy") || cu_account_login_running(){return command;}if !h_starts(key,"settings-account-remove-"){return c_error("Invalid account removal.");}
+        let rows=cu_a("accounts");let i=0;while i<j_count(rows){let row=j_at(rows,i);if h_equal(cj_text(row,"id"),key+24){command=cu_command("remove_account");j_set(command,"id",j_need(row,"id"));return command;}i=i+1;}return c_error("Saved account no longer exists.");
+    }
+    if h_equal(action,"cancel_account_login") || h_equal(action,"open_account_login"){return cu_command(action);}
+    if h_equal(action,"copy_account_login"){
         let url=cj_text(cj_get(cu_state,"account_login"),"url");if !h_len(url){return command;}command=cu_command("copy");j_set(command,"text",j_string(url));return command;
+    }
+    if h_equal(action,"copy_account_code"){
+        let code=cj_text(cj_get(cu_state,"account_login"),"code");if !h_len(code){return command;}command=cu_command("copy");j_set(command,"text",j_string(code));return command;
     }
     if cu_desktop() && h_equal(action,"desktop_sidebar"){
         if cu_n("viewport_width")<960{cu_int("workspace_drawer",!cu_n("workspace_drawer"));return command;}
@@ -233,7 +245,7 @@ fn cu_event(event){
     }
     if h_equal(action,"close_thread"){return cu_thread_switch(0);}
     if h_equal(action,"retry_reply"){
-        if cu_n("busy") || cu_n("continuation") || !login_retryable(cu_state,id){return command;}
+        if cu_n("busy") || cu_n("continuation") || cu_login_blocked() || !login_retryable(cu_state,id){return command;}
         let target=cj_int(j_at(cu_a("cards"),id-1),"thread_id");
         cu_int("reply_thread",target);
         command=cu_command("retry_reply");j_set(command,"card_id",j_int(id));j_set(command,"thread_id",j_int(target));return command;
@@ -253,13 +265,13 @@ fn cu_event(event){
                 if clock{
                     if h_equal(cj_text(clock,"kind"),"ask_clock_time"){cu_notice("AM or PM? Add AM, PM, or use a 24-hour time like 07:00.");return command;}
                     cu_set("draft","");cu_int("card_offset",0);cu_int("clock_hidden",0);
-                    if mini_open(){mini_close();}return clock;
+                    if mini_open() && !aw_attached(){mini_close();}return clock;
                 }
             }
             let minutes=mini_focus_request(text);
             if minutes && mini_stock("pomodoro"){
                 cu_set("focus_request",text);cu_set("draft","");cu_int("card_offset",0);
-                if mini_open(){mini_close();}
+                if mini_open() && !aw_attached(){mini_close();}
                 command=mini_timer_action("mini_toggle",minutes);
                 j_set(command,"keyboard",j_string("hide"));return command;
             }
@@ -285,6 +297,7 @@ fn cu_event(event){
     if cu_desktop() && h_starts(action,"desktop_clock_"){return desktop_clock_event(action,id,type,value);}
     if h_starts(action,"box_"){return cu_box_event(action,type,key);}
     if h_starts(action,"media_"){return cu_media_event(action,id,type,key);}
+    if h_starts(action,"window_"){return aw_action(action,key);}
     if h_starts(action,"mini_"){return mini_event(action,id,type,value);}
     if h_equal(action,"apps"){
         cu_set("page","apps");cu_set("apps_query","");
@@ -322,15 +335,28 @@ fn cu_event(event){
     }
     // Settings/session changes and file pickers are gated by the shared model.
     if cu_n("busy"){cu_notice("Stop the current reply to change conversations or settings.");return command;}
+    if !cu_desktop() && h_equal(cu_s("page"),"accounts") && (h_equal(action,"opencode_key") || h_equal(action,"opencode_remove")){
+        if cu_n("account_busy") || cu_account_login_running() || (h_equal(action,"opencode_remove") && !cu_n("opencode_enabled")){return command;}
+        return cu_command(action);
+    }
+    if h_equal(action,"check_account") || h_equal(action,"refresh_login"){
+        if cu_desktop() || cu_n("account_busy") || !cu_n("authenticated") || cu_account_login_running(){return command;}
+        if h_equal(action,"refresh_login") && !cj_int(cj_get(cu_state,"account_login"),"can_refresh"){return command;}
+        return cu_command(action);
+    }
     if h_equal(action,"relogin"){
         if cu_n("account_busy"){return command;}
-        if !cu_desktop(){cu_set("page","chat");return cu_command("import_auth");}
-        cu_int("login_return",1);cu_set("page","settings");cu_set("settings_section","account");
-        if cu_account_login_running(){return command;}
+        cu_int("login_return",1);
+        if cu_desktop(){cu_set("page","settings");cu_set("settings_section","account");}
+        else{cu_set("page","accounts");}
+        if cu_account_login_running() && id!=1{return command;}
         action="start_account_login";
     }
-    if cu_desktop() && h_equal(action,"start_account_login"){
-        if cu_n("account_busy"){return command;}if id<0 || id>1{return c_error("Invalid sign-in method.");}let method="browser";if id==1{method="device";}cu_set("page","settings");cu_set("settings_section","account");command=cu_command("start_account_login");j_set(command,"method",j_string(method));return command;
+    if h_equal(action,"start_account_login"){
+        if cu_n("account_busy"){return command;}if id<0 || id>1{return c_error("Invalid sign-in method.");}let method="browser";if id==1{method="device";}
+        if cu_desktop(){cu_set("page","settings");cu_set("settings_section","account");}
+        else{cu_set("page","accounts");}
+        command=cu_command("start_account_login");j_set(command,"method",j_string(method));return command;
     }
     if cu_desktop() && h_equal(action,"projects"){cu_int("workspace_drawer",0);cu_set("page","projects");return cu_command("hide_keyboard");}
     if cu_desktop() && h_equal(action,"project_new_chat"){
@@ -346,18 +372,27 @@ fn cu_event(event){
         if j_count(cu_a("attachments"))>=4{cu_notice("Attach up to four files per message.");return command;}cu_set("page","attachments");return cu_command("hide_keyboard");
     }
     if h_equal(action,"conversations"){cu_set("page","conversations");cu_int("sessions_loading",1);cu_set("sessions_error","");return cu_command("load_sessions");}
+    if h_equal(action,"idle_summary_toggle") && !cu_n("busy"){
+        command=cu_command("idle_summary_setting");j_set(command,"disabled",j_bool(!cu_n("idle_summary_disabled")));return command;
+    }
     if h_equal(action,"permissions"){let page="permissions";if cu_desktop(){page="settings";cu_set("settings_section","access");}cu_set("page",page);return cu_command("hide_keyboard");}
+    if !cu_desktop() && h_equal(action,"accounts"){cu_set("page","accounts");command=cu_command("refresh_account");j_set(command,"keyboard",j_string("hide"));return command;}
     if !cu_desktop() && h_equal(action,"connection"){cu_set("page","connection");return cu_command("hide_keyboard");}
-    if !cu_desktop() && h_equal(action,"desktop_approvals"){cu_set("page","chat");return cu_command(action);}
+    if !cu_desktop() && (h_equal(action,"desktop_approvals") || h_equal(action,"share_app") || h_equal(action,"share_device")){cu_set("page","chat");return cu_command(action);}
     if h_equal(action,"new_session") || h_equal(action,"compact") || h_equal(action,"resume_main") || h_equal(action,"import_auth") || h_equal(action,"gallery") || h_equal(action,"camera") || h_equal(action,"files"){
         if cu_desktop() && h_equal(action,"new_session"){cu_sidebar_reveal(cu_s("project_id"));}
-        if !(cu_desktop() && h_equal(cu_s("page"),"settings") && h_equal(action,"import_auth")){cu_set("page","chat");}return cu_command(action);
+        let keep_accounts=(cu_desktop() && h_equal(cu_s("page"),"settings")) || (!cu_desktop() && h_equal(cu_s("page"),"accounts"));
+        if !(keep_accounts && h_equal(action,"import_auth")){cu_set("page","chat");}return cu_command(action);
     }
     return c_error("Unknown UI action.");
 }
 fn cu_session_summary(saved){
     let history=cu_array(saved,"messages");if cj_int(saved,"active_thread"){history=cu_array(cj_get(cj_get(saved,"thread_contexts"),"0"),"messages");}let title="New conversation";let preview="No messages yet";let titled=0;let i=0;
     while i<j_count(history){let item=j_at(history,i);let role=cj_text(item,"role");let text=cj_text(item,"content");if (h_equal(role,"user") || h_equal(role,"assistant")) && h_len(h_trim(text)){if !titled && h_equal(role,"user"){title=text;titled=1;}preview=rt_plain(text);}i=i+1;}
+    // History is shared with paired browsers. Never copy unsent text into a preview.
+    if !titled && (cj_int(saved,"has_draft") || h_len(cj_text(cj_get(saved,"navigation"),"draft")) || j_count(cu_array(saved,"pending_attachments"))){
+        title="Draft";preview="Unsent message";titled=1;
+    }
     let result=j_object();if !titled{j_set(result,"empty",j_bool(1));}j_set(result,"title",j_string(cu_clip(title,256)));j_set(result,"preview",j_string(cu_clip(preview,180)));return result;
 }
 fn cu_link_hex(c){if c>=48 && c<=57{return c-48;}if c>=65 && c<=70{return c-55;}if c>=97 && c<=102{return c-87;}return -1;}
@@ -398,22 +433,48 @@ fn cu_ui_host(request){
     if data && cj_get(data,"worker_owner") && cj_int(data,"worker_owner")!=cu_n("worker"){data=0;}
     if cu_desktop() && !cu_sidebar() && data && cj_get(data,"project_id") && !h_equal(cj_text(data,"project_id"),cu_s("project_id")){cu_set("query","");cu_int("session_offset",0);}
     cu_merge(cu_state,data);
+    // A login or link check can fail after Submit cleared the composer.
+    // Restore only the original thread and never overwrite a newer draft.
+    if !cu_desktop() && h_equal(action,"update") && h_len(cj_text(request,"unsent")){
+        let lane=cj_int(request,"unsent_thread");let text=cj_text(request,"unsent");
+        if lane==cu_thread(){
+            if !h_len(cu_s("draft")){cu_set("draft",text);}
+        }else{
+            let drafts=cu_copy(cj_get(cu_state,"thread_drafts"));
+            if !h_len(cj_text(drafts,m_int(lane))){j_set(drafts,m_int(lane),j_string(text));j_set(cu_state,"thread_drafts",drafts);}
+        }
+    }
     if cj_int(request,"now_ms"){
         cu_int("now_ms",cj_int(request,"now_ms"));
         if !chat_frame{mini_sync();}
     }
-    if cu_desktop() && cu_n("login_return"){
+    // Only the Android host sets this flag when loading a saved conversation.
+    // An old rejection does not establish that the currently selected login failed.
+    if !cu_desktop() && h_equal(action,"update") && cj_int(data,"check_saved_login") && !cu_link_active() && cu_n("authenticated") && !cu_n("opencode_active") && !cu_login_blocked() && !cu_n("busy") && !cu_n("account_busy") && !cu_account_login_running(){
+        let cards=cu_a("cards");let count=j_count(cards);
+        if count>cu_n("login_restored_through"){
+            let last=j_at(cards,count-1);
+            if h_equal(cj_text(last,"kind"),"error") && login_required(cj_text(last,"text")){
+                command=cu_command("check_account");
+                if cj_int(cj_get(cu_state,"account"),"can_refresh"){j_set(command,"recover",j_bool(1));}
+            }
+        }
+    }
+    if !cu_desktop() && h_equal(cu_s("page"),"notice") && login_required(cu_s("notice")) && h_equal(cj_text(cj_get(data,"account_login"),"status"),"verified"){cu_back();}
+    if cu_n("login_return"){
         let login=cj_get(data,"account_login");
-        if cj_int(data,"login_updated") && h_equal(cu_s("page"),"settings") && h_equal(cu_settings_section(),"account"){
+        let on_accounts=(cu_desktop() && h_equal(cu_s("page"),"settings") && h_equal(cu_settings_section(),"account")) || (!cu_desktop() && h_equal(cu_s("page"),"accounts"));
+        if cj_int(data,"login_updated") && on_accounts && !cu_login_blocked(){
             cu_set("page","chat");cu_int("login_return",0);
         }
-        if h_equal(cj_text(login,"status"),"cancelled") || !h_equal(cu_s("page"),"settings"){cu_int("login_return",0);}
+        if h_equal(cj_text(login,"status"),"cancelled") || (cu_desktop() && !h_equal(cu_s("page"),"settings")) || (!cu_desktop() && !h_equal(cu_s("page"),"accounts")){cu_int("login_return",0);}
     }
     cu_restore_settings();cws_update(data);
     if cu_desktop() && h_equal(cu_s("page"),"chat") && data && (cj_get(data,"workspace_file") || cj_get(data,"workspace_saved") || cj_get(data,"workspace")){j_set(command,"focus_key",j_string(cws_focus_key(cws_focused())));}
     if h_equal(action,"restore"){
         if cu_desktop() && cu_single_chat() && h_equal(cu_s("page"),"conversations"){cu_set("page","chat");}
         if h_equal(cu_s("page"),"conversations"){cu_int("sessions_loading",1);command=cu_command("load_sessions");}
+        else if !cu_desktop() && h_equal(cu_s("page"),"accounts"){command=cu_command("refresh_account");}
         else if !cu_desktop() && h_equal(cu_s("page"),"apps"){command=cu_command("load_apps");}
         else if h_equal(cu_s("page"),"workers") && cu_n("worker"){command=cu_command("load_worker");j_set(command,"id",j_int(cu_n("worker")));}
     }
@@ -459,6 +520,18 @@ fn cu_ui_host(request){
         command=cu_command("load_worker");j_set(command,"id",j_int(cu_n("worker")));
     }
     cm_packet_end(chat_frame,request);
+    if h_len(cj_text(before,"session_id")) && !h_equal(cj_text(before,"session_id"),cu_s("session_id")) &&
+        h_len(cu_s("window_anchor")){mini_close();}
     if chat_frame && cj_int(request,"now_ms"){cu_int("now_ms",cj_int(request,"now_ms"));mini_sync();}
-    let next=cu_prepare();let out=j_object();let wake=mini_wake();if wake{j_set(out,"wake_ms",j_int(wake));}j_set(out,"version",j_int(1));j_set(out,"state",cu_state);j_set(out,"ops",j_parse(ui_compiled_diff(old,next,index,ui_index)));j_set(out,"command",command);return out;
+    let out=j_object();
+    if h_equal(action,"window_frame"){aw_frame(request);}
+    if h_equal(action,"window_host"){aw_host(request);}
+    if h_equal(action,"open_app"){
+        command=mini_from_chat(request,out);
+        let id=cj_text(request,"app_id");let kind=cj_text(command,"kind");
+        if cj_int(out,"launch_ok") && !h_starts(id,"linux:") && !h_equal(kind,"launch_app") &&
+            !h_equal(kind,"open_browser") && !h_equal(kind,"new_alarm_draft") && !aw_attached(){aw_link();}
+    }
+    cu_link_cleanup();
+    let next=cu_prepare();let wake=cu_login_wake(mini_wake());if wake{j_set(out,"wake_ms",j_int(wake));}j_set(out,"version",j_int(1));j_set(out,"state",cu_state);j_set(out,"ops",j_parse(ui_compiled_diff(old,next,index,ui_index)));j_set(out,"command",command);return out;
 }

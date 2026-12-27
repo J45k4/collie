@@ -16,6 +16,8 @@ fn mini_fill(selected){if selected{return "#b6e39f";}return "#202c33";}
 fn mini_tone(selected){if selected{return "#132316";}return "#bfced7";}
 fn mini_full_card(){return cu_desktop() && cu_content_width()>=484;}
 fn mini_clock_pad(){if mini_full_card(){return 20;}return 10;}
+fn mini_clock_gap(){if mini_full_card(){return 9;}return 4;}
+fn mini_clock_link(){if aw_timer_card(){return "Dock here";}return "Open on the right  →";}
 fn mini_clock_art_height(){
     if !cu_desktop(){return 130;}
     // The lake is a 3:1 image. Subtract the transcript gutters and card stroke.
@@ -29,9 +31,12 @@ view mini_timer_toggle(key,weight){
     }
 }
 view mini_clock_header(){
-    row("mini-clock-head",gap:9,padding_x:mini_clock_pad()){
+    row("mini-clock-head",gap:mini_clock_gap(),padding_x:mini_clock_pad()){
         image("mini-clock-icon",source:"resource:drawable/collie_timer",width:24,height:24);
         text("mini-clock-title",text:"Focus Timer",size:cu_body_size(),font:"medium",color:"#edf2ed",weight:1,max_lines:1);
+        if !mini_open() && aw_supported(){
+            button("timer-detach",text:"Detach",description:"Detach Focus Timer",action:"window_timer",min_height:42,padding_x:6,size:14,color:"#c5e3ae");
+        }
         if cu_desktop(){
             row("mini-expand",description:"Expand Focus Timer",action:"mini_expand",min_height:38,padding_x:7,gap:9,radius:10){
                 if mini_full_card(){text("mini-expand-text",text:"Expand",size:16,color:"#edf2ed");}
@@ -41,7 +46,7 @@ view mini_clock_header(){
                 image("mini-hide-symbol",source:"resource:collie/close",width:21,height:21,position:"center");
             }
         }else{
-            button("mini-expand",text:"Expand  ↗",description:"Expand Focus Timer",action:"mini_expand",min_height:42,padding_x:6,size:14,color:"#edf2ed",align:"center");
+            use aw_icon_button("mini-expand","expand","Expand Focus Timer","mini_expand");
             button("mini-hide",text:"×",description:"Hide timer from chat",action:"mini_pin",width:36,min_height:42,align:"center",size:20,color:"#afbec2");
         }
     }
@@ -64,7 +69,7 @@ view mini_inline(){
             row("mini-linked",gap:10,action:"mini_inline",description:"Return timer to chat",padding:14,background:"#192329",radius:13,border_width:1,border_color:"#3d4d55"){
                 image("mini-linked-icon",source:"resource:drawable/collie_timer",width:20,height:20);
                 text("mini-linked-name",text:"Focus Timer",size:15,font:"medium",color:"#edf2ed",weight:1);
-                text("mini-linked-side",text:"Open on the right  →",size:13,color:"#afbec2");
+                text("mini-linked-side",text:mini_clock_link(),size:13,color:"#afbec2");
             }
         }else{
             column("mini-clock",background:"#192329",border_color:"#3d4d55",border_width:1,radius:16,padding_x:1,padding_y:9,gap:9){
@@ -103,17 +108,42 @@ fn mini_session_label(){
     let n=cj_int(mini_timer(),"sessions");if n<0{n=0;}if n==1{return "1 focus session completed";}
     return m_cat(m_int(n)," focus sessions completed");
 }
-fn mini_card_height(){if cu_desktop(){return (mini_panel_width()-44)/3;}return 138;}
-fn mini_dial(){if cu_desktop() && mini_panel_width()>=448 && cu_n("viewport_height")>=795{return 230;}return 182;}
-fn mini_dial_text(){if mini_dial()>182{return 50;}return 40;}
-view mini_timer_screen(){
+fn mini_card_height(){
+    if !cu_desktop(){return 138;}
+    let h=(mini_panel_width()-44)/3;
+    if aw_full(){return aw_limit(h,0,aw_vertical()-555);}
+    return h;
+}
+fn mini_timer_room(){
+    if !aw_attached(){return 0;}
+    // Reserve the toolbar and resize handle before sizing the countdown.
+    if aw_float(){return aw_height()-53-36;}
+    if aw_inline(){return aw_height()-53;}
+    if aw_vertical()<680{return aw_vertical()-53;}
+    return 0;
+}
+fn mini_dial(){
+    let room=mini_timer_room();
+    if room{return aw_limit(room-162,74,200);}
+    if cu_desktop() && mini_panel_width()>=448 && cu_n("viewport_height")>=795{return 230;}return 182;
+}
+fn mini_dial_text(){
+    if mini_timer_room(){return mini_dial()/4;}
+    if mini_dial()>182{return 50;}return 40;
+}
+fn mini_timer_spacing(n){if mini_timer_room(){return 8;}return n;}
+view mini_timer_modes(){
     let focus=!cj_int(mini_timer(),"break_mode");
-    column("timer-main",gap:24,padding:22){
-        image("timer-landscape",source:"resource:drawable/collie_lake",height:mini_card_height(),radius:13);
-        row("timer-modes",padding:3,gap:4,radius:17,background:"#202c33",border_width:1,border_color:"#34444e"){
-            button("timer-focus",action:"mini_focus",text:mini_duration_label(),min_height:42,weight:1,align:"center",size:15,font:"medium",color:mini_tone(focus),background:mini_fill(focus),radius:12);
-            button("timer-break",action:"mini_break",text:"Break · 5 min",min_height:42,weight:1,align:"center",size:15,font:"medium",color:mini_tone(!focus),background:mini_fill(!focus),radius:12);
-        }
+    row("timer-modes",padding:3,gap:4,radius:17,background:"#202c33",border_width:1,border_color:"#34444e"){
+        button("timer-focus",action:"mini_focus",text:mini_duration_label(),min_height:42,weight:1,align:"center",size:15,font:"medium",color:mini_tone(focus),background:mini_fill(focus),radius:12);
+        button("timer-break",action:"mini_break",text:"Break · 5 min",min_height:42,weight:1,align:"center",size:15,font:"medium",color:mini_tone(!focus),background:mini_fill(!focus),radius:12);
+    }
+}
+view mini_timer_screen(){
+    let room=mini_timer_room();let short=room && room<208;
+    column("timer-main",gap:mini_timer_spacing(24),padding:mini_timer_spacing(22)){
+        if !room{image("timer-landscape",source:"resource:drawable/collie_lake",height:mini_card_height(),radius:13);}
+        if !short{use mini_timer_modes();}
         row("timer-dial-row",align:"center"){
             stack("timer-dial",width:mini_dial(),height:mini_dial()){
                 image("timer-ring",source:cu_k("resource:collie/ring/",mini_progress()),width:mini_dial(),height:mini_dial());
@@ -132,6 +162,7 @@ view mini_timer_screen(){
                 button("timer-reset",text:"Reset",action:"mini_reset",description:"Reset timer",weight:1,min_height:49,size:16,align:"center",radius:14,border_color:"#40515a",border_width:1,color:"#edf2ed");
             }
         }
+        if short{use mini_timer_modes();}
         text("timer-sessions",text:mini_session_label(),size:16,color:"#afbec2",align:"center");
     }
 }
@@ -176,6 +207,7 @@ view mini_list(notes){
 fn mini_pin_text(){if cj_int(mini_timer(),"pinned"){return "Unpin";}return "Pin to chat";}
 fn mini_pin_fill(){if cj_int(mini_timer(),"pinned"){return "#34533a";}return "#172127";}
 fn mini_header_title(id){
+    if aw_native(){return cu_s("window_title");}
     if h_equal(id,"container") && mini_panel_width()<416 && (cu_n("box_running") || cu_n("box_starting")){return "Desktop";}
     return cj_text(mini_entry(id),"title");
 }
@@ -183,50 +215,105 @@ fn mini_close_hint(){if term_open(){return "Hide Terminal and keep shells runnin
 view mini_exit(icon){
     button("mini-close",text:icon,description:"Back to chat",action:"mini_close",align:"center",width:38,height:44,size:23,color:"#edf2ed");
 }
+// The same keyed subtree lives in the timeline, the side panel or the top
+// layer. The native adapters keep focus, playback and web content alive.
+fn aw_display_width(){
+    if aw_attached(){return mini_panel_width();}
+    if term_open(){return term_width();}
+    if !cu_desktop(){return aw_space();}
+    return mini_panel_width();
+}
+fn aw_round(){if aw_inline() || aw_float(){return 18;}return 0;}
+fn aw_line(){if aw_float(){return 1;}return 0;}
+fn aw_header_size(){if aw_display_width()<420{return 15;}return 17;}
+fn aw_padding(regular,compact){if aw_display_width()<330{return compact;}return regular;}
+fn aw_title_action(){if aw_float(){return "window_drag";}return "";}
+fn aw_title(id){
+    let label=mini_header_title(id);
+    if aw_float(){return m_cat("⋮⋮  ",label);}
+    return label;
+}
+fn aw_title_hint(id){
+    let label=mini_header_title(id);if aw_float(){return m_cat("Move window · ",label);}return label;
+}
+fn aw_status(){if aw_float(){return "Floating";}return "Expanded";}
+fn aw_expand_label(){if aw_float(){return "Dock";}return "In chat";}
+view aw_attachment(){
+    column("window-message"){
+    if aw_inline(){use mini_screen();}
+    else{
+        row("window-receipt",gap:10,padding_x:14,padding_y:6,radius:14,background:"#19252b"){
+            text("window-receipt-title",text:mini_header_title(cu_s("mini_open")),size:15,font:"medium",max_lines:1,weight:1,color:"#e4ece9");
+            text("window-receipt-state",text:aw_status(),size:13,color:"#9db0b4");
+            button("window-return",text:"Dock here",description:"Return app to this message",action:"window_dock",size:14,min_height:42,padding_x:6,color:"#c5e3ae");
+        }
+    }
+    }
+}
+fn aw_icon(name){
+    if cu_desktop(){return m_cat("resource:collie/",name);}
+    return m_cat("resource:drawable/collie_",name);
+}
+fn aw_fill(name){if h_equal(name,"pin"){return mini_pin_fill();}return "#00000000";}
+fn aw_icon_height(name){if h_equal(name,"resize"){return 36;}return 44;}
+view aw_icon_button(key,name,hint,action){
+    stack(key,width:40,height:aw_icon_height(name),action:action,description:hint,background:aw_fill(name),radius:10){
+        image(cu_key(key,"-symbol"),source:aw_icon(name),width:22,height:22,position:"center");
+    }
+}
+view aw_controls(){
+    row("window-actions",width:-2){
+        if !aw_inline(){
+            button("window-dock",text:aw_expand_label(),action:"window_dock",description:"Dock in chat",align:"center",padding_x:7,min_height:44,color:"#c5e3ae",size:14);
+        }
+        if !aw_float(){
+            button("window-detach",text:"Detach",description:"Detach",action:"window_detach",align:"center",padding_x:8,min_height:44,radius:12,color:"#c5e3ae",size:14);
+        }
+        if aw_inline() || aw_float(){
+            if h_equal(cu_s("window_host"),"preview"){
+                button("window-expand",text:"View",action:"window_expand",description:"Expand window",padding_x:8,min_height:44,align:"center",size:14,color:"#dfebe6");
+            }else{use aw_icon_button("window-expand","expand","Expand window","window_expand");}
+        }
+    }
+}
 view mini_screen(){
     let id=cu_s("mini_open");let timer=h_equal(id,"pomodoro");
-    column("mini-panel",height:-1,background:"#172127",hidden:cu_chat_hidden()){
-        row("mini-header",padding_x:18,padding_y:9,gap:12){
-            if !cu_desktop(){use mini_exit("←");}
-            else{
+    column("mini-panel",height:aw_height(),width:aw_width(),action:"window_surface",radius:aw_round(),border_width:aw_line(),border_color:"#50645d",background:"#172127",hidden:cu_chat_hidden()){
+        row("mini-header",padding_x:aw_padding(10,6),padding_y:4,gap:3){
+            if !cu_desktop() && !aw_native() && !aw_attached(){use mini_exit("←");}
+            if cu_desktop() && aw_display_width()>=448 && !aw_float(){
                 if term_open(){use term_icon("mini-icon");}
+                else{if h_equal(id,"android"){use cu_phone_icon("mini-icon");}
                 else{if h_equal(id,"container"){use cu_box_icon("mini-icon");}
                 else{if h_equal(id,"streams"){use cu_media_icon("mini-icon");}
-                else{image("mini-icon",source:mini_icon_source(id),width:27,height:27);}}}
+                else{image("mini-icon",source:mini_icon_source(id),width:27,height:27);}}}}
             }
-            text("mini-title",text:mini_header_title(id),weight:1,size:cu_title_size()-2,font:"medium",color:"#edf2ed",max_lines:1);
+            text("mini-title",text:aw_title(id),description:aw_title_hint(id),action:aw_title_action(),min_height:44,padding_x:aw_padding(5,3),weight:1,size:aw_header_size(),font:"medium",color:"#edf2ed",max_lines:1);
+            if aw_supported(){use aw_controls();}
             if term_open(){
-                button("terminal-new",action:"terminal_new",text:"＋ New",description:"Start a new shell in the current project",align:"center",min_height:38,padding_x:12,color:"#c5e3ae",background:"#23372c",radius:10,size:14);
+                button("terminal-new",action:"terminal_new",text:"＋ New",description:"Start a new shell in the current project",align:"center",min_height:38,padding_x:7,color:"#c5e3ae",background:"#23372c",radius:10,size:14);
             }
-            if h_equal(id,"container") && (cu_n("box_running") || cu_n("box_starting")){
-                button("box-stop",action:"box_stop",text:"Stop",description:"Stop and delete the container desktop",align:"center",min_height:46,padding_x:14,color:"#ffbab4",background:"#32272b",radius:12,size:14);
+            if (h_equal(id,"container") || h_equal(id,"android")) && (cu_n("box_running") || cu_n("box_starting")){
+                button("box-stop",action:"box_stop",text:"Stop",description:cu_box_stop_hint(),align:"center",min_height:46,padding_x:7,color:"#ffbab4",background:"#32272b",radius:12,size:14);
             }
             if h_equal(id,"streams") && (cu_n("media_video") || cu_n("media_audio")){
-                button("media-stop",action:"media_stop",text:"Stop",description:"Stop playback",align:"center",min_height:48,padding_x:15,color:"#ffbab4",background:"#32272b",radius:12,size:14);
+                button("media-stop",action:"media_stop",text:"Stop",description:"Stop playback",align:"center",min_height:48,padding_x:aw_padding(15,9),color:"#ffbab4",background:"#32272b",radius:12,size:14);
             }
-            if timer{
-                if cu_desktop(){
-                    stack("mini-pin",action:"mini_pin",description:mini_pin_text(),width:40,height:42,background:mini_pin_fill(),radius:11){
-                        image("mini-pin-symbol",source:"resource:collie/pin",width:24,height:24,position:"center");
-                    }
-                }else{button("mini-pin",text:mini_pin_text(),action:"mini_pin",min_height:42,padding_x:7,align:"center",size:13,color:"#c5e3ae");}
-            }
-            if cu_desktop(){
-                stack("mini-close",description:mini_close_hint(),action:"mini_close",width:40,height:44,radius:10){
-                    image("mini-close-mark",source:"resource:collie/close",width:25,height:25,position:"center");
-                }
-            }
+            if timer{use aw_icon_button("mini-pin","pin",mini_pin_text(),"mini_pin");}
+            if cu_desktop(){use aw_icon_button("mini-close","close",mini_close_hint(),"mini_close");}
+            else{if aw_attached() && !aw_native(){use mini_exit("×");}}
         }
         column("mini-header-rule",height:1,background:"#303d44");
+        if aw_native(){stack("window-content",weight:1);}
         if term_open(){use term_screen();}
-        else{
+        if !aw_native() && !term_open(){
             scroll("mini-scroll",weight:1){
                 column("mini-body"){
                     if timer{use mini_timer_screen();}
                     else{
                         if h_equal(id,"clock"){use desktop_clock_screen();}
                         else{
-                            if h_equal(id,"container"){use cu_box_screen();}
+                            if h_equal(id,"container") || h_equal(id,"android"){use cu_box_screen();}
                             else{if h_equal(id,"streams"){use cu_media_screen();}
                             else{use mini_list(h_equal(id,"notes"));}}
                         }
@@ -234,10 +321,16 @@ view mini_screen(){
                 }
             }
         }
-        if h_equal(id,"container") && !mini_split() && cu_n("box_running"){use chat_composer();}
-        if !cu_desktop() && !h_equal(id,"streams"){
+        if (h_equal(id,"container") || h_equal(id,"android")) && !aw_attached() && !mini_split() && cu_n("box_running"){use chat_composer();}
+        if !cu_desktop() && !aw_native() && !h_equal(id,"streams") && !aw_attached(){
             column("mini-footer-rule",height:1,background:"#303d44");
             button("mini-edit",text:"Edit with Collie",action:"mini_edit",min_height:52,align:"center",size:15,color:"#c5e3ae");
+        }
+        if aw_float(){
+            row("window-foot",padding_x:10){
+                column("window-foot-space",weight:1);
+                use aw_icon_button("window-resize","resize","Resize window","window_resize");
+            }
         }
     }
 }

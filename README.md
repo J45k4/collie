@@ -1,5 +1,8 @@
 # Collie
 
+See the [0.0.1 installation guide and release notes](CHANGELOG.md#001)
+for Android ARM64 and Linux x86-64.
+
 A conversational agent harness written in Flexscript. Ordinary text streams to
 the user. The model has one native tool, `flexscript`, which accepts raw source
 and executes it in the restricted VM. Collie returns program output and errors
@@ -11,15 +14,38 @@ The harness supplies language/runtime APIs and access limits, not an agent-memor
 schema. Committed data survives subsequent programs, model-context compaction,
 and session resume.
 
-The CLI, authentication, HTTPS/SSE transport, tool handling, agent loop and
+The CLI, authentication, WebSocket and HTTPS transports, tool handling, agent loop and
 Linux execution adapter use Flexscript. The build, test runners, emulator
 peers, benchmarks and container launcher also compile with Flexscript.
-Collie needs no Python installation. HTTPS uses Flexscript's
+Collie needs no Python installation. Linux networking uses Flexscript's
 existing OpenSSL FFI. Linux isolation uses Bubblewrap and prlimit. Android
 now has a [native app](android/README.md) that embeds the same compiler, checked
-VM, provider protocol and FlexDB behind Android lifecycle, UI and HTTPS adapters.
+VM, provider protocol and FlexDB behind Android lifecycle, UI and network adapters.
+On Android, [account fallback](android/README.md#automatic-fallback-and-opencode-go)
+tries other saved ChatGPT accounts on a usage limit and can use OpenCode Go
+with GLM-5.4 when enabled on the phone.
 
-The [Linux desktop app](desktop/README.md) and Android app open to one main chat.
+On Linux, `collie` opens the desktop and `collie serve` runs the
+[browser interface](web/README.md) from the same executable. They share one
+host, active chat, history, account and running tasks. Start either first.
+Keep the server running to continue from a phone after closing the window.
+
+Run `./build.sh web --install`, then `collie serve`. Open the
+[local app](http://127.0.0.1:8789/) and run `collie pair` in another terminal
+for a one-time code. The [remote access guide](web/README.md#remote-access)
+covers SSH tunnels, Tailscale and your own HTTPS domain.
+
+Android, desktop, web and terminal chats open a [Codex WebSocket](docs/codex-latency.md)
+by default and reuse it for tool results in the same turn. HTTPS streaming
+remains available if the network blocks the upgrade. A dropped connection
+after dispatch stops the request to avoid duplicate generations or actions.
+
+Launching the [Linux desktop app](desktop/README.md) or tapping the Android
+app icon opens a fresh chat. If Collie is still working, it keeps that chat
+open. Use **New chat** in the header (**Ctrl+N** on desktop) to start another
+conversation in the same view. On Android, look for the speech bubble with a
+plus next to **Apps**. Returning from another app keeps your place.
+
 Choose **Reply in thread** under your message or Collie’s reply for a follow-up.
 The thread opens on the right on desktop and fills the screen on phones and
 narrow windows. Select the reply count or **Threads** to pick it up again.
@@ -33,12 +59,28 @@ question that prompted it. Each thread keeps its own draft and model history.
 Files, workspace data and permissions are shared with the main chat. Collie
 can respond in one place at a time within a conversation.
 
-Open **Apps** for Focus Timer, Quick Notes and Tally Counters. You can also
-type **Set a timer for five minutes** or **Wake me at 7:30 AM** in the main
+Ask the main chat to **show Quick Notes**, **open Focus Timer** or **show
+Tally Counters**. Collie can open the apps available in **Apps** for you.
+On Linux, ask **open Blender** to launch an installed desktop app or **go
+to YouTube** to browse in a visible guest Firefox window. Launching a host
+app does not share your desktop with the model.
+
+On Android and Linux, apps opened from the main chat appear under the
+message that requested them. Choose **Detach** to float the live app
+inside Collie, drag the title to move it and use the lower-right corner
+to resize it. **Dock** puts it back under the same message. You can also
+expand it to use the whole chat area. Collie shows one live app at a time.
+Installed Linux programs and Android's system Clock use their own windows.
+
+Type **Set a timer for five minutes** or **Wake me at 7:30 AM** in the main
 chat. Clear requests start immediately. On [Android](android/README.md#voice-input-and-clocks)
 the microphone accepts the same requests and the phone’s Clock app handles
 the alert. On [Linux](desktop/README.md#apps-and-clocks) keep Collie running
 for alerts. A focus session is a separate countdown you can pin in chat.
+
+On Android, [link your desktop accounts](android/README.md#use-desktop-accounts-on-android)
+to use your computer’s subscriptions while connected. Phone logins remain
+available when the computer is offline.
 
 Open **Apps → Streams** to watch a desktop, webcam or RTSP feed and choose
 audio from the same computer or a different one. [Pair a Linux publisher](docs/streams.md)
@@ -48,10 +90,61 @@ to the sound or inspect a specific moment in the video. Try the
 [disposable Linux desktop example](examples/linux-desktop/README.md) to see
 Flexscript drive Firefox with mouse, keyboard and screen feedback.
 
+On Linux, ask **show Firefox profiles** or open **Apps → Container desktop**.
+Choose **Personal** or
+**Work** to [keep Firefox sign-ins across sessions](desktop/README.md#container-desktop).
+Sign in yourself, then choose **Give to Collie**. A new guest session
+started from chat forgets its data when you stop it.
+
+Give the chat one goal, such as “Open YouTube in the container and find
+Noisestorm’s channel. Tell me the handle.” Astra can [delegate the screen
+work to Terra](docs/delegation.md), check the final screenshot and reply in
+the same chat. Terra chooses each action from the current pixels. There is
+no model picker or second conversation to manage.
+
+On Android, ask “Open example.org in Collie Browser and read the heading.”
+[Collie's on-phone browser](android/README.md#browse-on-this-phone) keeps
+its own site logins. Approve access for one turn, then use other apps while
+Collie browses. The notification lets you watch, pause, take over or stop.
+
+On Android 14 or newer, [ask Collie to operate this phone](android/README.md#use-this-phone-from-chat).
+It takes a screenshot, taps or swipes at coordinates, then checks the result
+in a fresh image. Tap **Stop** on the phone to end control.
+
+You can also [control Android from Collie Desktop](desktop/README.md#control-an-android-app).
+On an Android 14+ device or emulator, choose **⋮ → Share an app** to limit
+control to one app, or **⋮ → Share device** to switch apps and navigate Android.
+Confirm on Android, then open **Apps → Android** on the connected Linux
+computer and choose **Connect app** or **Connect device** to match. Ask Collie
+to use the screen or choose **Take control**. **Stop** on either side disconnects.
+
 On Linux, Collie can propose a command to run as root. Review the exact arguments
 and choose **Approve once** or **Deny**. Only enter your password in the protected
 sudo field. [Set up phone approvals](desktop/README.md#phone-approvals) to review
 requests in Collie on Android over an SSH tunnel or Tailscale.
+
+## Automatic chat summaries
+
+On desktop, web and Android, automatic summaries are on by default for
+ChatGPT chats. When a completed turn reaches 32,000 tokens of context,
+Collie schedules one follow-up to the same model on the same account.
+It sends the conversation and a private request for a short continuation
+note, with tools disabled. This uses one extra ChatGPT request. The note
+stays out of the visible chat and your original history remains available.
+
+Collie aims for 25 minutes after the last model request began. The
+30-minute cache window is an estimate. A cache hit is never guaranteed.
+A new turn supersedes the pending summary, including when you reply in
+a thread. Only the latest turn's context is summarized. If Collie misses
+the window, loses the account, or gets an unusable reply, it keeps the
+old context and skips the summary. Normal context-limit compaction still
+applies.
+
+You can leave the chat while Collie runs. Keep the desktop host running
+for desktop and web chats. Android can delay or suspend background work.
+Change **Automatic summaries** per conversation under **Settings → Model
+& context** on desktop, **Connection** on the web, or **Menu → Chat
+connection** on Android.
 
 ## Build and run
 
@@ -136,6 +229,9 @@ existing signing key explicitly when preparing an update for an installed app.
 ./build.sh tools
 build/tools/test-collie-ui --compiler build/compiler --out build/android-worker-tests
 build/tools/test-collie-core --desktop --out build/collie-desktop
+build/tools/test-collie-idle-summary --desktop --out build/collie-desktop
+build/tools/test-collie-idle-summary --out build/android-worker-tests
+build/tools/test-collie-idle-desktop --out build/collie-desktop
 build/tools/test-collie-workspace --out build/collie-desktop
 build/tools/test-collie-docking --out build/collie-desktop
 ```
@@ -149,9 +245,10 @@ Run Collie without arguments to open the full-screen chat UI using your existing
 Codex ChatGPT `auth.json`. Collie checks the login before entering terminal mode
 and connects when you send a task.
 
-All chats, threads, and workers use **GPT-6.3 Astra with persistent reasoning**
-(`gpt-6.3-astra`). Opening an older chat preserves its history and ignores the
-previous model choice. The model is fixed in [lib/chat-model.flex](lib/chat-model.flex).
+Chats, threads and general workers use **GPT-6.3 Astra with persistent reasoning**
+(`gpt-6.3-astra`). The Android and Linux apps route bounded visual and text tasks
+to **GPT-6.1 Terra**. Opening an older chat preserves its history and ignores
+the previous model choice. See [model routing](lib/chat-model.flex).
 
 Collie uses the [Codex client mapping for Persistent](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/protocol/src/openai_models/reasoning_effort.rs).
 On the ChatGPT route, `reasoning.effort` is `disabled` to remove the fixed effort

@@ -1,6 +1,8 @@
 import "../lib/state.flex";
+import "../lib/safe-json.flex";
 // Streaming protocol state belongs to the provider, not to platform TLS code.
 import "codex.flex";
+import "opencode.flex";
 fn co_summary_update(stream,id,index,text,append){
     if !pt_id(id) || index<0 || index>127{return c_error("Invalid summary stream identity.");}
     let parts=cj_array(stream,"summaries");let i=0;let part=0;let bytes=0;
@@ -11,7 +13,13 @@ fn co_summary_update(stream,id,index,text,append){
 fn co_summary_item(stream,item){let parts=pt_summary_parts(item);if !parts{return c_error("Invalid reasoning summary.");}let i=0;while i<j_count(parts){let error=co_summary_update(stream,cj_text(item,"id"),i,cj_text(j_at(parts,i),"text"),0);if error{return error;}i=i+1;}return 0;}
 fn co_stream_display(stream,feedback){let view=j_object();j_set(view,"active",j_bool(1));let text=cj_text(stream,"text");let prose=text;let answer="";if feedback{prose="";answer=text;}j_set(view,"text",j_string(prose));j_set(view,"feedback",j_string(answer));j_set(view,"source",j_string(cj_text(stream,"source")));j_set(view,"summaries",cj_array(stream,"summaries"));return view;}
 fn co_stream_packet(request){
-    let stream=cj_get(request,"stream");if !stream{stream=j_object();}let raw=j_s(request,"event_json");if h_equal(raw,"[DONE]"){let out=j_object();j_set(out,"stream",stream);j_set(out,"display",co_stream_display(stream,cj_int(request,"feedback")));j_set(out,"preview",j_string(cj_text(stream,"text")));j_set(out,"complete",j_bool(0));return out;}let event=c_json(raw);let kind=cj_text(event,"type");let compact=cj_int(request,"compact");
+    let stream=cj_get(request,"stream");if !stream{stream=j_object();}
+    if h_equal(cj_text(request,"provider"),"opencode_go") || h_equal(cj_text(stream,"provider"),"opencode_go"){
+        j_set(stream,"provider",j_string("opencode_go"));j_set(request,"stream",stream);
+        return oc_stream_packet(request);
+    }
+    let raw=j_s(request,"event_json");if h_equal(raw,"[DONE]") && !c_flag(stream,"websocket"){let out=j_object();j_set(out,"stream",stream);j_set(out,"display",co_stream_display(stream,cj_int(request,"feedback")));j_set(out,"preview",j_string(cj_text(stream,"text")));j_set(out,"complete",j_bool(0));return out;}let event=sj_parse(raw);if !event || j_kind(event)!=4{return c_error("Invalid model stream event.");}let kind=cj_text(event,"type");let compact=cj_int(request,"compact");
+    if c_flag(stream,"websocket"){let problem=co_socket_event(stream,event);if problem{return c_error(problem);}}
     if !compact && (h_equal(kind,"response.reasoning_summary_text.delta") || h_equal(kind,"response.reasoning_summary_text.done") || h_equal(kind,"response.reasoning_summary_part.added") || h_equal(kind,"response.reasoning_summary_part.done")){
         let index=cj_get(event,"summary_index");if !index || j_kind(index)!=1{return c_error("Invalid summary part index.");}let append=h_equal(kind,"response.reasoning_summary_text.delta");let key="text";if append{key="delta";}let value=cj_get(event,key);
         if h_equal(kind,"response.reasoning_summary_part.added") || h_equal(kind,"response.reasoning_summary_part.done"){let part=cj_get(event,"part");if !h_equal(cj_text(part,"type"),"summary_text"){return c_error("Invalid summary part.");}value=cj_get(part,"text");}
@@ -32,6 +40,6 @@ fn co_stream_packet(request){
         co_compact_mode=compact;co_stream_reset();let prose=cj_text(stream,"text");let source=cj_text(stream,"source");let key=cj_text(stream,"key");
         if h_len(prose){co_stream_delta(prose);}if h_len(key){co_source_delta(source,key);}let reply=co_completed(event);if !reply{return c_error(co_problem);}
         if compact{let messages=co_compacted_history(j_need(request,"messages"),reply);reply=j_object();j_set(reply,"messages",messages);}else{let parts=cj_get(reply,"summaries");if !parts || !j_count(parts){j_set(reply,"summaries",cj_array(stream,"summaries"));}}j_set(out,"reply",reply);j_set(out,"complete",j_bool(1));
-    }else if h_equal(kind,"response.failed") || h_equal(kind,"response.incomplete") || h_equal(kind,"error"){return c_error("Model response failed or was incomplete.");}
+    }else if h_equal(kind,"response.failed") || h_equal(kind,"response.incomplete") || h_equal(kind,"response.cancelled") || h_equal(kind,"error"){let cfg=cj_get(request,"config");if c_flag(cfg,"has_local_utc_offset"){co_set_tz(cj_int(cfg,"local_utc_offset"));}else{co_has_tz_offset=0;}co_context_exceeded=0;co_completed(event);let err=c_error(co_problem);if co_last_limit{j_set(err,"usage_limit",j_bool(1));if co_last_reset>0{j_set(err,"resets_at",j_int(co_last_reset));}}return err;}
     return out;
 }

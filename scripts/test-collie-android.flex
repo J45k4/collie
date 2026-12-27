@@ -11,7 +11,51 @@ fn ca_execute(source,history,policy){let request=j_object();let config=at_copy(c
 fn ca_run(source){return ca_execute(source,0,0);}
 fn ca_exit(source,code){let r=ca_run(source);h_assert(cj_int(r,"exit_code")==code,j_dump(r));return r;}
 fn ca_error(source,text){let r=ca_run(source);h_assert(h_has(cj_text(r,"stdout"),text),j_dump(r));return r;}
+fn ca_phone_test(){
+    let original=ct_config;ct_config=at_copy(original);
+    let request=j_object();j_set(request,"config",ct_config);
+    j_set(request,"messages",c_json("[{\"role\":\"user\",\"content\":\"use this phone\"}]"));
+    let src="fn main(){phone_view(0);let e=db_error();db_io(0,1,e,db_len(e));return 0;}";
+    h_assert(!h_has(cj_text(ct_call(1,request),"instructions"),"phone_tap_wait"),"Android commands advertised without host support");
+    ca_error(src,"main Android chat");
+    j_set(ct_config,"local_phone",j_bool(1));
+    let prompt=cj_text(ct_call(1,request),"instructions");
+    h_assert(h_has(prompt,"Collie — Phone control") && h_has(prompt,"Start on Home") && h_has(prompt,"Review"),
+        "Missing Android service selection and per-task approval guidance");
+    h_assert(h_has(prompt,"phone_tap(") && h_has(prompt,"phone_swipe(") && h_has(prompt,"540x960") && h_has(prompt,"one phone call"),"Missing phone pixel instructions");
+    let policy=c_json("{\"screen_capture\":false,\"accessibility\":true}");
+    let r=ca_execute(src,0,policy);
+    h_assert(h_has(cj_text(r,"stdout"),"denied: screen_capture") && !cj_get(r,"views"),j_dump(r));
+    j_set(policy,"screen_capture",j_bool(1));j_set(policy,"accessibility",j_bool(0));
+    r=ca_execute(src,0,policy);h_assert(h_has(cj_text(r,"stdout"),"denied: accessibility") && !cj_get(r,"views"),j_dump(r));
+    j_set(ct_config,"permissions",policy);
+    ca_exit("fn main(){if phone_view(-1) || phone_tap(540,45) || phone_tap_wait(8,960,250) || phone_swipe(3,4,3,4) || phone_swipe(1,2,-1,50) || phone_swipe_wait(0,0,539,959,2501){return 1;}return !worker_equal(db_word(db_at(device_error(),0)),\"invalid_argument\");}",0);
+    ca_error("fn main(){phone_swipe_wait(0,0,539,959,2500);let e=db_error();db_io(0,1,e,db_len(e));return 0;}","denied: accessibility");
+    j_set(ct_config,"agent_id",j_int(1));
+    h_assert(!h_has(cj_text(ct_call(1,request),"instructions"),"phone_tap_wait"),"A worker received the phone prompt");
+    ca_error(src,"main Android chat");
+    ct_config=original;
+    ct_pass("Phone screenshots and gestures require both grants, valid pixels and the main Android chat");
+}
+fn ca_model_accounts(){
+    let request=c_json("{\"config\":{},\"action\":\"transport_error\",\"provider\":\"codex\",\"status\":429}");
+    j_set(request,"body",j_string("{\"error\":{\"code\":\"usage_limit_reached\",\"resets_at\":1893456000}}"));
+    let problem=ct_call(8,request);
+    h_assert(cj_int(problem,"usage_limit") && cj_int(problem,"resets_at")==1893456000,j_dump(problem));
+    j_set(request,"provider",j_string("opencode_go"));
+    problem=ct_call(8,request);
+    h_assert(cj_int(problem,"usage_limit") && cj_int(problem,"resets_at")==1893456000 && h_has(cj_text(problem,"message"),"OpenCode Go"),j_dump(problem));
+    j_set(request,"status",j_int(401));j_set(request,"body",j_string(""));
+    problem=ct_call(8,request);
+    h_assert(!cj_get(problem,"usage_limit") && !cj_get(problem,"resets_at") && cj_int(problem,"key_rejected") && h_has(cj_text(problem,"message"),"OpenCode Go"),j_dump(problem));
+    j_set(request,"provider",j_string("codex"));
+    problem=ct_call(8,request);
+    h_assert(!cj_get(problem,"usage_limit") && !cj_get(problem,"resets_at") && !cj_get(problem,"key_rejected") && h_has(cj_text(problem,"message"),"ChatGPT login rejected"),j_dump(problem));
+    ct_pass("Android distinguishes quota resets from rejected ChatGPT and OpenCode Go credentials");
+}
 fn ca_core(){
+    ca_model_accounts();
+    ca_phone_test();
     let r=ca_exit(ca_calc,0);h_assert(h_equal(cj_text(r,"stdout"),"42\n"),j_dump(r));ct_pass("shared frontend compiles and checked VM prints 42");ca_exit("fn sum(n){let s=0;while n {s=s+n;n=n-1;}return s;}fn main(){return sum(9);}",45);ct_pass("general functions, locals and loops");
     r=ca_run("fn main(){let n=;}");h_assert(!cj_int(r,"executed")&&h_has(cj_text(r,"stderr"),"expected expression"),j_dump(r));h_assert(h_equal(cj_text(ca_run(ca_calc),"stdout"),"42\n"),"Compiler failure corrupted next execution");ct_pass("compiler diagnostic returned; next program still executes");
     let denied=c_json("[[\"fn main(){return load64(1);}\",\"out of bounds\"],[\"fn main(){while 1 {}return 0;}\",\"budget exhausted\"],[\"fn main(){return syscall(57,0,0,0,0,0,0);}\",\"capability denied\"],[\"fn main(){return ffi_call(1,0,0,0,0,0,0);}\",\"raw FFI\"],[\"fn main(){return syscall(2,\\\"/etc/passwd\\\",0,0,0,0,0);}\",\"capability denied\"]]");let i=0;while i<j_count(denied){let row=j_at(denied,i);r=ca_run(j_value(j_at(row,0)));h_assert(h_equal(cj_text(r,"state"),"error")&&h_has(cj_text(r,"stderr"),j_value(j_at(row,1))),j_dump(r));i=i+1;}ct_pass("bounds, fuel, processes, raw FFI and ungranted host files enforced");
@@ -36,10 +80,16 @@ fn ca_core(){
 }
 fn ca_android(){
     h_assert(h_has(at_package(),"primaryCpuAbi=arm64-v8a"),"Installed APK is not ARM64");at_pass("APK installed with ARM64 native library");let r=at_vm(ut_prefix,ca_calc,at_basic_grants());h_assert(h_equal(cj_text(r,"stdout"),"42\n"),j_dump(r));at_pass("Android compiles and executes real source on device");let payload=j_object();j_set(payload,"source",j_string(ca_calc));j_set(payload,"cancel_before_run",j_bool(1));r=cj_get(at_case(ut_prefix,payload),"observation");h_assert(h_has(cj_text(r,"stderr"),"cancelled"),j_dump(r));at_pass("Android cancellation becomes an actual observation and leaves app usable");j_set(payload,"source",j_string("fn main(){let x=;}"));j_set(payload,"cancel_before_run",j_bool(0));r=cj_get(at_case(ut_prefix,payload),"observation");h_assert(h_has(cj_text(r,"stderr"),"expected expression"),j_dump(r));at_pass("Android compiler diagnostics visible without crashing app");
+    let routing=at_case(h_cat(ut_prefix,"-accounts"),c_json("{\"model_account_tests\":true}"));
+    h_assert(cj_int(cj_get(routing,"model_accounts"),"ok") && cj_int(cj_get(routing,"model_accounts"),"idle_summary"),j_dump(routing));
+    at_pass("ChatGPT quota rotation, pinned idle summaries, OpenCode Go fallback, protected credentials and no replay after output");
     at_vm(ut_prefix,ca_create,0);h_assert(h_equal(cj_text(at_vm(ut_prefix,ca_read,0),"stdout"),"persistent"),"Android DB did not reopen");at_vm(ut_prefix,"fn main(){return fs_write(\"phone.txt\",db_text(\"phone-private\"))-1;}",0);r=at_vm(ut_prefix,"fn main(){let v=fs_read(\"phone.txt\",0,100);syscall(1,1,db_word(v),db_bytes(v),0,0,0);return 0;}",0);h_assert(h_equal(cj_text(r,"stdout"),"phone-private"),j_dump(r));at_pass("Android database and private files survive app process restarts");
     let name=at_conversation_reply(ut_prefix,ca_calc,0,j_object(),"6 × 7 = 42.");r=at_result(name);let messages=cj_get(r,"messages");h_assert(h_equal(cj_text(j_at(messages,j_count(messages)-1),"content"),"6 × 7 = 42.")&&h_equal(cj_text(at_observation(r),"stdout"),"42\n"),j_dump(r));at_pass("Android native tool call → real VM → correlated result → assistant reply");
     if h_len(cj_text(at_options,"auth")){al_prepare();at_result_timeout=240000;payload=j_object();j_set(payload,"prompt",j_string("Use the flexscript tool to calculate 5125124 * 235235. Print the exact integer result from the VM, then answer briefly."));r=at_case(ut_prefix,payload);let results=at_outputs(r);let found=0;let i=0;while i<j_count(results){if h_has(h_replace(cj_text(j_at(results,i),"stdout"),",",""),"1205608544140"){found=1;}i=i+1;}messages=cj_get(r,"messages");h_assert(found&&h_equal(cj_text(j_at(messages,j_count(messages)-1),"role"),"assistant"),"Live model calculation failed");at_pass("live ChatGPT login → generated Flexscript → Android VM → answer");}
-    let xml=at_xml();h_assert(h_has(xml,"Context")&&au_latest(xml,"Expand thinking"),"Chat context/VM indicators missing");ut_tap(au_latest(xml,"Expand thinking"));h_sleep(300);au_tap("Show program");h_assert(h_has(at_xml(),"fn main"),"Expanded program source missing");au_shot(ut_out,"android");at_pass("visible chat/context/VM UI and screenshot captured headlessly");return at_finish(j_object());
+    // Idle chat hides the progress strip. Context stays available in Chat connection.
+    au_tap("Menu");au_tap("Chat connection");au_contains("text","Context ");au_tap("Done");
+    let xml=at_xml();h_assert(au_latest(xml,"Expand thinking"),"Chat VM indicator missing");
+    ut_tap(au_latest(xml,"Expand thinking"));h_sleep(300);au_tap("Show program");h_assert(h_has(at_xml(),"fn main"),"Expanded program source missing");au_shot(ut_out,"android");at_pass("visible chat/context/VM UI and screenshot captured headlessly");return at_finish(j_object());
 }
 fn main(argc,argv){
     ca_calc="fn main(){let p=alloc(3);store8(p,52);store8(p+1,50);store8(p+2,10);syscall(1,1,p,3,0,0,0);return 0;}";ca_create="fn main(){if(!db_begin()){return 10;}let s=db_schema();db_column(s,\"value\",2,0);if(!db_create(\"notes\",s)){return 11;}let v=db_values();db_add(v,db_text(\"persistent\"));if(!db_insert(\"notes\",v)){return 12;}if(!db_commit()){return 13;}return 0;}";ca_read="fn main(){let r=db_scan(\"notes\",0,10);let v=db_cell(db_at(r,0),0);syscall(1,1,db_word(v),db_bytes(v),0,0,0);return 0;}";

@@ -1,0 +1,299 @@
+// Run on a disposable Android 16 AVD named CollieBrowserCheck with a debug APK.
+// ANDROID_SERIAL=emulator-5588 node tests/web/android-browser.mjs
+// The app runs real VM programs, WebView and worker transitions. Only the model
+// replies and site are fixtures. The system UI driver never supplies page state to the worker.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { randomUUID, createHash } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+
+const serial = process.env.ANDROID_SERIAL;
+assert.match(serial ?? "", /^emulator-\d+$/);
+const pkg = "org.flexscript.collie";
+const command = promisify(execFile);
+const raw = async (...args) => (await command("adb", ["-s", serial, ...args],
+    { timeout: 50000, encoding: "buffer", maxBuffer: 4 << 20 })).stdout;
+const adb = async (...args) => (await raw(...args)).toString().trim();
+const shell = (...args) => adb("shell", ...args);
+assert.equal((await adb("emu", "avd", "name")).split(/\r?\n/)[0], "CollieBrowserCheck");
+assert.equal(await shell("getprop", "ro.kernel.qemu"), "1");
+assert.equal(await shell("getprop", "ro.hardware"), "ranchu");
+const runAs = (...args) => adb("exec-out", "run-as", pkg, ...args);
+assert.match(await runAs("id"), /^uid=\d+/);
+await runAs("mkdir", "-p", "files/test");
+
+const events = [];
+const html = (heading, text) => '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<style>body{margin:0;font:18px sans-serif;background:#f3f5fc;color:#213553}' +
+    'header{padding:4vw;background:#235685;color:white}input,button{box-sizing:border-box;' +
+    'position:absolute;left:5vw;width:90vw;top:14vh;height:12vh;font:20px sans-serif}' +
+    'button{background:#12875a;color:white;top:30vh;border:0;border-radius:20px}' +
+    'section{padding:5vw;margin:4vw;height:20vh;background:#d7e5ef;border-radius:12px}</style>' +
+    '<header>' + heading + '</header>' + text;
+
+const site = createServer((req, res) => {
+    const path = req.url;
+    const saved = /\bcollie_test=present\b/.test(req.headers.cookie || "");
+    events.push({ path, saved });
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
+    if (path === "/login") {
+        res.setHeader("Set-Cookie", "collie_test=present; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax");
+        res.end(html("Demo login", '<script>localStorage.setItem("test","saved");fetch("/signed-in")</script>'));
+    } else if (path === "/demo") {
+        res.end(html(saved ? "Welcome back, Demo" : "Signed out",
+            '<input placeholder="Enter text" id="entry" autocomplete="off">' +
+            '<button onclick="location.href=\'/next?text=\'+encodeURIComponent(entry.value)">Read article</button>' +
+            '<script>fetch("/storage/"+(localStorage.getItem("test")||"empty"));' +
+            'fetch("/viewport/"+innerWidth+"/"+devicePixelRatio)</script>'));
+    } else if (path.startsWith("/next?")) {
+        res.end(html("Article", Array.from({length: 16}, (_, i) => "<section>Section " + (i+1) + "</section>").join("") +
+            '<script>let sent=false;onscroll=()=>{if(scrollY>90 && !sent){sent=true;fetch("/scroll")}}</script>'));
+    } else if (path === "/private") {
+        res.end(html("Private field", '<input type="password" placeholder="Password" oninput="fetch(\'/typed\')">'));
+    } else if (path === "/manual") {
+        res.end(html("Manual takeover", '<button onclick="fetch(\'/human\')">Human only</button>'));
+    } else res.end("OK");
+});
+site.listen(0, "127.0.0.1");
+await once(site, "listening");
+
+async function until(description, check, ms = 45000) {
+    const end = Date.now() + ms;
+    do {
+        const result = await check();
+        if (result) return result;
+        await delay(400);
+    } while (Date.now() < end);
+    throw Error("Timed out waiting for " + description);
+}
+const seen = path => events.find(e => e.path === path);
+const hit = path => until(path, () => seen(path));
+const press = key => shell("input", "keyevent", key);
+const launch = () => shell("am", "start", "-W", "-n", pkg + "/.MainActivity");
+const visible = async () => {
+    await shell("uiautomator", "dump", "/sdcard/collie-browser.xml");
+    const xml = await adb("exec-out", "cat", "/sdcard/collie-browser.xml");
+    return Array.from(xml.matchAll(/<node [^>]+>/g), n =>
+        Object.fromEntries(Array.from(n[0].matchAll(/(\S+?)="([^"]*)"/g), x => [x[1],x[2]])));
+};
+const match = (n,k) => [n.text,n["content-desc"]].some(s =>
+    s && (k instanceof RegExp ? k.test(s) : s.toLowerCase() === k.toLowerCase()));
+const find = k => until(String(k), async () => (await visible()).find(n => match(n,k)));
+async function tap(k) {
+    const n = await find(k);
+    const [l,t,r,b] = n.bounds.match(/\d+/g).map(Number);
+    await shell("input", "tap", String((l+r)>>1), String((t+b)>>1));
+    await delay(480);
+}
+async function drag(label,dx,dy) {
+    const box = async () => (await find(label)).bounds.match(/\d+/g).map(Number);
+    const [l,t,r,b] = await box();
+    const x=(l+r)>>1, y=(t+b)>>1;
+    await shell("input","swipe",String(x),String(y),String(x+dx),String(y+dy),"450");
+    const [left,top] = await box();
+    assert.ok(Math.abs(left-l-dx)<4 && Math.abs(top-t-dy)<4,"Window handle failed to follow the pointer");
+}
+const active = async () => (await shell("dumpsys", "activity", "services", pkg)).includes("CollieBrowserService");
+const display = async () => (await shell("dumpsys", "display")).includes('DisplayDeviceInfo{"Collie Browser"');
+const released = () => until("service and display release", async () => !(await active()) && !(await display()));
+
+const completed = (output, delay = 0, model) => ({
+    type: "response.completed", response: {status: "completed", model, output: [output]}, _delay_ms: delay
+});
+const answer = (text, delay, model) => completed({type: "message", role: "assistant", status: "completed",
+    content: [{type: "output_text",text}]}, delay, model);
+const step = (a, delay = 0) => answer(JSON.stringify(a), delay, "gpt-6.1-terra");
+const navigate = (url, delay = 0) => [
+    step(["key","ctrl+l",300], delay), step(["type",url,300]), step(["key","enter",1650])
+];
+async function start(url, actions, custom) {
+    const name = "b-" + randomUUID();
+    const goal = "Open " + url + " and type clouds then click the green button and scroll down.";
+    const input = custom ?? 'fn main(){if !app_open("browser"){let e=db_error();db_io(0,1,e,db_len(e));return 1;}' +
+        'if !delegate("visual","browser",' + JSON.stringify(goal) +
+        '){let e=db_error();db_io(0,1,e,db_len(e));return 2;}return 0;}';
+    const test = { session: name, prompt: goal,
+        initial_permissions: {workers:true, internet:true, screen_capture:false, accessibility:false},
+        responses: [completed({type:"custom_tool_call",id:"ctc_browser",call_id:"call_browser",name:"flexscript",input},800),
+            answer("Browser fixture complete.")],
+        worker_responses: {1:actions} };
+    const request = Buffer.from(JSON.stringify(test)).toString("base64");
+    await shell("run-as " + pkg + " sh -c 'echo " + request + " | base64 -d > files/test/" + name + ".json'");
+    await shell("am", "start", "-W", "-n", pkg + "/.MainActivity", "--es", "test_case", name);
+    return name;
+}
+async function result(name) {
+    const report = await until("completed test " + name, async () => {
+        const json = await runAs("cat","files/test/" + name + ".result.json");
+        return json.startsWith("{") && JSON.parse(json);
+    }, 190000);
+    assert.ok(report.ok,report.error);
+    return JSON.parse(report.messages.find(m => m.type === "custom_tool_call_output").output);
+}
+async function approve() {
+    await tap("Allow this turn");
+    const next = await find(/^(Browser live|Allow)$/i);
+    if (next.package.endsWith("permissioncontroller")) await tap("Allow");
+    await find("Browser live");
+}
+async function manual(url) {
+    await tap("App Gallery");
+    await tap("Open Browser");
+    await tap("Browser address");
+    await shell("input","text",url);
+    await press("KEYCODE_ENTER");
+}
+const idle = () => Array.from({length: 12}, () => step(["wait",1100],10000));
+try {
+    // The AVD aliases the host's loopback at 10.0.2.2. No ADB tunnel or LAN listener.
+    const base = "http://10.0.2.2:" + site.address().port, url = base + "/demo";
+    await shell("am","force-stop",pkg);
+    await launch();
+    await manual(base + "/login");
+    assert.equal((await hit("/signed-in")).saved,true);
+    await tap("Detach");
+    await drag(/Move window .*Your browser/i,0,86);
+    await drag("Resize window",-50,-86);
+    await tap("Dock in chat");
+    await find("Message Collie");
+    await find("Demo login");
+    assert.equal(events.filter(e=>e.path==="/login").length,1,"Reparenting reloaded the page");
+    await released();
+    await tap("Done");
+    await shell("am","force-stop",pkg);
+    await launch();
+    console.log("PASS private manual login, drag, resize and dock with no reload or display grant");
+
+    const denied = await start(url,navigate(url));
+    await tap(/DON.T ALLOW/i);
+    assert.match((await result(denied)).stdout,/did not grant/);
+    const direct = await start(url,[], 'fn main(){if delegate("visual","browser","show profile"){return 1;}' +
+        'let e=db_error();db_io(0,1,e,db_len(e));return 0;}');
+    assert.match((await result(direct)).stdout,/not shared/);
+    await released();
+    assert.equal(seen("/demo"),undefined);
+    console.log("PASS explicit rejection and missing grant both block access");
+
+    const id = await start(url, [
+        ...navigate(url,12000), step(["wait",1550],4500), step(["tap",195,260,1250],1250),
+        step(["type","clouds",1100],1250), step(["tap",230,392,1800],1100),
+        step(["wait",1500],3000), step(["swipe",300,740,260,235,1200],900),
+        step(["done","Visible sections."],700)
+    ]);
+    await approve();
+    await press("KEYCODE_HOME");
+    await delay(900);
+    const focus = async () => (await shell("dumpsys window | grep mCurrentFocus")).match(/Window\{[^\n]+Launcher[^\n]*/i)?.[0];
+    const home = await until("Android launcher",focus);
+    assert(!seen("/demo"),"The page must load after leaving Collie");
+    const output = await result(id);
+    assert.equal(JSON.parse(output.stdout).status,"done",output.stdout);
+    assert.equal((await focus()),home);
+    for (const path of ["/demo","/storage/saved","/next?text=clouds","/scroll"])
+        assert.equal(seen(path)?.saved,true,"Missing signed-in interaction " + path +
+            ". Fixture requests: " + events.map(e => e.path.split("?")[0]).join(", "));
+    assert.ok(events.some(e => e.path.startsWith("/viewport/360/")),"Wrong mobile viewport");
+    const [frame] = output.views;
+    assert.deepEqual([frame.width,frame.height,frame.mime],[540,960,"image/jpeg"]);
+    const image = await raw("exec-out","run-as",pkg,"cat","files/workspaces/"+id+"/previews/"+frame.image_id+".jpg");
+    assert.equal(createHash("sha256").update(image).digest("hex"),frame.image_id);
+    await released();
+    console.log("PASS saved login, local storage, background typing, tap, scroll and final screen");
+
+    const secret = await start(base + "/private", [
+        ...navigate(base+"/private"), step(["wait",1200],3000), step(["tap",195,260,1250],900),
+        step(["type","clouds",1000],900), step(["done","No text expected."])
+    ]);
+    await approve();
+    const refusal = JSON.parse((await result(secret)).stdout);
+    assert.equal(refusal.status,"blocked",refusal.report);
+    assert.match(refusal.report,/private information/);
+    assert.equal(seen("/typed"),undefined);
+    await released();
+    console.log("PASS agent cannot type in a password field");
+
+    // The test model starts choosing a valid tap, then a human pauses that
+    // decision and resumes. The pre-pause tap must never reach the page.
+    const delayed = await start(base + "/manual", [...navigate(base+"/manual"),
+        step(["tap",230,392,500],20000),step(["done","Checked after resume."])]);
+    await approve();
+    await hit("/manual");
+    await delay(5000);
+    await tap("Pause");
+    await find("Browser paused");
+    await tap("Resume");
+    const observed = JSON.parse((await result(delayed)).stdout);
+    assert.equal(observed.status,"done",observed.report);
+    assert.equal(seen("/human"),undefined);
+    await released();
+    console.log("PASS a decision made before pause cannot click after resume");
+    events.length=0;
+
+    const takeover = await start(base + "/manual",[...navigate(base+"/manual"),...idle()]);
+    await approve();
+    await find("Message Collie");
+    await hit("/manual");
+    await tap("Detach");
+    await find("Resize window");
+    assert.ok(await display());
+    await tap("Dock in chat");
+    await tap("View");
+    assert.equal(events.filter(e=>e.path==="/manual").length,1,"Changing preview placement restarted navigation");
+    await tap("Pause");
+    await tap("Resume");
+    await find("Browser live");
+    await press("KEYCODE_SLEEP");
+    await delay(1500);
+    await press("KEYCODE_WAKEUP");
+    await shell("wm","dismiss-keyguard");
+    await find("Browser paused");
+    await tap("Resume");
+    await tap("Take over");
+    await find("Your browser");
+    await released();
+    assert.match((await result(takeover)).stderr,/cancelled/i);
+    assert.equal(seen("/human"),undefined);
+    await tap("Human only");
+    await hit("/human");
+    await tap("Done");
+    console.log("PASS pause, lock, manual resume and takeover with the same page");
+
+    const stopped = await start(url,idle());
+    await approve();
+    await press("KEYCODE_HOME");
+    await delay(1000);
+    await shell("cmd statusbar expand-notifications");
+    await find("Collie is browsing");
+    await tap("Pause");
+    await find("Collie Browser paused");
+    await tap("Resume");
+    await tap("View");
+    await find("Browser live");
+    await press("KEYCODE_HOME");
+    await delay(1000);
+    await shell("cmd statusbar expand-notifications");
+    await tap("Stop");
+    await shell("cmd statusbar collapse");
+    await released();
+    assert.match((await result(stopped)).stderr,/cancelled/i);
+    console.log("PASS notification pause, resume, view and stop");
+
+    await launch();
+    await tap("App Gallery");
+    await tap("Open Browser");
+    await tap("Clear data");
+    await tap("Clear data");
+    await delay(900);
+    events.length=0;
+    await manual(url);
+    assert.equal((await hit("/storage/empty")).saved,false);
+    await tap("Done");
+    console.log("PASS clearing the test profile signs out and removes web storage");
+} finally {
+    site.close();
+    site.closeAllConnections();
+}

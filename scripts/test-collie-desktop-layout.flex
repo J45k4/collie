@@ -45,7 +45,7 @@ fn dl_chat_checks(){
 }
 fn dl_settings(){
     qa_click(100,"desktop-settings","menu");qa_click_id(140,"settings-nav-access","settings_section",1);dl_run("access");dl_page("settings");
-    h_assert(qa_is(qa_state,"settings_section","access") && j_count(j_need(qa_state,"permission_entries"))==11,"Unexpected desktop permission count");
+    h_assert(qa_is(qa_state,"settings_section","access") && j_count(j_need(qa_state,"permission_entries"))==12 && qa_find(j_need(qa_state,"permission_entries"),"key","desktop_apps"),"Unexpected desktop permission count");
     qa_hides("allow-nfc allow-bluetooth allow-uwb");let choice="allow-files_read";let row="permission-row-files_read";
     h_assert(qa_h(choice)<=40 && qa_x(choice)>qa_center_x(row) && qa_y(choice)>=qa_y(row) && qa_bottom(choice)<=qa_bottom(row),"Access choices misaligned");
     qa_pass("Desktop grants match implemented capabilities and fit their rows");

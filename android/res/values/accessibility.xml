@@ -1,4 +1,4 @@
 <resources>
-    <string name="accessibility_label">Collie device control</string>
-    <string name="accessibility_description">Let an approved Collie conversation inspect screen elements and perform actions or gestures. Each conversation also needs its separate Accessibility permission in Collie. No events are collected without an open conversation session. Turn this service off here to disconnect every session.</string>
+    <string name="accessibility_label">Collie — Phone control</string>
+    <string name="accessibility_description">Let an approved Collie chat view screenshots, tap and swipe on this phone. You confirm each task and can tap Stop at any time. Screenshots go to the model and stay in the chat. The service also supports separately permitted screen element inspection and actions. Share an app and Share device let a connected computer use one window or the full screen after confirmation.</string>
 </resources>

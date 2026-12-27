@@ -70,6 +70,7 @@ fn ci_symbol(image,name){
     if h_equal(name,"pin"){return ci_path(image,"64,28;176,28;164,55;170,115;202,149;38,149;70,115;76,55;64,28;|120,150;120,218;",ink);}
     if h_equal(name,"chevron"){return ci_path(image,"87,47;160,120;87,193;",ink);}
     if h_equal(name,"expand"){return ci_path(image,"134,35;205,35;205,106;|205,35;141,99;|35,134;35,205;106,205;|35,205;99,141;",ink);}
+    if h_equal(name,"resize"){return ci_path(image,"52,186;186,52;|118,186;186,118;|184,186;186,184;",grey);}
     if h_equal(name,"restart"){
         ci_arc(image,120,120,82,1,ink);ci_arc(image,120,120,82,2,ink);ci_arc(image,120,120,82,3,ink);
         return ci_path(image,"120,38;57,38;|91,7;57,38;91,70;",ink);

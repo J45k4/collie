@@ -13,8 +13,8 @@ fn fixture_workspace(prompt,step,messages) {
     if !step {return h_cat("fn say(s){syscall(1,1,s,db_len(s),0,0,0);return 0;}",program);}
     let last=j_at(messages,j_count(messages)-1);h_assert(h_equal(j_s(last,"type"),"custom_tool_call_output"),"missing workspace tool result");let observation=c_json(j_s(last,"output"));h_assert(j_n(observation,"exit_code")==0 && h_equal(j_s(observation,"stdout"),expected),"workspace execution did not produce expected data");return answer;
 }
-fn fixture_compact() {
-    let request=c_json(c_read("/proc/self/fd/0",16777216));let messages=j_need(request,"messages");let config=j_need(request,"config");let body=co_compact_request(messages,cj_int(config,"turn_started"));let input=j_need(body,"input");h_assert(h_equal(j_s(j_at(input,j_count(input)-1),"type"),"compaction_trigger"),"missing compaction trigger");h_assert(j_count(j_need(body,"tools"))==1 && h_equal(j_s(j_at(j_need(body,"tools"),0),"name"),"flexscript"),"compaction lost tool definition");
+fn fixture_compact(request) {
+    let messages=j_need(request,"messages");let config=j_need(request,"config");let body=co_compact_request(messages,cj_int(config,"turn_started"));let input=j_need(body,"input");h_assert(h_equal(j_s(j_at(input,j_count(input)-1),"type"),"compaction_trigger"),"missing compaction trigger");h_assert(j_count(j_need(body,"tools"))==1 && h_equal(j_s(j_at(j_need(body,"tools"),0),"name"),"flexscript"),"compaction lost tool definition");
     let mode="ok";let path=h_getenv("COLLIE_FIXTURE_COMPACT_MODE");if path {let text=c_read(path,1024);if text {mode=h_trim(text);}}
     if h_equal(mode,"failure") {h_print(1,j_dump(c_error("Fixture compaction failed.")));return 0;}
     if h_equal(mode,"slow") {h_sleep(3000);}
@@ -24,8 +24,8 @@ fn fixture_compact() {
     let reply=c_error(co_problem);if result {reply=j_object();j_set(reply,"item",result);}h_print(1,j_dump(reply));return 0;
 }
 
-fn fixture_model() {
-    let request=c_json(c_read("/proc/self/fd/0",16777216));let config=j_need(request,"config");
+fn fixture_model(request) {
+    let config=j_need(request,"config");
     ce_enabled=c_flag(config,"events");co_message_fd=j_n(request,"message_fd");co_stream_reset();
     let prompt=j_s(config,"prompt");let step=j_n(request,"step");let text="Fixture reply.";let source=0;let streamed=0;
     let call_id=co_new_call_id();let item_id=h_cat("ctc_",call_id);
@@ -65,8 +65,13 @@ fn fixture_model() {
 fn main(argc,argv) {
     h_environment(argc,argv);
     if argc==3 && h_equal(load64(argv+8),"--adapter") && h_equal(load64(argv+16),"auth") {h_print(1,"{}");return 0;}
-    if argc==3 && h_equal(load64(argv+8),"--adapter") && h_equal(load64(argv+16),"model") {return fixture_model();}
-    if argc==3 && h_equal(load64(argv+8),"--adapter") && h_equal(load64(argv+16),"compact") {return fixture_compact();}
+    if argc==3 && h_equal(load64(argv+8),"--adapter") && h_equal(load64(argv+16),"provider") {
+        while 1{
+            let mark=h_mark();let request=cx_read_request();if !request{return 0;}
+            if h_equal(j_s(request,"operation"),"compact"){fixture_compact(request);}else{fixture_model(request);}
+            h_print(1,"\n");h_reset(mark);
+        }
+    }
     if argc==3 && h_equal(load64(argv+8),"--adapter") && h_equal(load64(argv+16),"run") {
         let request=c_json(c_read("/proc/self/fd/0",16777216));let config=j_need(request,"config");
         if h_equal(j_s(config,"prompt"),"host failure") {h_print(1,j_dump(c_error("Fixture isolated VM could not start.")));return 0;}

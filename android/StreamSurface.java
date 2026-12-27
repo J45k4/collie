@@ -34,6 +34,9 @@ final class StreamSurface extends TextureView implements TextureView.SurfaceText
         next.init((EglBase.Context) null, EglBase.CONFIG_PLAIN, new GlRectDrawer());
         next.createEglSurface(texture);
         renderer = next;
+        // A reparented surface can have a different size while the source
+        // resolution stays the same, so the next frame may not request a fit.
+        fit();
     }
 
     @Override public void onFrame(VideoFrame frame) {

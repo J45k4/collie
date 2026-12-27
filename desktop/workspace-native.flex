@@ -124,4 +124,4 @@ fn cd_workspace_terminals(){
     if cd_workspace_terminal(){gui_text_input(1);}return 0;
 }
 
-fn cd_workspace_draw(){if !ui_desktop_draw(){return 0;}cd_workspace_paint();return 1;}
+fn cd_workspace_draw(){if !cd_aw_draw(){return 0;}cd_workspace_paint();return 1;}

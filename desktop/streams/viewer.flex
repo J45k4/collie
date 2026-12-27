@@ -133,19 +133,24 @@ fn cd_media_frame(shared,frame){
     let node=ud_find("media-surface");
     if !node && cd_media_chat{node=ud_find(cm_key(cd_media_chat,"media-surface"));}
     if !node || !h_starts(ud_s(node,"source"),"resource:collie/stream/"){return 0;}
+    let width=960;let height=540;
+    if h_equal(ud_s(node,"source"),"resource:collie/stream/android"){
+        if shared!=cd_box_shared || !cd_box_phone{return 0;}
+        width=540;height=960;
+    }
     let texture=load64(node+160);let canvas=gui__canvas(ud_window);if !canvas{return 0;}
     let renderer=load64(canvas+8);let pixels=shared+64+((frame-1)%2)*2073600;
     if gui__native{
-        if texture{if !gr_texture_patch(renderer,texture,0,0,960,540,pixels){return 0;}}
-        else{texture=gr_texture(renderer,960,540,pixels,0,1);}
+        if texture{if !gr_texture_patch(renderer,texture,0,0,width,height,pixels){return 0;}}
+        else{texture=gr_texture(renderer,width,height,pixels,0,1);}
     }else{
-        if !texture{texture=gui__call("SDL_CreateTexture",renderer,0x16762004,1,960,540,0);}
-        if texture && gui__int("SDL_UpdateTexture",texture,0,pixels,3840,0,0)!=0{
+        if !texture{texture=gui__call("SDL_CreateTexture",renderer,0x16762004,1,width,height,0);}
+        if texture && gui__int("SDL_UpdateTexture",texture,0,pixels,width*4,0,0)!=0{
             gui_texture_close(texture);store64(node+160,0);return 0;
         }
     }
     if !texture{return 0;}
-    store64(node+160,texture);store64(node+208,960);store64(node+216,540);store64(shared+8,frame);ud_dirty=1;return 1;
+    store64(node+160,texture);store64(node+208,width);store64(node+216,height);store64(shared+8,frame);ud_dirty=1;return 1;
 }
 fn cd_media_tick(){
     if !cd_media_tool || !cd_ready{return 0;}

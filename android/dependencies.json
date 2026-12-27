@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "purpose": "Public Play services UWB, stable OEM-service protocol and native WebRTC playback",
+  "purpose": "Public Play services UWB, stable OEM-service protocol, native WebRTC playback and Codex WebSocket transport",
   "artifacts": [
     {
       "id": "androidx.activity:activity:1.0.0",
@@ -522,6 +522,34 @@
         {
           "name": "The 3-Clause BSD License",
           "url": "https://opensource.org/license/bsd-3-clause/"
+        }
+      ]
+    },
+    {
+      "id": "com.squareup.okhttp3:okhttp:4.12.0",
+      "url": "https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar",
+      "file": "okhttp-4.12.0.jar",
+      "type": "jar",
+      "bytes": 789531,
+      "sha256": "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0",
+      "licenses": [
+        {
+          "name": "Apache 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0"
+        }
+      ]
+    },
+    {
+      "id": "com.squareup.okio:okio-jvm:3.9.0",
+      "url": "https://repo.maven.apache.org/maven2/com/squareup/okio/okio-jvm/3.9.0/okio-jvm-3.9.0.jar",
+      "file": "okio-jvm-3.9.0.jar",
+      "type": "jar",
+      "bytes": 372089,
+      "sha256": "ddc386ff14bd25d5c934167196eaf45b18de4f28e1c55a4db37ae594cbfd37e4",
+      "licenses": [
+        {
+          "name": "Apache 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0"
         }
       ]
     }

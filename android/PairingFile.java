@@ -48,8 +48,10 @@ final class PairingFile {
         }
     }
 
+    boolean exists() { return file.getBaseFile().isFile(); }
+
     byte[] load(int limit) throws Exception {
-        if (!file.getBaseFile().exists()) return null;
+        if (!exists()) return null;
         byte[] sealed = read(file.openRead(), limit + 28);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, store().getKey(alias, null), new GCMParameterSpec(128, sealed, 0, 12));

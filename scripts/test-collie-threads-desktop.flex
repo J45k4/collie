@@ -89,12 +89,20 @@ fn td_restore(){
     h_assert(qa_same(j_need(j_need(root,"first"),"tabs"),c_json("[32]")) && qa_same(j_need(j_need(root,"second"),"tabs"),c_json("[11]")) && qa_is(file,"text","Unsaved edits"),"Restoring tabs lost dirty editor");
     i=0;while i<5{h_assert(h_equal(h_read(h_at(paths,i)),before),"Changed a background session");i=i+1;}
     qa_pass("Six legacy tabs reopen as the active chat with thread drafts and a dirty editor intact");
-    qa_click(150,"chat-panel-32::desktop-toggle","desktop_sidebar");qa_key(350,17,64);td_run("single-workspace");
+    qa_click(150,"chat-panel-32::desktop-toggle","desktop_sidebar");td_run("single-workspace");
     qa_shows("workspace-tab-32 workspace-tab-11 workspace-side-threads");qa_hides("workspace-side-chats");td_one_chat(j_need(qa_state,"workspace"),"main");
-    h_assert(!qa_count("desktop-session-") && h_count(h_entries(h_join(qa_data,"sessions")))==6,"Ctrl+N created a chat");
+    h_assert(!qa_count("desktop-session-") && h_count(h_entries(h_join(qa_data,"sessions")))==6,"Workspace toggle created a chat");
     qa_click(120,"workspace-chat","workspace_chat");qa_key(270,14,64);td_run("history");
-    qa_shows("conversations-query session-other");qa_hides("conversations-new");
+    qa_shows("conversations-query session-other conversations-new");
     td_history("other","Other draft","history-return");h_assert(qa_is(j_need(qa_load(td_saved),"navigation"),"draft","Main draft"),"Lost main draft");
     td_history("main","Main draft","history-back");qa_pass("History replaces the main chat in place and preserves both drafts");
+    qa_key(180,17,64);td_run("fresh");let fresh=j_s(qa_state,"session_id");
+    h_assert(h_len(fresh) && !h_equal(fresh,"main") && !j_count(j_need(qa_state,"cards")) && h_count(h_entries(h_join(qa_data,"sessions")))==7,"Ctrl+N did not open a fresh conversation");
+    qa_focused("chat-panel-32::composer-draft");qa_draft("");td_one_chat(j_need(qa_state,"workspace"),fresh);
+    td_history("main","Main draft","fresh-return");
+    qa_press(180,"chat-panel-32::chat-new");td_run("new-button");
+    h_assert(!qa_is(qa_state,"session_id","main") && !j_count(j_need(qa_state,"cards")),"New chat header did not switch conversations");
+    qa_focused("chat-panel-32::composer-draft");qa_draft("");td_one_chat(j_need(qa_state,"workspace"),j_s(qa_state,"session_id"));
+    td_history("main","Main draft","new-return");qa_pass("Ctrl+N and New chat preserve the prior draft and reuse the main panel");
 }
 fn main(argc,argv){qa_gui(argc,argv,1280,800);td_seed();td_reply();td_restore();return 0;}

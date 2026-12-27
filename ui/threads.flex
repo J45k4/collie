@@ -18,7 +18,7 @@ fn cu_lane_cards(id){
         let card=j_at(cards,i);let parent=cj_int(card,"thread_id");let row=0;
         if parent==id{
             row=cu_copy(card);j_set(row,"display_key",j_string(cu_k("card-",i)));
-            if i<cu_n("login_restored_through") && h_equal(cj_text(card,"kind"),"error"){
+            if i<cu_n("login_restored_through") && (cu_desktop() || (cu_n("authenticated") && !cu_login_blocked())) && h_equal(cj_text(card,"kind"),"error"){
                 j_set(row,"login_restored",j_bool(1));
                 if login_retryable(cu_state,i+1){j_set(row,"retry_id",j_int(i+1));}
             }

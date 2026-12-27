@@ -1,6 +1,6 @@
 // Input and display for a disposable X11 session. Commands arrive only on
 // stdin. The inherited fixed-size mapping contains pixels and acknowledgments.
-import "../../flexscript/scripts/lib/host.flex";
+import "process.flex";
 import "frame.flex";
 global bx_x=0;
 global bx_gdk=0;
@@ -15,6 +15,62 @@ global bx_seq=0;
 global bx_status=0;
 global bx_audio=-1;
 global bx_written=0;
+global bx_browser=0;
+global bx_deadline=0;
+
+// Keep managed Firefox as our child, including launches from the panel.
+// Closing the display lets Firefox finish its own profile writes first.
+fn bx_open_browser(){
+    if !bx_browser || !boot_alive(bx_browser){
+        bx_browser=boot_child(h_args("/usr/bin/firefox-esr","--no-remote","--profile","/home/demo/firefox","about:newtab",0));
+    }
+    return 0;
+}
+// XClientMessageEvent layout on the desktop's 64-bit Linux target.
+fn bx_close_message(){
+    let msg=h_zero(h_take(192),192);
+    store64(msg,33);store64(msg+24,bx_display);
+    store64(msg+40,ffi_call(bx_sym(bx_x,"XInternAtom"),bx_display,"WM_PROTOCOLS",0,0,0,0));
+    store64(msg+48,32);
+    store64(msg+56,ffi_call(bx_sym(bx_x,"XInternAtom"),bx_display,"WM_DELETE_WINDOW",0,0,0,0));
+    return msg;
+}
+// X is ready before Firefox. Wait for a window on startup, and ask all
+// windows to close on shutdown so Firefox can finish its storage writes.
+fn bx_firefox_windows(closing){
+    let screen=ffi_call(bx_sym(bx_gdk,"gdk_screen_get_default"),0,0,0,0,0,0);
+    let stack=ffi_call(bx_sym(bx_gdk,"gdk_screen_get_window_stack"),screen,0,0,0,0,0);
+    let msg=0;if closing{msg=bx_close_message();}
+    let entry=stack;let found=0;
+    while entry{
+        let win=ffi_call(bx_sym(bx_gdk,"gdk_x11_window_get_xid"),load64(entry),0,0,0,0,0);
+        let hint=h_zero(h_take(16),16);
+        if ffi_call_i32(bx_sym(bx_x,"XGetClassHint"),bx_display,win,hint,0,0,0){
+            let cls=load64(hint+8);
+            if h_equal(cls,"firefox-esr") || h_equal(cls,"Firefox") || h_equal(cls,"firefox"){
+                found=1;
+                if closing{
+                    store64(msg+32,win);
+                    ffi_call(bx_sym(bx_x,"XSendEvent"),bx_display,win,0,0,msg,0);
+                }
+            }
+            ffi_call(bx_sym(bx_x,"XFree"),load64(hint),0,0,0,0,0);
+            ffi_call(bx_sym(bx_x,"XFree"),cls,0,0,0,0,0);
+        }
+        entry=load64(entry+8);
+    }
+    ffi_call(bx_sym(bx_gdk,"g_list_free_full"),stack,bx_sym(bx_gdk,"g_object_unref"),0,0,0,0);
+    if closing{ffi_call(bx_sym(bx_x,"XFlush"),bx_display,0,0,0,0,0);}
+    return found;
+}
+fn bx_close_browser(status){
+    if bx_browser && boot_alive(bx_browser){
+        bx_firefox_windows(1);
+        let end=net_now()+2200;
+        while boot_alive(bx_browser) && net_now()<end{h_sleep(20);}
+    }
+    return status;
+}
 
 fn bx_monitor(){
     if !h_equal(h_getenv("COLLIE_MONITOR"),"1"){return 0;}
@@ -144,22 +200,40 @@ fn main(argc,argv){
     let seat=ffi_call(bx_sym(bx_gdk,"gdk_display_get_default_seat"),display,0,0,0,0,0);
     bx_pointer=ffi_call(bx_sym(bx_gdk,"gdk_seat_get_pointer"),seat,0,0,0,0,0);
     bx_monitor();
+    let opening=h_equal(h_getenv("COLLIE_OPEN_FIREFOX"),"1");let mapped=0;
+    if h_equal(h_getenv("COLLIE_SAVED_FIREFOX"),"1") || opening{
+        bx_deadline=net_now()+3590000;bx_open_browser();
+    }
     let buf=h_take(545);let poll=h_take(16);let used=0;let pending=0;let due=0;let next=0;
     let mark=h_mark();
     while 1{
         h_reset(mark);bx_samples();let now=net_now();
         if pending && now>=due{bx_seq=pending;pending=0;next=0;}
-        if now>=next{if !bx_capture(){return 1;}next=now+50;}
+        if now>=next{
+            if bx_deadline{
+                if now>=bx_deadline{return bx_close_browser(0);}
+                if !syscall(87,"/home/demo/runtime/open-firefox",0,0,0,0,0){bx_open_browser();}
+            }
+            if opening{
+                if !bx_firefox_windows(0){mapped=0;}
+                else if !mapped{mapped=now;}
+                else if now-mapped>=200{store64(bx_shared+48,bx_frame+1);opening=0;}
+            }
+            if !bx_capture(){return bx_close_browser(1);}next=now+50;
+        }
         let timeout=next-net_now();if pending && due<next{timeout=due-net_now();}if timeout<0{timeout=0;}
         store64(poll,1<<32);store64(poll+8,(1<<32)|(bx_audio&0xffffffff));
         let ready=syscall(7,poll,2,timeout,0,0,0);
-        if ready<0 && ready!=-4{return 1;}
+        if ready<0 && ready!=-4{return bx_close_browser(1);}
         if ready>0 && load64(poll)>>48{
-            let n=syscall(0,0,buf+used,544-used,0,0,0);if n<=0{return 0;}used=used+n;
+            let n=syscall(0,0,buf+used,544-used,0,0,0);if n<=0{return bx_close_browser(0);}used=used+n;
             if used==544{
-                used=0;bx_status=bx_command(buf);ffi_call(bx_sym(bx_x,"XFlush"),bx_display,0,0,0,0,0);
-                pending=load64(buf);due=net_now();
-                if bx_status && load64(buf+8)==6{due=due+load64(buf+16);}
+                used=0;
+                if !box_discarded(bx_shared,buf){
+                    bx_status=bx_command(buf);ffi_call(bx_sym(bx_x,"XFlush"),bx_display,0,0,0,0,0);
+                    pending=load64(buf);due=net_now();
+                    if bx_status && load64(buf+8)==6{due=due+load64(buf+16);}
+                }
             }
         }
     }

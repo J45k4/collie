@@ -42,6 +42,8 @@ final class WorkerManager implements AutoCloseable {
         }
     }
     String problem() { return problem; }
+    boolean hasActive() { return !running.isEmpty(); }
+    PlatformTask runningTask(long id) {return running.get(id);}
     private void scan() {
         if (closed)
             return;
@@ -99,6 +101,10 @@ final class WorkerManager implements AutoCloseable {
     void action(String action, long id) {
         if (closed)
             return;
+        if ("cancel".equals(action)) {
+            PlatformTask task=running.get(id);
+            if (task!=null) task.cancel();
+        }
         timer.execute(() -> {
             try {
                 data(action, id);

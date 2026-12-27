@@ -1,0 +1,19 @@
+[Unit]
+Description=Collie shared host and web interface
+
+[Service]
+Type=simple
+UMask=0077
+LimitCORE=0
+# Rootless Podman needs newuidmap/newgidmap file capabilities on cold boot.
+# Container guests still run with --security-opt=no-new-privileges.
+Environment=COLLIE_WEB_OPTIONS=
+EnvironmentFile=-%h/.config/collie-web/options
+ExecStart=%h/.local/opt/collie/collie serve $COLLIE_WEB_OPTIONS
+Restart=on-failure
+RestartSec=4
+KillMode=mixed
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

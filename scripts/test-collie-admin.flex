@@ -65,12 +65,21 @@ fn ad_phone(args){
 fn ad_interrupted(args){
     let p=h_spawn(args,"",0);let path=h_join(qa_data,"sessions/main/session.json");let end=net_now()+5000;
     while !qa_is(qa_load(path),"phase","admin"){h_assert(!h_pump(p,25) && net_now()<end,"Missing pending checkpoint");}
-    let restore=qa_dir("restored");h_ok(h_args("cp","-a",qa_data,h_join(restore,"data"),0,0));qa_copy(qa_fixture,h_join(restore,"fixture"));
+    h_ok(h_args("cp","-a",qa_data,qa_path("checkpoint"),0,0));
+    let copy=qa_dir("relocated");h_ok(h_args("cp","-a",qa_path("checkpoint"),h_join(copy,"data"),0,0));qa_copy(qa_fixture,h_join(copy,"fixture"));
     return qa_wait(p,10000);
 }
 fn ad_run(name,mode,ms){
     let dir=qa_dir(name);qa_data=h_join(dir,"data");qa_fixture=h_join(dir,"fixture");let extra=qa_events;qa_events=j_array();
-    if h_equal(name,"restored"){qa_click(130,"chat-continue","resume_main");}
+    if h_equal(name,"restored"){
+        // The SDK binds the pending call to the original workspace path.
+        // Restore the snapshot there after the first host has shut down.
+        qa_data=qa_path("interrupted/data");qa_fixture=qa_path("interrupted/fixture");
+        h_ok(h_args("mv",qa_data,qa_path("after-shutdown"),0,0,0));
+        h_ok(h_args("mv",qa_path("checkpoint"),qa_data,0,0,0));
+        qa_click(130,"chat-continue","resume_main");
+    }
+    else if h_equal(name,"relocated"){qa_click(130,"chat-continue","resume_main");}
     else{h_mkdir(qa_data);ad_seed(name,mode);qa_click(130,"composer-send","send");}
     let i=0;while i<j_count(extra){j_push(qa_events,j_at(extra,i));i=i+1;}
     let pkg=ad_fake;if h_equal(name,"disabled"){pkg=ad_prod;}
@@ -110,7 +119,10 @@ fn main(argc,argv){
     qa_pass("Denial, passwordless commands, literal arguments and disconnected stdin");
     ad_approve();ad_run("verbose","verbose",2200);let pattern=h_slice(qa_repeat("ABCDEFGHIJKLMNOPQRSTUVWXYZ",316),8192);
     h_assert(qa_is(ad_result(),"stdout",h_cat3("Exit 0\n",pattern,"\n[output truncated]")),"Incorrect output bound");qa_pass("Long output is capped and marked");
-    ad_run("interrupted","check",1500);ad_run("restored","check",1900);
+    ad_run("interrupted","check",1500);ad_run("relocated","check",1900);ad_clear();
+    h_assert(qa_is(qa_state,"notice","Invalid or mismatched agent checkpoint."),"Relocated administrator checkpoint was accepted");
+    qa_pass("A copied approval cannot resume in a different workspace");
+    ad_run("restored","check",1900);
     h_assert(h_has(j_dump(ad_cards()),"Execution is uncertain") && qa_is(j_need(qa_state,"admin_request"),"reason","A new request after restoring"),"Uncertain operation was replayed");
     qa_pass("Interrupted operation is not replayed and a fresh proposal is allowed");
     ad_run("phone","check",6800);ad_clear();

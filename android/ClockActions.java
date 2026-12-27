@@ -171,6 +171,13 @@ final class ClockActions {
         }
     }
 
+    // Show an editable draft only. Creating the alarm still needs an
+    // explicit user action on the card or a recognized composer request.
+    void newDraft(int lane) {
+        replace(AlarmDraft.parse("/alarm 07:30", lane, ZonedDateTime.now()), 0, lane, "");
+        publish();
+    }
+
     void handle(JSONObject command, JSONObject tap, boolean stock) {
         String kind = command.optString("kind");
         if (!stock || !foreground() || tap == null ||
@@ -178,9 +185,7 @@ final class ClockActions {
             !kind.equals(tap.optString("key"))) return;
         if ("clock_voice".equals(kind)) { listen(command.optInt("thread")); return; }
         if ("clock_new".equals(kind)) {
-            int lane = command.optInt("thread");
-            replace(AlarmDraft.parse("/alarm 07:30", lane, ZonedDateTime.now()), 0, lane, "");
-            publish();
+            newDraft(command.optInt("thread"));
             return;
         }
         if ((alarm == null && seconds == 0) || tap.optInt("action_id") != generation ||

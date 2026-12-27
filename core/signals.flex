@@ -1,5 +1,6 @@
 // Explicit safe points; model answers cross the guest boundary as plain data.
 import "agents.flex";
+import "launcher.flex";
 import "../lib/state.flex";
 global sg_count=0;
 global sg_signal=0;
@@ -39,6 +40,22 @@ fn sg_rpc(request){
         let value=db_text(j_value(text));sg_answer=0;return value;
     }
     if h_equal(op,"agent_sudo"){return sg_admin(request);}
+    if h_equal(op,"agent_open_app"){
+        let value=db_at(request,1);
+        if db_count(request)!=2 || db_kind(value)!=2 || !db_bytes(value) || db_bytes(value)>166 ||
+            h_len(db_word(value))!=db_bytes(value) || !launch_valid(cw_config,db_word(value)){
+            return cw_fail("Choose an available app in the active chat.");
+        }
+        if cw_db && load64(cw_db+48)==1{return cw_fail("Finish the database transaction before opening an app.");}
+        if sg_signal || sg_count>=32{return cw_fail("Cannot suspend for another app.");}
+        let id=db_word(value);let title=cj_text(cj_get(cw_config,"launch_apps"),id);
+        if launch_linux(id){title=id+6;}
+        sg_count=sg_count+1;sg_signal=j_object();
+        j_set(sg_signal,"id",j_int(sg_count));j_set(sg_signal,"kind",j_string("open_app"));
+        j_set(sg_signal,"app_id",j_string(id));j_set(sg_signal,"turn",j_need(cw_config,"delegation_turn"));
+        j_set(sg_signal,"custom",j_bool(cj_int(cj_get(cw_config,"launch_custom"),id)));
+        j_set(sg_signal,"text",j_string(h_cat("Opening ",title)));return db_int(sg_count);
+    }
     if h_equal(op,"agent_imagegen"){
         let prompt=db_at(request,1);let path=db_at(request,2);
         if db_count(request)!=3 || db_kind(prompt)!=2 || db_bytes(prompt)<1 || db_bytes(prompt)>16384 || db_kind(path)!=2 || db_bytes(path)<5 || db_bytes(path)>1024{return cw_fail("imagen requires a prompt up to 16 KiB and a relative .png path up to 1024 bytes.");}
@@ -58,7 +75,7 @@ fn sg_rpc(request){
     let kind="progress";if h_equal(op,"agent_ask"){kind="feedback";}j_set(sg_signal,"kind",j_string(kind));return db_int(sg_count);
 }
 fn sg_valid_yield(reason){
-    if !sg_signal{return 0;}let kind=cj_text(sg_signal,"kind");return (reason== -5 && h_equal(kind,"script_slice")) || (reason== -1 && h_equal(kind,"progress")) || (reason== -2 && h_equal(kind,"feedback")) || (reason== -3 && (h_equal(kind,"permission") || h_equal(kind,"platform_permission"))) || (reason== -4 && (h_equal(kind,"admin") || h_equal(kind,"imagegen") || h_equal(kind,"self_ui")));
+    if !sg_signal{return 0;}let kind=cj_text(sg_signal,"kind");return (reason== -5 && h_equal(kind,"script_slice")) || (reason== -1 && h_equal(kind,"progress")) || (reason== -2 && h_equal(kind,"feedback")) || (reason== -3 && (h_equal(kind,"permission") || h_equal(kind,"platform_permission"))) || (reason== -4 && (h_equal(kind,"admin") || h_equal(kind,"imagegen") || h_equal(kind,"self_ui") || h_equal(kind,"open_app")));
 }
 // Only completed parent items enter the feedback branch. The original tool
 // call remains pending until the suspended program eventually finishes.

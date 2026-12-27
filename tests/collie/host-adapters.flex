@@ -1,4 +1,4 @@
-import "../../desktop/host/commands.flex";
+import "../../desktop/host/clients.flex";
 // This isolated adapter harness never starts the service task loop. The
 // imported multi-chat host also references the service's shutdown hook.
 fn sv_shutdown_tasks(){return 0;}

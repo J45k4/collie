@@ -6,6 +6,7 @@ import "../core/protocol.flex";
 import "usage.flex";
 import "context.flex";
 import "persistent.flex";
+import "transport.flex";
 
 global co_problem=0;
 global co_chunked=0;
@@ -80,7 +81,7 @@ fn co_auth_tokens(data) {
     if !co_header_valid(access) || !co_header_valid(account) {
         co_problem="auth.json is missing valid ChatGPT access token/account ID fields.";return 0;
     }
-    // Credentials are only returned to the HTTPS transport in this worker.
+    // Credentials are only returned to the authenticated transport in this worker.
     // Never include this object in model input, observations or trace records.
     let headers=j_object();j_set(headers,"access",j_string(access));j_set(headers,"account",j_string(account));
     return headers;
@@ -109,17 +110,25 @@ fn co_request(messages,turn_started) {
     return co_persistent(request,turn_started,co_now());
 }
 
-// Platform HTTPS adapters execute this descriptor; backend identity, auth
-// headers and timeouts are provider policy shared with the conversation core.
-fn co_transport(auth){
-    let out=j_object();j_set(out,"url",j_string("https://chatgpt.com/backend-api/codex/responses"));j_set(out,"method",j_string("POST"));
-    let headers=j_object();j_set(headers,"Authorization",j_string(h_cat("Bearer ",j_s(auth,"access"))));j_set(headers,"ChatGPT-Account-ID",j_need(auth,"account"));j_set(headers,"originator",j_string("collie"));j_set(headers,"User-Agent",j_string("collie/0.1"));j_set(headers,"Content-Type",j_string("application/json"));j_set(headers,"Accept",j_string("text/event-stream"));j_set(headers,"Accept-Encoding",j_string("identity"));j_set(out,"headers",headers);
-    j_set(out,"connect_timeout_ms",j_int(30000));j_set(out,"read_timeout_ms",j_int(120000));return out;
-}
-fn co_http_status(status) {
-    if status==401 {return "ChatGPT login rejected. Let Codex refresh auth.json or run codex login.";}
-    if status==429 {return "Codex usage limit reached; retry later.";}
-    return h_cat3("Codex backend returned HTTP ",h_int(status),".");
+// A socket carries one generation at a time. Bind every completed output
+// (including a tool invocation) to the response that opened this exchange.
+fn co_socket_event(stream,event){
+    let kind=cj_text(event,"type");
+    // The subscription endpoint sends connection metadata before the first
+    // response and timing/rate updates between output events.
+    if h_equal(kind,"codex.rate_limits") || h_equal(kind,"codex.response.metadata") ||
+       h_equal(kind,"response.metadata") || h_equal(kind,"responsesapi.websocket_timing"){return 0;}
+    if h_equal(kind,"error") || h_equal(kind,"response.failed") || h_equal(kind,"response.incomplete") || h_equal(kind,"response.cancelled"){return 0;}
+    let current=cj_text(stream,"response_id");let id=cj_text(cj_get(event,"response"),"id");
+    if h_equal(kind,"response.created"){
+        if h_len(current) || !pt_id(id){return "Unexpected Codex WebSocket response.created.";}
+        j_set(stream,"response_id",j_string(id));return 0;
+    }
+    if !h_len(kind) || !h_len(current){return "Expected Codex WebSocket response.created.";}
+    if (h_len(id) || h_equal(kind,"response.completed")) && !h_equal(id,current){return "Codex WebSocket response identity changed.";}
+    let reference=cj_text(event,"response_id");
+    if h_len(reference) && !h_equal(reference,current){return "Unexpected Codex WebSocket event identity.";}
+    return 0;
 }
 // This transport never follows redirects or sends credentials to a configurable
 // origin. Tests use this low-level connection function with fabricated headers.
@@ -187,9 +196,15 @@ fn co_headers() {
     if co_chunked {co_remaining=0;}
     co_chunk_crlf=0;co_body_size=0;co_body_eof=0;
     if status!=200 {
-        if status==400 && co_remaining<=65536 {let body=h_buffer();let reading=1;while reading && h_size(body)<65536 {let byte=co_body_byte();if byte<0 {reading=0;}else {let p=h_take(1);store8(p,byte);h_append(body,p,1);}}
-            let text=h_data(body);if h_len(text) && load8(text)==123 {let parsed=c_json(text);if j_kind(parsed)==4 {let error=j_get(parsed,"error");if h_equal(c_string(error,"code"),"context_length_exceeded") {co_context_exceeded=1;}}}}
-        co_problem=co_http_status(status);if co_context_exceeded {co_problem="Model context length exceeded.";}return 0;
+        let parsed=0;
+        if status>=400 && status!=401 && co_remaining<=65536 && (http_session || http_start<http_end) {
+            let body=h_buffer();let reading=1;
+            while reading && h_size(body)<65536 && (http_session || http_start<http_end) {let byte=co_body_byte();if byte<0 {reading=0;}else {let p=h_take(1);store8(p,byte);h_append(body,p,1);}}
+            co_problem=0;let text=h_data(body);
+            if h_len(text){parsed=sj_parse(text);}
+        }
+        if co_is_context_exceeded(parsed){co_context_exceeded=1;}
+        co_problem=co_error_message(status,parsed,co_err_now());return 0;
     }
     return 1;
 }
@@ -250,7 +265,8 @@ fn co_output(output) {
             while k<j_count(parts) {let part=j_at(parts,k);let text=0;if h_equal(c_string(part,"type"),"output_text") {text=c_string(part,"text");}else if h_equal(c_string(part,"type"),"refusal") {text=c_string(part,"refusal");}
                 if !text || h_size(message)+h_size(content)+h_len(text)>65536 {co_problem="Invalid or oversized assistant text.";return 0;}h_text(content,text);k=k+1;}
             h_text(message,h_data(content));let m=j_object();j_set(m,"role",j_string("assistant"));j_set(m,"content",j_string(h_data(content)));
-            // Preserve phase and completion status for the shared loop.
+            // Retain the completion metadata through normalization. Specialist
+            // controllers inspect the original response independently.
             if status && j_kind(status)!=0 && !h_equal(cj_text(item,"status"),"completed"){j_set(m,"status",status);}
             let phase=cj_get(item,"phase");if phase && j_kind(phase)!=0{j_set(m,"phase",phase);}
             j_push(items,m);
@@ -266,14 +282,52 @@ fn co_output(output) {
 }
 fn co_completed(event) {
     let kind=c_string(event,"type");
-    if h_equal(kind,"error") || h_equal(kind,"response.failed") || h_equal(kind,"response.incomplete") {
-        let error=j_get(event,"error");let response=j_get(event,"response");if response && j_kind(response)==4 {error=j_get(response,"error");}let code=c_string(error,"code");if h_equal(code,"context_length_exceeded") || h_equal(c_string(event,"code"),"context_length_exceeded") {co_context_exceeded=1;}
-        co_problem="Model response failed or was incomplete.";return 0;
+    if h_equal(kind,"error") || h_equal(kind,"response.failed") || h_equal(kind,"response.incomplete") || h_equal(kind,"response.cancelled") {
+        if co_is_context_exceeded(event){co_context_exceeded=1;}
+        co_problem=co_error_message(0,event,co_err_now());return 0;
     }
     if !h_equal(kind,"response.completed") {return 0;}co_last_usage=0;let response=j_get(event,"response");if !h_equal(c_string(response,"status"),"completed") {co_problem="Model did not complete its response.";return 0;}
     let output=j_get(response,"output");if !output || j_kind(output)!=3 {co_problem="Missing model output.";return 0;}
     if co_compact_mode {let item=0;let count=0;let i=0;while i<j_count(output) {let current=j_at(output,i);let compact=co_compaction(current);if compact {item=compact;count=count+1;}else {let type=c_string(current,"type");if !h_equal(type,"reasoning") && !h_equal(type,"message") {co_problem="Unexpected item in compaction response.";return 0;}}i=i+1;}if count!=1 {co_problem="Compaction must return exactly one encrypted checkpoint.";return 0;}co_last_usage=co_usage(j_get(response,"usage"));return item;}
-    let reply=co_output(output);if reply {co_last_usage=co_usage(j_get(response,"usage"));if co_last_usage {j_set(reply,"usage",co_last_usage);}}return reply;
+    let reply=co_output(output);
+    if reply{
+        co_last_usage=co_usage(j_get(response,"usage"));if co_last_usage {j_set(reply,"usage",co_last_usage);}
+        // A controller or automatic summary must never consume tool calls,
+        // refusals, joined fragments or multiple messages as one answer.
+        let model=cj_text(response,"model");
+        if h_equal(model,collie_specialist()) || h_equal(model,collie_model()){
+            let count=0;let i=0;
+            while i<j_count(output){
+                let part=j_at(output,i);let type=cj_text(part,"type");
+                if !h_equal(type,"reasoning"){
+                    let content=cj_get(part,"content");
+                    if !h_equal(type,"message") || !content || j_kind(content)!=3 || j_count(content)!=1 ||
+                        !h_equal(cj_text(j_at(content,0),"type"),"output_text") ||
+                        (h_equal(model,collie_model()) && h_equal(cj_text(part,"phase"),"commentary")) ||
+                        (cj_get(part,"status") && !h_equal(cj_text(part,"status"),"completed")){return reply;}
+                    count=count+1;
+                }
+                i=i+1;
+            }
+            if count==1{
+                if h_equal(model,collie_specialist()){j_set(reply,"decision_model",j_string(model));}
+                else{j_set(reply,"plain_model",j_string(model));}
+            }
+        }
+    }
+    return reply;
+}
+
+fn co_stream_event(parsed) {
+    if j_kind(parsed)!=4 {co_problem="Invalid model stream event.";}
+    else {
+        let kind=c_string(parsed,"type");
+        if !co_compact_mode && h_equal(kind,"response.output_text.delta") {let delta=c_string(parsed,"delta");if !delta {co_problem="Invalid assistant text delta.";}else {co_stream_delta(delta);}}
+        else if !co_compact_mode && h_equal(kind,"response.custom_tool_call_input.delta") {let delta=c_string(parsed,"delta");let key=c_string(parsed,"item_id");if !key {key=c_string(parsed,"call_id");}if !delta {co_problem="Invalid tool input delta.";}else {co_source_delta(delta,key);}}
+        else if !co_compact_mode && h_equal(kind,"response.output_item.added") {let item=j_get(parsed,"item");if item {co_tool_added(item);}}
+        else {let reply=co_completed(parsed);if reply {pp_finish();co_stream_finish();return reply;}}
+    }
+    return 0;
 }
 
 fn co_receive() {
@@ -282,14 +336,8 @@ fn co_receive() {
         let mark=h_mark();let event=h_buffer();let more=1;
         while more && !co_problem {let line=co_sse_line();if !line {if !co_problem {co_problem="Model stream ended before response.completed.";}more=0;}else if !h_len(line) {if h_size(event) {more=0;}}else if h_starts(line,"data:") {let data=line+5;if load8(data)==32 {data=data+1;}if h_size(event) {h_text(event,"\n");}h_text(event,data);}}
         if !co_problem {
-            let parsed=c_json(h_data(event));if j_kind(parsed)!=4 {co_problem="Invalid model stream event.";}
-            else {
-                let kind=c_string(parsed,"type");
-                if !co_compact_mode && h_equal(kind,"response.output_text.delta") {let delta=c_string(parsed,"delta");if !delta {co_problem="Invalid assistant text delta.";}else {co_stream_delta(delta);}}
-                else if !co_compact_mode && h_equal(kind,"response.custom_tool_call_input.delta") {let delta=c_string(parsed,"delta");let key=c_string(parsed,"item_id");if !key {key=c_string(parsed,"call_id");}if !delta {co_problem="Invalid tool input delta.";}else {co_source_delta(delta,key);}}
-                else if !co_compact_mode && h_equal(kind,"response.output_item.added") {let item=j_get(parsed,"item");if item {co_tool_added(item);}}
-                else {let reply=co_completed(parsed);if reply {pp_finish();co_stream_finish();return reply;}}
-            }
+            let reply=co_stream_event(c_json(h_data(event)));if reply{return reply;}
+            if co_problem{co_stream_finish();return 0;}
         }
         h_reset(mark);
     }
@@ -297,29 +345,4 @@ fn co_receive() {
 }
 
 fn co_new_call_id() {let p=h_take(8);h_assert(syscall(318,p,8,0,0,0,0)==8,"tool call ID generation failed");return h_cat("call_replay_",h_hex(p,8));}
-fn co_generate(config,messages,step) {
-    co_problem=0;co_compact_mode=0;co_context_exceeded=0;co_stream_fd=-1;if c_flag(config,"stream") {co_stream_fd=2;}let reply=0;let replay=j_s(config,"replay");
-    if h_len(replay) {
-        let text=c_read(replay,4194304);if !text {return c_error("Cannot read bounded replay file.");}let replies=c_json(text);if j_kind(replies)!=3 || step>=j_count(replies) {return c_error("Replay needs enough response items.");}let entry=j_at(replies,step);let output=0;
-        co_stream_reset();
-        if j_kind(entry)==2 {output=j_array();let item=j_object();j_set(item,"type",j_string("message"));j_set(item,"role",j_string("assistant"));let content=j_array();let part=j_object();j_set(part,"type",j_string("output_text"));j_set(part,"text",entry);j_push(content,part);j_set(item,"content",content);j_push(output,item);}
-        else if j_kind(entry)==4 {output=j_get(entry,"output");}
-        if output && j_kind(output)==3 {let i=0;while i<j_count(output) {let item=j_at(output,i);if h_equal(c_string(item,"type"),"custom_tool_call") {let id=co_new_call_id();j_set(item,"call_id",j_string(id));j_set(item,"id",j_string(h_cat("ctc_",id)));}i=i+1;}reply=co_output(output);if reply && j_kind(entry)==4 {let usage=co_usage(j_get(entry,"usage"));if usage {j_set(reply,"usage",usage);}}}
-        else {co_problem="Replay entries must be prose strings or Responses output objects.";}co_stream_finish();
-    }else {
-        let auth=co_auth(j_s(config,"auth_file"));if !auth {return c_error(co_problem);}let body=j_dump(co_request(messages,cj_int(config,"turn_started")));let ok=co_open("chatgpt.com","443","/backend-api/codex/responses",auth,body,150000);if ok {reply=co_receive();}if http_session {tls_close(http_session);http_session=0;}
-    }
-    if !reply {let error=c_error(co_problem);if co_context_exceeded {j_set(error,"context_exceeded",j_bool(1));}return error;}
-    return reply;
-}
-
-fn co_compact(config,messages) {
-    co_problem=0;co_compact_mode=1;co_context_exceeded=0;co_stream_fd=-1;co_message_fd=-1;
-    if h_len(j_s(config,"replay")) {return c_error("Offline source replay has no compaction response.");}
-    let auth=co_auth(j_s(config,"auth_file"));if !auth {return c_error(co_problem);}
-    let request=co_compact_request(messages,cj_int(config,"turn_started"));
-    let ok=co_open("chatgpt.com","443","/backend-api/codex/responses",auth,j_dump(request),150000);let item=0;if ok {item=co_receive();}
-    if http_session {tls_close(http_session);http_session=0;}
-    if !item {return c_error(co_problem);}let result=j_object();j_set(result,"item",item);if co_last_usage {j_set(result,"usage",co_last_usage);}return result;
-}
 fn co_compact_request(messages,turn_started) {let request=co_request(messages,turn_started);let trigger=j_object();j_set(trigger,"type",j_string("compaction_trigger"));j_push(j_need(request,"input"),trigger);return request;}

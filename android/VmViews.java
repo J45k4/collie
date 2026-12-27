@@ -131,40 +131,8 @@ final class VmViews {
       if (encoded.size() > MAX_IMAGE)
         throw new IOException("Normalized image exceeds 512 KiB.");
       byte[] data = encoded.toByteArray();
-      byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
-      StringBuilder key = new StringBuilder();
-      for (byte b : digest)
-        key.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
-      File dir = new File(session, "previews");
-      if (!dir.isDirectory() && !dir.mkdirs())
-        throw new IOException("Cannot create image preview directory.");
-      File target = new File(dir, key + ".jpg");
-      if (!target.isFile()) {
-        String[] names = dir.list();
-        if (names == null || names.length >= 128)
-          throw new IOException(
-              "This conversation reached its 128 image snapshot limit.");
-        AtomicFile file = new AtomicFile(target);
-        FileOutputStream out = null;
-        try {
-          out = file.startWrite();
-          out.write(data);
-          file.finishWrite(out);
-        } catch (Exception error) {
-          if (out != null)
-            file.failWrite(out);
-          throw error;
-        }
-      }
-      return new JSONObject()
-          .put("type", "image")
-          .put("image_id", key.toString())
-          .put("width", opaque.getWidth())
-          .put("height", opaque.getHeight())
-          .put("bytes", data.length)
-          .put("mime", "image/jpeg")
-          .toString()
-          .getBytes(StandardCharsets.UTF_8);
+      return saveJpeg(session, data, opaque.getWidth(), opaque.getHeight())
+          .toString().getBytes(StandardCharsets.UTF_8);
     } catch (Exception | OutOfMemoryError error) {
       try {
         return new JSONObject()
@@ -183,6 +151,43 @@ final class VmViews {
       if (opaque != null)
         opaque.recycle();
     }
+  }
+  // Already-normalized, bounded JPEG from the trusted Android display adapter.
+  static JSONObject saveJpeg(File session, byte[] data, int width, int height) throws Exception {
+    if (session == null || data.length == 0 || data.length > MAX_IMAGE)
+      throw new IOException("Image preview is unavailable or too large.");
+    byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
+    StringBuilder key = new StringBuilder();
+    for (byte b : digest)
+      key.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+    File dir = new File(session, "previews");
+    if (!dir.isDirectory() && !dir.mkdirs())
+      throw new IOException("Cannot create image preview directory.");
+    File target = new File(dir, key + ".jpg");
+    if (!target.isFile()) {
+      String[] names = dir.list();
+      if (names == null || names.length >= 128)
+        throw new IOException(
+            "This conversation reached its 128 image snapshot limit.");
+      AtomicFile file = new AtomicFile(target);
+      FileOutputStream out = null;
+      try {
+        out = file.startWrite();
+        out.write(data);
+        file.finishWrite(out);
+      } catch (Exception error) {
+        if (out != null)
+          file.failWrite(out);
+        throw error;
+      }
+    }
+    return new JSONObject()
+        .put("type", "image")
+        .put("image_id", key.toString())
+        .put("width", width)
+        .put("height", height)
+        .put("bytes", data.length)
+        .put("mime", "image/jpeg");
   }
   static byte[] snapshotBytes(byte[] identifier) throws Exception {
     File session = SESSION.get();

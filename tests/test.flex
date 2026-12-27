@@ -1,4 +1,6 @@
 import "../core/cli.flex";
+import "../providers/stream.flex";
+import "../lib/login.flex";
 import "../flexscript/scripts/lib/harness.flex";
 import "workspace.flex";
 
@@ -78,6 +80,40 @@ fn ct_sse() {
     t_assert(!ct_stream(ct_source_delta(source),0) && h_has(co_problem,"before response.completed"),"tool input delta never authorizes execution");
     t_assert(!ct_stream("data: {\"type\":\"response.incomplete\"}\n\n",0),"incomplete response rejected");
     let response=j_need(event,"response");j_set(response,"status",j_string("incomplete"));co_problem=0;co_stream_reset();t_assert(!co_completed(event) && co_problem,"incomplete completion rejected");
+    t_assert(!ct_stream("data: {\"type\":\"error\",\"error\":{\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\"}}\n\n",0) && h_has(co_problem,"usage limit"),"usage limit error event mapped");
+    t_assert(!ct_stream("data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"rate_limit_exceeded\"}}}\n\n",0) && h_has(co_problem,"usage limit"),"rate limit failed response mapped");
+    t_assert(!ct_stream("data: {\"type\":\"error\",\"error\":{\"code\":\"token_expired\"}}\n\n",0) && h_equal(co_problem,"ChatGPT login rejected. Let Codex refresh auth.json or run codex login."),"expired token error event mapped");
+    co_has_tz_offset=0;co_tz_offset=0;
+    let lim_ev="data: {\"type\":\"error\",\"error\":{\"type\":\"usage_limit_reached\",\"code\":\"usage_limit_reached\",\"plan_type\":\"prolite\",\"resets_at\":1798326960}}\n\n";
+    // Stream and HTTP adapters read the clock. Exercise full dates with
+    // an explicit reference day so this passes on the reset day too.
+    t_assert(h_equal(co_format_reset(1798326960,1798154160),"Dec 26th, 2026 11:16 PM UTC"),"UTC reset date");
+    t_assert(!ct_stream(lim_ev,0) && h_has(co_problem,co_format_reset(1798326960,co_err_now())) && h_has(co_problem,"https://chatgpt.com/settings/usage"),"usage limit formats reset time in UTC without offset");
+    co_set_tz(7200);
+    t_assert(h_equal(co_format_reset(1798326960,1798154160),"Dec 27th, 2026 1:16 AM"),"local reset date");
+    t_assert(!ct_stream(lim_ev,0) && h_equal(co_problem,h_cat3("You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at ",co_format_reset(1798326960,co_err_now()),".")),"usage limit formats reset time in local offset");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"type\":\"error\",\"error\":{\"code\":\"usage_limit_reached\",\"resets_at\":1798326960}}"),1798326900),"You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at 1:16 AM."),"same-day usage limit omits date");
+    t_assert(h_has(co_error_message(0,sj_parse("{\"error\":{\"type\":\"usage_limit_reached\",\"resets_in_seconds\":60}}"),1798326900),"try again at 1:16 AM."),"usage limit supports resets_in_seconds");
+    t_assert(h_has(co_error_message(0,sj_parse("{\"error\":{\"type\":\"usage_limit_reached\",\"plan_type\":\"plus\"}}"),0),"Upgrade to Pro (https://chatgpt.com/explore/pro)"),"plus usage limit mentions upgrade");
+    t_assert(h_has(co_error_message(0,sj_parse("{\"error\":{\"type\":\"usage_limit_reached\",\"plan_type\":\"team\"}}"),0),"send a request to your admin"),"team usage limit directs to admin");
+    t_assert(h_has(co_error_message(0,sj_parse("{\"error\":{\"code\":\"usage_not_included\"}}"),0),"not included in your current plan"),"usage_not_included mapped");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Slow down\"}}"),0),"Codex usage limit reached: Slow down"),"rate limit includes sanitized message");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"too long\"}}"),0),"Model context length exceeded."),"context length exceeded preserved");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"bad\\n\\trequest\\u0007!\"}}}"),0),"bad request!"),"generic error message strips control characters");
+    let long_err=h_cat3("{\"error\":{\"message\":\"",h_repeat("a",320),"\"}}");
+    let long_msg=co_error_message(0,sj_parse(long_err),0);
+    t_assert(h_len(long_msg)==283 && h_equal(long_msg+280,"..."),"long error message truncated safely");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"error\":{\"message\":\"Bearer secret-token\"}}"),0),"Model response failed or was incomplete."),"bearer text redacted");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}"),0),"Model response was incomplete (max_output_tokens)."),"incomplete reason shown");
+    t_assert(h_equal(co_http_error(429,"{\"error\":{\"type\":\"usage_limit_reached\",\"resets_at\":1798326960}}"),h_cat3("You've hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at ",co_format_reset(1798326960,co_err_now()),".")),"co_http_error parses 429 JSON");
+    t_assert(co_last_limit==1 && co_last_reset==1798326960,"usage limit sets structured limit and reset");
+    t_assert(h_has(co_error_message(0,sj_parse("{\"error\":{\"code\":\"usage_not_included\"}}"),1798326900),"not included") && co_last_limit==1 && co_last_reset==1798413300,"usage_not_included sets 24h cooldown");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"Slow down\"}}"),0),"Codex usage limit reached: Slow down") && co_last_limit==1,"rate limit sets limit flag");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"error\":{\"code\":\"token_expired\"}}"),0),"ChatGPT login rejected. Let Codex refresh auth.json or run codex login.") && !co_last_limit,"auth error does not set limit flag");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"error\":{\"code\":\"context_length_exceeded\"}}"),0),"Model context length exceeded.") && !co_last_limit,"context error does not set limit flag");
+    t_assert(h_equal(co_error_message(0,sj_parse("{\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"server boom\"}}}"),0),"server boom") && !co_last_limit,"generic error does not set limit flag");
+    t_assert(h_equal(co_http_error(502,"<html>Bad Gateway</html>"),"Codex backend returned HTTP 502."),"co_http_error ignores non-JSON HTML");
+    co_has_tz_offset=0;co_tz_offset=0;
     let output=j_array();let call=ct_call(source,"call_test");j_set(call,"name",j_string("shell"));j_push(output,call);t_assert(!ct_stream(h_cat3("data: ",j_dump(ct_event(output)),"\n\n"),0),"unregistered tool rejected");
     j_set(call,"name",j_string("flexscript"));j_set(call,"call_id",j_string(""));t_assert(!ct_stream(h_cat3("data: ",j_dump(ct_event(output)),"\n\n"),0),"missing call ID rejected");
     j_set(call,"call_id",j_string("call_test"));j_set(call,"status",j_string("in_progress"));t_assert(!ct_stream(h_cat3("data: ",j_dump(ct_event(output)),"\n\n"),0),"unfinished tool item rejected");
@@ -102,7 +138,7 @@ fn ct_stream_fixture(message_mode) {
     if !pid {syscall(157,1,9,0,0,0,0);h_close(read_fd);let prefix="fn main(){";let suffix="return 42;}";if message_mode {prefix="Hello ";suffix="there!\n";}let first=ct_source_delta(prefix);if message_mode {first=ct_delta(prefix);}h_write(write_fd,first,h_len(first));h_sleep(500);
         let last=ct_source_delta(suffix);let event=ct_tool_reply(h_cat(prefix,suffix));if message_mode {last=ct_delta(suffix);event=ct_reply(h_cat(prefix,suffix));}let rest=h_cat(last,h_cat3("data: ",j_dump(event),"\n\n"));h_write(write_fd,rest,h_len(rest));h_close(write_fd);syscall(60,0,0,0,0,0,0);}
     h_close(write_fd);http_session=h_zero(h_take(32),32);store64(http_session+16,read_fd);store64(http_session+24,net_now()+3000);http_buffer=h_take(8192);http_start=0;http_end=0;co_line=h_take(8193);co_chunked=0;co_remaining=-1;co_chunk_crlf=0;co_body_size=0;co_body_eof=0;co_problem=0;co_stream_fd=2;if message_mode {co_message_fd=2;co_stream_fd=-1;}
-    let reply=co_receive();h_close(read_fd);let status=h_take(8);syscall(61,pid,status,0,0,0,0);h_assert(reply,"fixture stream failed");let source=j_s(reply,"source");if message_mode {source=j_s(reply,"message");}let result=j_object();j_set(result,"source",j_string(source));h_print(1,j_dump(result));return 0;
+    let reply=co_receive();h_close(read_fd);let status=h_take(8);syscall(61,pid,status,0,0,0,0);h_assert(reply,"fixture stream failed");let source=j_s(reply,"source");if message_mode {source=j_s(reply,"message");}let result=j_object();j_set(result,"source",j_string(source));h_print(1,h_cat(j_dump(result),"\n"));return 0;
 }
 
 fn ct_stream_forwarding() {
@@ -314,10 +350,128 @@ fn ct_vm() {
     child=h_run(h_args(ct_collie,"--compiler",t_compiler,"--replay",h_real("tests/fixtures/repair.json"),"task"));h_env=saved;
     t_assert(h_status(child)!=0 && h_has(h_err(child),"Bubblewrap"),"isolation absence fails closed");
 }
+fn ct_opencode() {
+    let bad_mode=c_json("{\"auth_mode\":\"apikey\",\"key\":\"sk-secret-oc\"}");
+    t_assert(!oc_auth_tokens(bad_mode) && !h_has(co_problem,"sk-secret-oc"),"OpenCode rejects wrong auth_mode without disclosure");
+    let bad_hdr=c_json("{\"auth_mode\":\"opencode_go\",\"key\":\"sk-bad\\nkey\"}");
+    t_assert(!oc_auth_tokens(bad_hdr) && !h_has(co_problem,"sk-bad"),"OpenCode rejects header injection");
+    let valid_in=c_json("{\"auth_mode\":\"opencode_go\",\"key\":\"sk-test-oc-key\"}");
+    let auth=oc_auth_tokens(valid_in);
+    t_assert(auth && h_equal(j_s(auth,"provider"),"opencode_go") && h_equal(j_s(auth,"key"),"sk-test-oc-key"),"OpenCode accepts valid credentials");
+    let tr=oc_transport(auth,"sess123","req456");
+    let th=j_need(tr,"headers");
+    t_assert(h_equal(j_s(tr,"url"),"https://opencode.ai/inference/go/openai/v1/chat/completions") && c_flag(tr,"https_only"),"OpenCode HTTPS endpoint");
+    t_assert(!j_get(tr,"websocket_url") && !j_get(th,"ChatGPT-Account-ID"),"OpenCode omits Codex websocket and account header");
+    t_assert(h_equal(j_s(th,"Authorization"),"Bearer sk-test-oc-key") && h_equal(j_s(th,"x-opencode-client"),"collie") && h_equal(j_s(th,"x-opencode-session"),"ses_sess123") && h_equal(j_s(th,"x-opencode-request"),"req_req456"),"OpenCode headers match spec");
+    // Request conversion: full history with reasoning, compaction, prose+tool merge, multimodal tool output, developer->system.
+    let body=j_object();
+    j_set(body,"instructions",j_string("System rules"));
+    let inp=j_array();
+    let u1=j_object();j_set(u1,"role",j_string("user"));j_set(u1,"content",j_string("Hi"));j_push(inp,u1);
+    let rs=j_object();j_set(rs,"type",j_string("reasoning"));j_set(rs,"encrypted_content",j_string("opaque-openai"));j_push(inp,rs);
+    let cp=j_object();j_set(cp,"type",j_string("compaction"));j_set(cp,"encrypted_content",j_string("opaque-cmp"));j_push(inp,cp);
+    let a1=j_object();j_set(a1,"role",j_string("assistant"));j_set(a1,"content",j_string("Checking."));j_push(inp,a1);
+    j_push(inp,ct_call("fn main(){return 0;}","call_1"));
+    let tout=j_array();
+    let tp=j_object();j_set(tp,"type",j_string("input_text"));j_set(tp,"text",j_string("{\"state\":\"continue\"}"));j_push(tout,tp);
+    let ip=j_object();j_set(ip,"type",j_string("input_image"));j_set(ip,"image_url",j_string("data:image/jpeg;base64,AAAA"));j_set(ip,"detail",j_string("high"));j_push(tout,ip);
+    let ap=j_object();j_set(ap,"type",j_string("input_audio"));j_set(ap,"audio_url",j_string("data:audio/wav;base64,BBBB"));j_push(tout,ap);
+    let tr_item=j_object();j_set(tr_item,"type",j_string("custom_tool_call_output"));j_set(tr_item,"call_id",j_string("call_1"));j_set(tr_item,"output",tout);j_push(inp,tr_item);
+    let dev=j_object();j_set(dev,"role",j_string("developer"));j_set(dev,"content",j_string("Clock note"));j_push(inp,dev);
+    j_set(body,"input",inp);
+    let tools=j_array();j_push(tools,pt_tool());j_set(body,"tools",tools);
+    let conv=oc_convert_request(body);
+    let msgs=j_need(conv,"messages");
+    t_assert(h_equal(j_s(conv,"model"),"glm-5.4") && c_flag(conv,"stream") && c_flag(j_need(conv,"stream_options"),"include_usage"),"OpenCode request model and stream options");
+    t_assert(j_count(j_need(conv,"tools"))==1 && h_equal(j_s(j_at(j_need(conv,"tools"),0),"type"),"function") && h_equal(j_s(conv,"tool_choice"),"auto") && !c_flag(conv,"parallel_tool_calls"),"OpenCode flexscript function tool");
+    t_assert(h_equal(j_s(j_at(msgs,0),"role"),"system") && h_equal(j_s(j_at(msgs,0),"content"),"System rules"),"OpenCode system message");
+    t_assert(h_equal(j_s(j_at(msgs,2),"role"),"system") && h_has(j_s(j_at(msgs,2),"content"),"compacted"),"OpenCode replaces Codex compaction blob");
+    t_assert(!h_has(j_dump(conv),"opaque-openai") && !h_has(j_dump(conv),"opaque-cmp"),"OpenCode omits Codex encrypted blobs");
+    let merged=j_at(msgs,3);
+    t_assert(h_equal(j_s(merged,"role"),"assistant") && h_equal(j_s(merged,"content"),"Checking.") && j_count(j_need(merged,"tool_calls"))==1,"OpenCode merges tool call into assistant message");
+    let tmsg=j_at(msgs,4);
+    t_assert(h_equal(j_s(tmsg,"role"),"tool") && h_equal(j_s(tmsg,"tool_call_id"),"call_1") && h_has(j_s(tmsg,"content"),"Audio clip omitted"),"OpenCode tool result text omits audio");
+    let imgmsg=j_at(msgs,5);
+    t_assert(h_equal(j_s(imgmsg,"role"),"user") && h_equal(j_s(j_at(j_need(imgmsg,"content"),1),"type"),"image_url"),"OpenCode puts tool images in follow-up user message");
+    t_assert(h_equal(j_s(j_at(msgs,6),"role"),"system") && h_equal(j_s(j_at(msgs,6),"content"),"Clock note"),"OpenCode converts developer to system");
+    t_assert(h_equal(j_s(j_at(j_need(body,"input"),1),"type"),"reasoning"),"oc_convert_request does not mutate input body");
+    // Empty tools + autoreview json_schema + delegate_model image.
+    let rev=j_object();j_set(rev,"tools",j_array());j_set(rev,"instructions",j_string("Review"));
+    let ri=j_array();let ru=j_object();j_set(ru,"role",j_string("user"));
+    let rup=j_array();j_push(rup,ip);j_set(ru,"content",rup);j_push(ri,ru);j_set(rev,"input",ri);
+    let rfmt=c_json("{\"format\":{\"type\":\"json_schema\",\"name\":\"review\",\"strict\":true,\"schema\":{\"type\":\"object\"}}}");
+    j_set(rev,"text",rfmt);
+    let rconv=oc_convert_request(rev);
+    t_assert(!j_get(rconv,"tools") && !j_get(rconv,"tool_choice") && !j_get(rconv,"parallel_tool_calls"),"OpenCode omits tools when empty");
+    t_assert(h_equal(j_s(j_need(rconv,"response_format"),"type"),"json_schema") && c_flag(j_need(j_need(rconv,"response_format"),"json_schema"),"strict"),"OpenCode maps response_format json_schema");
+    t_assert(h_equal(j_s(j_at(j_need(j_at(j_need(rconv,"messages"),1),"content"),0),"type"),"image_url"),"OpenCode converts delegate user image_url");
+    // SSE streaming: reasoning_content + content + usage + [DONE]
+    let pkt=co_stream_packet(c_json("{\"provider\":\"opencode_go\",\"event_json\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"reasoning_content\\\":\\\"Plan: \\\"}}]}\"}"));
+    t_assert(!cj_get(pkt,"error") && !c_flag(pkt,"complete"),"OpenCode reasoning delta accepted");
+    let req=j_object();j_set(req,"provider",j_string("opencode_go"));j_set(req,"stream",j_need(pkt,"stream"));j_set(req,"event_json",j_string("{\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}"));
+    pkt=co_stream_packet(req);
+    j_set(req,"stream",j_need(pkt,"stream"));j_set(req,"event_json",j_string("{\"choices\":[{\"delta\":{\"content\":\"GLM!\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15}}"));
+    pkt=co_stream_packet(req);
+    j_set(req,"stream",j_need(pkt,"stream"));j_set(req,"delegated",j_bool(1));j_set(req,"event_json",j_string("[DONE]"));
+    pkt=co_stream_packet(req);
+    let rep=j_need(pkt,"reply");
+    t_assert(c_flag(pkt,"complete") && h_equal(j_s(rep,"message"),"Hello GLM!") && h_equal(j_s(j_at(j_need(rep,"summaries"),0),"text"),"Plan: "),"OpenCode SSE text and reasoning");
+    t_assert(j_n(j_need(rep,"usage"),"input_tokens")==10 && j_n(j_need(rep,"usage"),"output_tokens")==5 && j_n(j_need(rep,"usage"),"total_tokens")==15,"OpenCode SSE usage mapping");
+    t_assert(h_equal(j_s(rep,"decision_model"),collie_specialist()),"OpenCode delegated stop sets decision_model");
+    // Over-64 KiB reasoning truncates safely without erroring.
+    let rs_stream=j_object();oc_summary_append(rs_stream,h_repeat("a",40000));oc_summary_append(rs_stream,h_repeat("b",30000));
+    let rs_text=j_s(j_at(j_need(rs_stream,"summaries"),0),"text");
+    t_assert(c_flag(rs_stream,"reasoning_truncated") && h_len(rs_text)==61443 && h_equal(rs_text+61440,"..."),"OpenCode reasoning caps safely at 60 KiB");
+    // Chunked tool call -> pt_call
+    let tc1=j_object();j_set(tc1,"index",j_int(0));j_set(tc1,"id",j_string("call_oc_t1"));
+    let tf1=j_object();j_set(tf1,"name",j_string("flexscript"));j_set(tf1,"arguments",j_string("{\"source\":\"fn main(){"));j_set(tc1,"function",tf1);
+    let d1=j_object();j_set(d1,"tool_calls",j_push(j_array(),tc1));
+    let ch1=j_object();j_set(ch1,"delta",d1);
+    let ev1=j_object();j_set(ev1,"choices",j_push(j_array(),ch1));
+    req=j_object();j_set(req,"provider",j_string("opencode_go"));j_set(req,"event_json",j_string(j_dump(ev1)));
+    pkt=co_stream_packet(req);t_assert(!cj_get(pkt,"error"),"OpenCode tool call chunk 1");
+    let tc2=j_object();j_set(tc2,"index",j_int(0));
+    let tf2=j_object();j_set(tf2,"arguments",j_string("return 42;}\"}"));j_set(tc2,"function",tf2);
+    let d2=j_object();j_set(d2,"tool_calls",j_push(j_array(),tc2));
+    let ch2=j_object();j_set(ch2,"delta",d2);j_set(ch2,"finish_reason",j_string("tool_calls"));
+    let ev2=j_object();j_set(ev2,"choices",j_push(j_array(),ch2));
+    j_set(req,"stream",j_need(pkt,"stream"));j_set(req,"event_json",j_string(j_dump(ev2)));
+    pkt=co_stream_packet(req);t_assert(!cj_get(pkt,"error"),"OpenCode tool call chunk 2");
+    j_set(req,"stream",j_need(pkt,"stream"));j_set(req,"event_json",j_string("[DONE]"));
+    pkt=co_stream_packet(req);rep=j_need(pkt,"reply");
+    t_assert(c_flag(pkt,"complete") && c_flag(rep,"has_code") && h_equal(j_s(rep,"source"),"fn main(){return 42;}") && pt_call(j_get(rep,"tool_call")),"OpenCode chunked tool call parsed");
+    // Rejections: multiple calls, bad tool name, malformed args, length finish, SSE error.
+    let err=co_stream_packet(c_json("{\"provider\":\"opencode_go\",\"event_json\":\"{\\\"choices\\\":[{\\\"delta\\\":{\\\"tool_calls\\\":[{\\\"index\\\":0},{\\\"index\\\":1}]}}]}\"}"));
+    t_assert(cj_get(err,"error") && h_has(j_s(err,"error"),"Multiple tool calls"),"OpenCode rejects multiple tool calls");
+    let bt=j_object();j_set(bt,"provider",j_string("opencode_go"));j_set(bt,"tool_name",j_string("shell"));j_set(bt,"tool_args",j_string("{\"source\":\"x\"}"));j_set(bt,"finish_reason",j_string("tool_calls"));
+    t_assert(cj_get(oc_finalize(bt,0),"error"),"OpenCode rejects non-flexscript tool");
+    j_set(bt,"tool_name",j_string("flexscript"));j_set(bt,"tool_args",j_string("{bad"));
+    t_assert(cj_get(oc_finalize(bt,0),"error"),"OpenCode rejects malformed tool JSON");
+    j_set(bt,"tool_args",j_string("{\"source\":\"fn main(){return 0;}\"}"));j_set(bt,"finish_reason",j_string("length"));
+    t_assert(h_has(j_s(oc_finalize(bt,0),"error"),"max_output_tokens"),"OpenCode rejects length finish");
+    let se_err=co_stream_packet(c_json("{\"provider\":\"opencode_go\",\"event_json\":\"{\\\"error\\\":{\\\"code\\\":\\\"rate_limit_exceeded\\\",\\\"resets_at\\\":1798326960}}\"}"));
+    t_assert(c_flag(se_err,"usage_limit") && j_n(se_err,"resets_at")==1798326960 && h_has(j_s(se_err,"error"),"OpenCode Go"),"OpenCode SSE rate limit sets structured fields");
+    j_set(bt,"finish_reason",j_string(""));
+    t_assert(cj_get(oc_finalize(bt,0),"error"),"OpenCode rejects a tool call without a finish reason");
+    let key_err=co_stream_packet(c_json("{\"provider\":\"opencode_go\",\"event_json\":\"{\\\"error\\\":{\\\"code\\\":\\\"api_key_expired\\\"}}\"}"));
+    t_assert(c_flag(key_err,"key_rejected") && !c_flag(key_err,"usage_limit"),"OpenCode SSE key failures require key replacement");
+    // HTTP error formatting without triggering OpenAI login_rejected.
+    let e401=oc_http_error(401,"{\"error\":{\"message\":\"invalid\"}}");
+    t_assert(h_has(e401,"OpenCode Go API key") && h_has(e401,"invalid") && !login_rejected(e401),"OpenCode 401 preserves sanitized message without OpenAI login_rejected");
+    let eexp=oc_http_error(401,"{\"error\":{\"type\":\"authentication_error\",\"code\":\"api_key_expired\",\"message\":\"This API key has expired. Manage at https://opencode.ai/console/keys.\"}}");
+    t_assert(h_has(eexp,"OpenCode Go API key") && h_has(eexp,"https://opencode.ai/console/keys") && !login_rejected(eexp),"OpenCode api_key_expired preserves console link without OpenAI login_rejected");
+    let e403=oc_http_error(403,"{}");
+    t_assert(h_has(e403,"OpenCode Go API key") && !login_rejected(e403),"OpenCode 403 does not trigger OpenAI login_rejected");
+    co_set_tz(7200);
+    let e429=oc_http_error(429,"{\"error\":{\"code\":\"rate_limit_exceeded\",\"resets_at\":1798326960}}");
+    t_assert(co_last_limit==1 && co_last_reset==1798326960 && h_has(e429,"OpenCode Go usage limit") && h_has(e429,co_format_reset(1798326960,co_err_now())),"OpenCode 429 formats local reset");
+    t_assert(h_equal(oc_http_error(502,"<html>Bad Gateway</html>"),"OpenCode Go returned HTTP 502."),"OpenCode 502 ignores HTML");
+    co_has_tz_offset=0;co_tz_offset=0;
+}
 fn suite(compiler) {
     t_init(compiler);
     h_setenv("XDG_STATE_HOME",h_join(t_work,"state"));
-    ct_auth();ct_request();ct_sse();ct_http();ct_policy();ct_compaction();ct_protocol();ct_tui_rejections();ct_stream_forwarding();ct_message_forwarding();ct_greeting_cli();ct_agent_cli();ct_workspace_codec();
+    ct_auth();ct_request();ct_sse();ct_http();ct_policy();ct_compaction();ct_protocol();ct_tui_rejections();ct_stream_forwarding();ct_message_forwarding();ct_greeting_cli();ct_agent_cli();ct_workspace_codec();ct_opencode();
     if ct_vm_enabled {ct_vm();ct_workspace_vm(compiler);}
     t_done();return 0;
 }
@@ -327,11 +481,11 @@ fn main(argc,argv) {
     if argc==2 && h_equal(load64(argv+8),"--message-fixture") {return ct_stream_fixture(1);}
     if argc==2 && h_equal(load64(argv+8),"--stream-fixture-parent") {
         let child=h_spawn(h_args("/proc/self/exe","--stream-fixture",0,0,0,0),"",0);
-        collie_wait_stream(child);h_print(1,h_out(child));return h_status(child);
+        cx_wait_reply(child,1);h_wait(child);h_print(1,h_out(child));return h_status(child);
     }
     if argc==2 && h_equal(load64(argv+8),"--message-fixture-parent") {
         let child=h_spawn(h_args("/proc/self/exe","--message-fixture",0,0,0,0),"",0);
-        collie_wait_stream(child);h_print(1,h_out(child));return h_status(child);
+        cx_wait_reply(child,1);h_wait(child);h_print(1,h_out(child));return h_status(child);
     }
     h_assert(argc>=3,"test-collie <compiler> <collie> [--vm]");
     ct_collie=h_real(load64(argv+16));ct_vm_enabled=argc==4 && h_equal(load64(argv+24),"--vm");

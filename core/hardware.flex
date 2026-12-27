@@ -386,6 +386,13 @@ fn hw_operations(){
     hw_operation(rows,"screen_video_pause","hardware_handle",1,1);
     hw_operation(rows,"screen_video_resume","hardware_handle",1,1);
     hw_operation(rows,"screen_video_seek","hardware_handle",2,2);
+    // Both grants are required even when a gesture fails its preflight.
+    hw_operation(rows,"phone_view","screen_capture",1,1);
+    j_set(j_at(rows,j_count(rows)-1),"also",j_string("accessibility"));
+    hw_operation(rows,"phone_tap","screen_capture",3,3);
+    j_set(j_at(rows,j_count(rows)-1),"also",j_string("accessibility"));
+    hw_operation(rows,"phone_swipe","screen_capture",5,5);
+    j_set(j_at(rows,j_count(rows)-1),"also",j_string("accessibility"));
     hw_operation(rows,"accessibility_info","accessibility",0,0);
     hw_operation(rows,"accessibility_open","accessibility",3,3);
     hw_operation(rows,"accessibility_windows","hardware_handle",4,4);

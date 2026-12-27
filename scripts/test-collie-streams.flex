@@ -64,39 +64,54 @@ fn st_invalid(profile){
 fn st_texture(){
     let key="media-surface";let send=qa_right("composer-send");
     let delta=qa_w(key)*9-qa_h(key)*16;
-    h_assert(send>=352 && send<qa_x(key) && qa_w(key)>=640 && qa_right(key)<=1280 && delta>-32 && delta<32,"Video area displaced chat or stretched");
-    let colors=h_take(41*8);let count=0;let saturated=0;let y=qa_y(key);let bottom=qa_bottom(key);
+    if h_len(cj_text(qa_state,"window_mode")){
+        h_assert(qa_x(key)>=qa_x("mini-panel") && qa_right(key)<=qa_right("mini-panel") &&
+            qa_y(key)>=qa_y("mini-scroll") && qa_bottom(key)<=qa_bottom("mini-scroll") &&
+            qa_bottom(key)<=qa_height,"Video clipped by window");
+        qa_shows("media-stop composer-draft window-message");
+    }else{
+        h_assert(send>=352 && send<qa_x(key) && qa_w(key)>=640 && qa_right(key)<=1280 && delta>-32 && delta<32,"Video area displaced chat or stretched");
+    }
+    let colors=h_take(41*8);let count=0;let saturated=0;let bright=0;let black=0;let y=qa_y(key);let bottom=qa_bottom(key);
     let left=qa_x(key);let right=qa_right(key);
     while y<bottom{
         let x=left;while x<right{
             let rgb=qa_rgb(x,y);let r=rgb>>16;let g=(rgb>>8)&255;let b=rgb&255;
+            if r>220 && g>220 && b>220{bright=bright+1;}
+            if r<6 && g<6 && b<6{black=black+1;}
             if r-g>130 || g-r>130 || r-b>130 || b-r>130 || g-b>130 || b-g>130{saturated=1;}
             if count<41{let i=0;while i<count && load64(colors+i*8)!=rgb{i=i+1;}if i==count{store64(colors+i*8,rgb);count=count+1;}}
             x=x+4;
         }
         y=y+4;
     }
-    h_assert(count>40 && saturated,"Empty video texture");
+    if cj_int(qa_state,"media_video")==4{
+        // The second host sends a white ball moving over black, not color bars.
+        h_assert(bright>2 && black>100 && !saturated,"Missing switched test pattern");
+    }else{h_assert(count>40 && saturated,"Empty camera texture");}
 }
 fn st_desktop(second){
     qa_select("main");qa_session("main",c_json("{\"cards\":[{\"kind\":\"user\",\"text\":\"Let's plan the studio setup.\"}],\"navigation\":{\"page\":\"chat\",\"draft\":\"Main draft\"}}"));
     qa_pair(qa_extra,"--stream-profile",st_pair);qa_pair(qa_extra,"--stream-profile",second);
     qa_click(80,"chat-apps","apps");qa_click(220,"app-open-streams","launch_app");qs_select(420,"video",1);
-    let names=h_args("desktop-rtsp","switched","closed",0,0,0);let run=0;
-    while run<3{
-        let events=qa_events;qa_replay(h_at(names,run),170);qa_events=events;
+    let names=h_args("desktop-rtsp","floating","inline","switched","closed",0);let run=0;
+    while run<5{
+        let events=qa_events;qa_replay(h_at(names,run),170+run*30);qa_events=events;
         st_secret_check(j_dump(qa_state));st_secret_check(j_dump(qa_rows));
         h_assert(qa_is(qa_state,"draft","Main draft") && j_count(j_need(qa_state,"cards"))==1,"Stream changed the chat");
         h_assert(!h_exists(h_join(qa_data,"stream-pairings.json")),"Temporary pairing persisted");
         let hosts=j_object();let src=j_need(qa_state,"media_sources");let i=0;
         while i<j_count(src){qa_flag(hosts,j_s(j_at(src,i),"host"),1);i=i+1;}
         h_assert(h_count(j_value(hosts))==2,"Expected two independently paired hosts");
-        if !run{
+        if run<3{
             h_assert(cj_int(qa_state,"media_video_live") && !cj_int(qa_state,"media_audio"),"Camera did not play independently");
-            st_texture();qs_select(1150,"video",4);
-        }else if run==1{
+            st_texture();
+            if !run{qa_click(1200,"window-detach","window_detach");}
+            else if run==1{qa_shows("window-resize");qa_click(1750,"window-dock","window_dock");}
+            else{qa_shows("window-detach");qa_hides("window-resize");qs_select(2200,"video",4);}
+        }else if run==3{
             h_assert(cj_int(qa_state,"media_video")==4 && cj_int(qa_state,"media_video_live") && qa_visible("media-surface"),"Source switch failed");
-            qa_click(1850,"mini-close","mini_close");
+            st_texture();qa_click(3100,"mini-close","mini_close");
         }else{h_assert(!h_len(cj_text(qa_state,"mini_open")) && !cj_int(qa_state,"media_video") && !qa_visible("media-surface"),"Closing did not stop playback");}
         run=run+1;
     }

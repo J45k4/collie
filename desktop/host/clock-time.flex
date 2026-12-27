@@ -11,6 +11,10 @@ fn sc_local_label(format){
     if !ffi_call(ffi_symbol(sh_libc,"strftime"),label,24,format,tm,0,0){return "";}
     return label;
 }
+fn sc_utc_offset(){
+    let tm=sc_time(sh_clock()/1000);if !tm{return 999999;}
+    return load64(tm+40);
+}
 fn sc_date(tm){
     let label=h_take(96);
     if !ffi_call(ffi_symbol(sh_libc,"strftime"),label,96,"%a %d %b · %H:%M",tm,0,0){return "";}

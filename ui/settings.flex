@@ -185,6 +185,7 @@ view desktop_settings_content(){
                 text("settings-model-current",text:collie_model_label(),size:16,color:"#c5e3ae");
             }
             use script_timing_settings();
+            if cu_release(){use cu_release_card("release-settings",0);}
             column("settings-context-card",padding:18,gap:12,background:"#191f25",radius:12){
                 text("settings-context-title",text:"Conversation context",size:14,font:"medium",color:"#edf2ed");
                 text("settings-context-usage",text:cu_context(),size:14,color:"#a4b2b5");
@@ -213,7 +214,9 @@ view desktop_settings_screen(){
         row("settings-header",padding_x:20,padding_y:12,gap:12){
             button("settings-back",text:"‹",description:"Back to conversation",action:"back",width:38,height:42,align:"center",size:28,color:"#c5e3ae");
             text("settings-title",text:"Settings",size:24,font:"medium",color:"#edf2ed",weight:1);
+            if cu_release_is("downloading"){use cu_release_percent("settings-download-percent");}
         }
+        if cu_release_is("downloading"){use cu_release_line("settings-rule","#2c3a42",1);}
         if cu_settings_rail(){
             row("settings-body",weight:1,padding:20,gap:24){
                 column("settings-navigation",width:160,height:-1,gap:6){

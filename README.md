@@ -1,7 +1,12 @@
 # Collie
 
-See the [0.0.1 installation guide and release notes](CHANGELOG.md#001)
+See the [0.0.2 installation guide and release notes](CHANGELOG.md#002)
 for Android ARM64 and Linux x86-64.
+
+[App updates](docs/updates.md) checks GitHub for newer stable releases
+and downloads them in the background. Watch progress in the top bar,
+then choose **Install** or **Later**. If you have 0.0.1, install 0.0.2
+manually once to get this feature.
 
 A conversational agent harness written in Flexscript. Ordinary text streams to
 the user. The model has one native tool, `flexscript`, which accepts raw source

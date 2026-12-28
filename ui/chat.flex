@@ -1,4 +1,5 @@
 import "thinking.flex";
+import "updates.flex";
 import "alarm.flex";
 import "mini-tools.flex";
 import "script-timing.flex";
@@ -36,12 +37,14 @@ view mobile_main_chat(){
         row("chat-header",padding_x:12,padding_y:8,gap:6){
             image("chat-mark",source:"resource:drawable/collie_face",width:34,height:34);
             text("chat-title",text:"Collie",weight:1,max_lines:1,size:21,font:"medium",color:"#edf2ed");
+            if cu_release_is("downloading") && cu_n("viewport_width")>=360{use cu_release_percent("chat-download-percent");}
             use cu_new_chat_button("chat-new",0);
             use cu_apps_button(cu_has_threads());
             if cu_has_threads(){use thread_list_button();}
             button("chat-menu",text:"⋮",description:"Menu",action:"menu",align:"center",width:36,height:44,size:24,color:"#edf2ed");
         }
-        column("chat-rule",height:1,background:"#29343a");
+        use cu_release_line("chat-rule","#29343a",1);
+        if cu_release_prompt(){use cu_release_card("release-banner",1);}
         if cu_n("busy") || cu_n("continuation") || cu_active(){
         row("chat-status-row",padding_x:22,padding_y:5,gap:8){text("chat-dot",text:"●",size:9,color:cu_send_color());text("chat-status",text:cu_status(),size:12,color:"#8e9d9f",weight:1);text("chat-context",text:cu_context(),size:12,color:"#8e9d9f");}
         if cu_active(){button("chat-workers",text:m_cat(m_cat("Workers · ",m_int(cu_active())),m_cat(" active · ",m_cat(m_int(j_count(cu_a("workers")))," total  ›"))),description:"View workers",action:"workers",color:"#c5e3ae",size:13,padding_x:22,min_height:40);}
@@ -113,9 +116,10 @@ view thread_screen(){
             if cu_desktop(){image("thread-icon",source:"resource:collie/threads",width:27,height:27);}
             else{use cu_thread_close("←");}
             text("thread-title",text:"Thread",weight:1,size:22,font:"medium",color:"#edf2ed");
+            if !cu_thread_split() && cu_release_is("downloading"){use cu_release_percent("thread-download-percent");}
             if cu_desktop(){stack("thread-close",description:"Back to main chat",action:"close_thread",width:40,height:44,radius:10){image("thread-close-icon",source:"resource:collie/close",width:25,height:25,position:"center");}}
         }
-        column("thread-header-line",height:1,background:"#2c383f");
+        use cu_release_line("thread-header-line","#2c383f",!cu_thread_split());
         if cu_stream_here(id) && cu_n("continuation") && !cu_n("busy"){
             if cu_desktop() && cu_n("script_paused"){use script_paused_controls();}
             else{button("thread-continue",text:"Resume saved program  ›",action:"resume_main",size:14,color:"#c5e3ae",min_height:44);}

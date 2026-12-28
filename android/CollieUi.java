@@ -111,7 +111,10 @@ final class CollieUi {
                 }
                 if (prepared!=null) return false;
             }
-            if (command.optString("kind").startsWith("media_")) {
+            if (command.optString("kind").startsWith("release_")) {
+                if (!wasCustom && !nowCustom && event != null)
+                    ReleaseUpdates.get(host).event(host,event,command);
+            } else if (command.optString("kind").startsWith("media_")) {
                 if (host.streams != null && stock) host.streams.handle(command,event);
             } else if (command.optString("kind").startsWith("clock_")) {
                 host.clockActions.handle(command, event, stock);

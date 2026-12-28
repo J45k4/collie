@@ -136,6 +136,7 @@ fn cu_event(event){
         return cu_permission_decision(h_equal(key,"permission-request-allow"),h_equal(action,"permission_stop"));
     }
     if pending_id{if h_equal(action,"back"){return cu_permission_decision(0,0);}return command;}
+    if h_starts(action,"release_"){return cu_release_event(action,type,key);}
     if cu_desktop() && h_starts(action,"terminal_"){return term_event(action,id);}
     if cu_desktop() && h_starts(action,"workspace_"){return cws_event(event);}
     if cu_desktop() && cu_session_loading() && !h_equal(action,"desktop_open_session") && !h_equal(action,"query") && !h_equal(action,"sessions_next") && !h_equal(action,"sessions_previous") && !h_equal(action,"desktop_sidebar") && !h_equal(action,"desktop_search") && !h_equal(action,"sidebar_resize"){return command;}
@@ -407,7 +408,13 @@ fn cu_open_link(node,event){
     let href=cj_text(event,"value");if !rt_href(href){return c_error("Invalid message link.");}
     let attr=load64(node+96);while attr{if h_equal(load64(attr),"runs"){let runs=j_parse(load64(attr+8));let i=0;while i<j_count(runs){if h_equal(cj_text(j_at(runs,i),"href"),href){let command=cu_command("open_link");j_set(command,"href",j_string(href));return command;}i=i+1;}}attr=load64(attr+16);}return c_error("Stale message link.");
 }
+// The native Linux window receives release facts from a separate process.
+// Keep network metadata parsing out of its render path.
 fn cu_ui_host(request){
+    if h_equal(cj_text(request,"action"),"release_policy"){return ur_mobile(request);}
+    return cu_window_host(request);
+}
+fn cu_window_host(request){
     let action=cj_text(request,"action");
     if h_equal(action,"permission_update"){
         return cp_update(cj_get(request,"saved"),cj_text(request,"key"),cj_get(request,"value"));

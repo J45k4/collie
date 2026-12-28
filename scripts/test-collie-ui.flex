@@ -97,7 +97,7 @@ fn cu_relogin(){
     h_assert(h_equal(cj_text(cu_state,"draft"),"Phone draft"),"Phone login retry cleared the draft");
     cu_pass("login recovery handles saved failures, account selection, thread drafts and mobile OAuth/import and retry");
     cu_login_expiry();
-    cu_go_account_test();cu_idle_summary_test();
+    cu_go_account_test();cu_idle_summary_test();cu_release_test();
     cu_link_test();
 }
 fn cu_link_test(){
@@ -176,6 +176,65 @@ fn cu_go_account_test(){
     h_assert(h_equal(cj_text(cu_state,"draft"),"Keep my draft"),"Account changes lost the draft");
     cud_clear("{\"platform\":\"android\",\"opencode_enabled\":false,\"opencode_active\":false,\"authenticated\":false}");
     cu_pass("Android OpenCode Go setup, key replacement, removal, worker guard and active model badge");
+}
+fn cu_release_test(){
+    let oldTabs=cj_int(cu_state,"chat_tabs");let oldWorkspace=cj_int(cu_state,"workspace_mode");
+    let policy=cu_call(c_json("{\"action\":\"release_policy\",\"now\":10000000,\"last\":9000000,\"failed\":true}"));
+    h_assert(cj_int(policy,"delay")==2600000,"Failed downloads should back off");
+    let request=c_json("{\"action\":\"release_policy\"}");
+    j_set(request,"release",j_string("{\"tag_name\":\"99.0.0\",\"assets\":["));
+    h_assert(h_equal(cj_text(cu_call(request),"phase"),"invalid"),"Truncated release metadata accepted");
+    let apk="collie-99.0.0-android-arm64.apk";
+    let url=h_cat("https://github.com/J45k4/collie/releases/download/v99.0.0/",apk);
+    let release=c_json("{\"tag_name\":\"v99.0.0\",\"draft\":false,\"prerelease\":false,\"assets\":[{\"state\":\"uploaded\",\"size\":700,\"digest\":\"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}]}");
+    let asset=j_at(cj_get(release,"assets"),0);j_set(asset,"name",j_string(apk));j_set(asset,"browser_download_url",j_string(url));
+    j_set(request,"release",j_string(j_dump(release)));let decision=cu_call(request);
+    h_assert(h_equal(cj_text(decision,"phase"),"available") && h_equal(cj_text(decision,"url"),url) && cj_int(decision,"size")==700,"Android release selection");
+    cud_clear("{\"platform\":\"android\",\"viewport_width\":360,\"authenticated\":true,\"busy\":false,\"account_busy\":false,\"continuation\":false,\"account_login\":{},\"workers\":[],\"app_update\":{\"phase\":\"checking\"}}");
+    h_assert(!uw_has("chat-rule-download") && !uw_has("chat-download-percent"),"Download shown during metadata check");
+    cud_data("{\"app_update\":{\"phase\":\"downloading\",\"received\":0,\"size\":0}}");
+    h_assert(uw_has("chat-download-percent") && h_equal(uw_text("chat-download-percent"),"↓ 0%") && !uw_has("release-banner"),"Invalid download start");
+    cud_data("{\"busy\":true,\"used\":1,\"total\":4,\"app_update\":{\"phase\":\"downloading\",\"received\":25165824,\"size\":67108864}}");
+    let meter=uw_node("chat-rule-download");let props=cj_get(meter,"props");
+    h_assert(h_equal(cj_text(meter,"parent"),"chat-rule") && h_equal(cj_text(props,"progress"),"375") &&
+        h_equal(cj_text(props,"description"),"Collie update download 37%") && h_equal(uw_text("chat-download-percent"),"↓ 37%"),"Wrong top bar download progress");
+    h_assert(h_equal(cj_text(cj_get(uw_node("chat-context-meter"),"props"),"progress"),"250"),"Download replaced the context meter");
+    cud_data("{\"viewport_width\":320,\"app_update\":{\"phase\":\"downloading\",\"received\":700,\"size\":700}}");
+    h_assert(!uw_has("chat-download-percent") && h_equal(cj_text(cj_get(uw_node("chat-rule-download"),"props"),"progress"),"1000") &&
+        !uw_has("release-banner") && !uw_has("release-install-99.0.0"),"Narrow header or prompt before verification");
+    cud_data("{\"busy\":true,\"app_update\":{\"phase\":\"ready\",\"version\":\"99.0.0\",\"enabled\":true}}");
+    h_assert(!uw_has("chat-rule-download") && !uw_has("release-banner"),"Update interrupted a turn");
+    cud_data("{\"busy\":false}");
+    h_assert(uw_has("release-banner") && uw_has("release-install-99.0.0"),"Missing phone update");
+    let stale=c_json("{\"action\":\"event\",\"event\":{\"type\":\"click\",\"key\":\"release-install-98.0.0\",\"action\":\"release_install\"}}");
+    j_set(stale,"state",cu_state);let rejected=cu_call(stale);
+    h_assert(h_has(cj_text(rejected,"error"),"Stale") && !cj_get(rejected,"command"),"Old Install binding approved a different version");
+    cu_command(cu_click("release-later"),"{\"kind\":\"release_later\",\"version\":\"99.0.0\"}");
+    cud_data("{\"app_update\":{\"phase\":\"ready\",\"version\":\"99.0.0\",\"enabled\":true,\"later\":true}}");
+    h_assert(!uw_has("release-banner") && !cj_get(cud_nav(),"app_update"),"Deferred download in chat or saved navigation");
+    cu_click("chat-menu");
+    cu_command(cu_click("release-install-99.0.0"),"{\"kind\":\"release_install\",\"version\":\"99.0.0\"}");
+    cu_command(cu_click("release-check"),"{\"kind\":\"release_check\"}");
+    cu_command(cu_click("release-auto"),"{\"kind\":\"release_toggle\"}");
+    cud_data("{\"app_update\":{\"phase\":\"private\"}}");
+    h_assert(h_has(uw_text("release-summary"),"signing key") && !uw_has("release-auto") && !uw_has("release-check") && !uw_has("release-install-99.0.0"),"Private signing identity offered a public update");
+    cud_clear("{\"platform\":\"linux\",\"chat_tabs\":false,\"workspace_mode\":0,\"viewport_width\":1250,\"viewport_height\":800,\"busy\":false,\"settings_section\":\"model\",\"app_update\":{\"phase\":\"downloading\",\"size\":8,\"received\":5}}");
+    h_assert(uw_has("chat-rule-download") && h_equal(uw_text("chat-download-percent"),"↓ 62%"),"Missing desktop download progress");
+    cud_data("{\"app_update\":{\"phase\":\"ready\",\"version\":\"99.0.0\"}}");
+    h_assert(uw_has("release-wide-title"),"Missing desktop update");
+    cu_command(cu_click("release-install-99.0.0"),"{\"kind\":\"release_install\",\"version\":\"99.0.0\"}");
+    cu_click("chat-menu");cu_click("settings-nav-model");
+    h_assert(uw_has("release-install-99.0.0") && !uw_has("release-banner"),"Desktop settings lost the staged update");
+    cud_data("{\"app_update\":{\"phase\":\"downloading\",\"size\":8,\"received\":6}}");
+    h_assert(uw_has("settings-rule-download") && h_equal(uw_text("settings-download-percent"),"↓ 75%"),"Manual check missing progress in Settings header");
+    cud_data("{\"app_update\":{\"phase\":\"error\"}}");
+    h_assert(!uw_has("settings-rule-download") && !uw_has("settings-download-percent") && !uw_has("release-banner"),"Failed download retained header progress");
+    cud_data("{\"app_update\":{\"phase\":\"current\",\"enabled\":false}}");
+    h_assert(!uw_has("release-install-99.0.0") && h_has(uw_text("release-auto"),"Off"),"Current version offered installation");
+    let restore=c_json("{\"platform\":\"android\",\"app_update\":null}");
+    j_set(restore,"chat_tabs",j_bool(oldTabs));j_set(restore,"workspace_mode",j_int(oldWorkspace));
+    cu_step("clear",restore,0);
+    cu_pass("Stock updates wait for verified idle state, support Later and settings, and isolate private APKs and chat history");
 }
 fn cu_idle_summary_test(){
     cud_clear("{\"platform\":\"android\",\"authenticated\":true,\"account_login\":{},\"busy\":false,\"continuation\":false,\"idle_summary_disabled\":false}");

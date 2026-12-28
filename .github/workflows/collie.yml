@@ -39,7 +39,7 @@ jobs:
       - name: Install native test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes build-essential clang lld curl unzip bubblewrap util-linux libssl-dev libmicrohttpd-dev openssl libsdl2-dev libsdl2-ttf-dev libsqlite3-0 libzstd1 libpng-dev libjpeg-dev libturbojpeg libwebp-dev librsvg2-dev xvfb xauth qemu-user libglib2.0-0t64 libxtst6 libgl1-mesa-dri libglx-mesa0 libegl1 pkg-config fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk
+          sudo apt-get install --yes build-essential clang lld curl unzip bubblewrap util-linux libssl-dev libmicrohttpd-dev libarchive-dev openssl libsdl2-dev libsdl2-ttf-dev libsqlite3-0 libzstd1 libpng-dev libjpeg-dev libturbojpeg libwebp-dev librsvg2-dev xvfb xauth qemu-user libglib2.0-0t64 libxtst6 libgl1-mesa-dri libglx-mesa0 libegl1 pkg-config fontconfig libfontconfig1-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libwayland-dev libwayland-bin fonts-noto-color-emoji fonts-noto-core fonts-noto-cjk
           if [ -f /sys/module/apparmor/parameters/enabled ] && grep -q Y /sys/module/apparmor/parameters/enabled; then
             for profile in /etc/apparmor.d/bwrap /etc/apparmor.d/bwrap-userns-restrict; do
               if [ -f "$profile" ]; then sudo apparmor_parser --remove "$profile"; fi
@@ -72,6 +72,7 @@ jobs:
         run: |
           build/tools/test-collie --compiler build/compiler --vm
           build/tools/test-collie-codex-socket
+          build/tools/test-collie-updates
           build/tools/test-tui --compiler build/compiler --vm
 
       - name: Verify Android worker broker and VM continuation checkpoints under ARM64 QEMU

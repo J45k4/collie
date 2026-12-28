@@ -1,4 +1,5 @@
 import "thinking.flex";
+import "updates.flex";
 fn cu_history_action(entry){
     // Reopening the active session would clear its live draft on Android.
     if cu_single_chat() && cj_int(entry,"current"){return "back";}
@@ -174,6 +175,7 @@ view cu_workspace_menu(){
                 if cu_n("authenticated"){use cu_action("menu-login-button","Accounts","accounts",0);}
                 else{use cu_action("menu-login-button","Connect an account","accounts",0);}
             }
+            if cu_release(){use cu_release_card("release-settings",0);}
         }else{
             if cu_n("authenticated"){use cu_action("menu-login-button","Update ChatGPT login","import_auth",0);}
             else{use cu_action("menu-login-button","Connect ChatGPT","import_auth",0);}

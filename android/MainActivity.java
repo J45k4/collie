@@ -198,7 +198,7 @@ public class MainActivity extends Activity {
         if(result.has("error")) throw new IOException(result.getString("error"));
         return result;
     }
-    private JSONObject stockUiCall(JSONObject request) throws Exception {
+    static JSONObject stockUiCall(JSONObject request) throws Exception {
         byte[] input=request.toString().getBytes(StandardCharsets.UTF_8), bytes;
         synchronized(UI_ENGINE) {
             UI_OUTPUT.clear();long size=nativeUiCall(buffer(input,true),input.length,UI_OUTPUT);
@@ -338,6 +338,17 @@ public class MainActivity extends Activity {
     }
     boolean accountBusy() {
         return busy || savingGoKey || changingDesktop || (workers != null && workers.hasActive());
+    }
+    void releaseStatus(JSONObject facts) { ui.update(CollieUi.object("app_update",facts)); }
+    boolean prepareReleaseInstall() {
+        if (destroyed || !hardwareResumed || selfUi.usingCustomUi()) return false;
+        if (accountBusy() || pendingExecution != null || openAiLogin.isRunning() ||
+                browser.busy() || miniApps.isRunning() || pendingAttachments.length() > 0) {
+            ui.notice("Finish active tasks and send or remove pending attachments before installing.");
+            return false;
+        }
+        try { saveDrafts(); return true; }
+        catch (Exception failed) { ui.notice("Couldn’t save your draft. Installation paused."); return false; }
     }
     boolean hasAuthentication() {
         return hasPhoneLogin() || (desktopAccounts != null && desktopAccounts.enabled());
@@ -525,11 +536,13 @@ public class MainActivity extends Activity {
         if (ui != null) {
             ui.update(CollieUi.object("local_day", java.time.LocalDate.now().toString()));
             ui.resumeTimer();
+            ReleaseUpdates.get(this).resume(this);
         }
     }
     @Override
     protected void onPause() {
         hardwareResumed = false;
+        ReleaseUpdates.get(this).pause(this);
         if (browser != null) browser.hidden();
         if (openAiLogin != null) openAiLogin.onPause();
         if (streams != null) streams.pause();
@@ -573,6 +586,7 @@ public class MainActivity extends Activity {
         updateSelfUiBanner();
         ui.reloadRuntime();
         updateUiFacts();
+        if (hardwareResumed) ReleaseUpdates.get(this).resume(this);
     }
     private Button bannerButton(String label, String description, int bg, int fg, Runnable action) {
         Button b = new Button(this);

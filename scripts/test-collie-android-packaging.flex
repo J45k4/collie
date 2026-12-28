@@ -22,6 +22,10 @@ fn pt_check(apk,debug){
     apk=h_real(apk);let archive=az_open(apk);let manifest=pt_xml(apk,"AndroidManifest.xml");let mode="false";if debug{mode="true";}h_assert(h_equal(pt_attr(manifest,"debuggable"),mode),"Compiled debuggable flag mismatch");let names=pt_definitions(archive);let fixtures=ab_files("tests/android",".java",0);let i=0;
     h_assert(h_equal(pt_attr(manifest,"versionName"),h_cat3("\"",collie_version(),"\"")),"Wrong APK version name");
     h_assert(h_equal(pt_attr(manifest,"versionCode"),h_int(collie_android_version_code())),"Wrong APK version code");
+    let update=pt_section(manifest,"receiver",".ReleaseUpdates$Result");
+    h_assert(h_has(manifest,"android.permission.REQUEST_INSTALL_PACKAGES") && h_equal(pt_attr(update,"exported"),"false") &&
+        pt_has(names,"Lorg/flexscript/collie/ReleaseUpdates$Result;") && pt_has(names,"Lorg/flexscript/collie/ReleasePackage;"),
+        "Missing update installer, private result receiver or APK verifier");
     while i<h_count(fixtures){let path=h_at(fixtures,i);let name=path+h_len(h_dir(path))+1;let prefix=h_cat("Lorg/flexscript/collie/",h_slice(name,h_len(name)-5));let present=pt_has(names,h_cat(prefix,";"));h_assert(present==debug,h_cat("Debug-only class isolation failed: ",prefix));if !debug{let j=0;while j<h_count(names){h_assert(!h_starts(h_at(names,j),h_cat(prefix,"$")),"Debug nested class leaked into release");j=j+1;}}i=i+1;}
     h_assert(pt_has(names,"Lorg/flexscript/collie/HardwareUwbGms;")&&pt_has(names,"Lorg/flexscript/collie/HardwareSensorDirect;"),"Production SDK adapters missing from DEX");h_assert(!pt_has(names,"Lorg/flexscript/collie/uiprobe/UiProbe;")&&!pt_has(names,"Lorg/flexscript/collie/documentfixture/HardwareDocumentProviderFixture;"),"Separate fixture APK classes leaked into Collie");h_assert(az_find(archive,"lib/arm64-v8a/libcollie_hardware.so")&&(!!az_find(archive,"lib/arm64-v8a/libcollie_sensor_fixture.so"))==debug,"Native fixture isolation failed");
     h_assert(pt_has(names,"Lorg/flexscript/collie/StreamPeer;") && pt_has(names,"Lorg/webrtc/PeerConnectionFactory;") &&

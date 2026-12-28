@@ -107,6 +107,7 @@ view desktop_main_chat(){
             if !cu_single_chat() || !cws_show_docks(){stack("desktop-toggle",description:"Toggle sidebar · Ctrl+B",action:"desktop_sidebar",width:38,height:42,radius:10){image("desktop-toggle-mark",source:cu_menu_mark(),width:25,height:25,position:"center");}}
             if !cws_show_docks(){image("chat-mark",source:"resource:drawable/collie_face",width:cu_picture_size(),height:cu_picture_size());}
             text("chat-title",text:cu_main_title(),max_lines:1,size:cu_title_size(),font:"medium",color:"#f8faf8",weight:1);
+            if cu_release_is("downloading") && cu_single_chat() && cu_chat_width()>=560{use cu_release_percent("chat-download-percent");}
             if !cu_single_chat() && !cm_enabled() && !cu_sidebar(){button("chat-project",text:cu_project_name(),action:"projects",enabled:!cu_n("busy"),min_height:34,padding_x:8,size:12,color:"#c5e3ae");}
             if !cu_single_chat() && !cm_enabled() && !cu_sidebar(){button("chat-conversations",text:"Chats",description:"Conversations · Ctrl+K",action:"conversations",min_height:34,size:12,color:"#c5e3ae");button("chat-new",text:"＋",description:"New conversation · Ctrl+N",action:"new_session",enabled:!cu_n("busy"),width:34,height:34,align:"center",size:22,color:"#c5e3ae");}
             if cu_single_chat(){
@@ -116,7 +117,8 @@ view desktop_main_chat(){
             if (cu_has_threads() || (cu_single_chat() && !cu_welcome())) && !(cu_sidebar() && h_equal(cws_side(),"threads")){use thread_list_button();}
             if !cu_sidebar() && !cu_n("workspace_drawer"){use desktop_settings_icon("chat-menu");}
         }
-        column("chat-rule",height:1,background:"#2c3a42");
+        use cu_release_line("chat-rule","#2c3a42",1);
+        if cu_release_prompt(){use cu_release_card("release-banner",1);}
         if !cu_single_chat() || cu_n("busy") || cu_active() || cu_n("continuation"){
         row("chat-status-row",padding_x:26,padding_y:5,gap:8){text("chat-dot",text:"●",size:8,color:cu_send_color());text("chat-status",text:cu_status(),size:12,color:"#a4b2b5",weight:1);
             if cu_n("busy") && h_starts(cu_s("status"),"Running Flexscript · "){

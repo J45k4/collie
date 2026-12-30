@@ -193,6 +193,28 @@ async function checkpoint() {
   } finally { peer.close(); }
 }
 
+async function steering() {
+  await host.start([streaming("Partial", "Partial reply superseded", 250), message("Used new guidance")]);
+  const ready = await sync();
+  await command(ready, "steer", { text: "Stale", thread: 0 }, 409);
+  const count = ready.cards.length;
+  await command(ready, "send", { text: "Plan", thread: 0 });
+  const busy = await until(s => s.state.busy && s.state.stream === "Partial");
+  assert.equal(busy.state.can_steer, true);
+  assert.ok(!JSON.stringify(busy).includes("steer_id"));
+  await command(busy, "steer", { text: "Wrong thread", thread: 1 }, 409);
+  await command(busy, "steer", { text: "No thread" }, 409);
+  await command(busy, "steer", { text: "   ", thread: 0 }, 409);
+  await command(busy, "steer", { text: "Use green", thread: 0 });
+  await command(busy, "steer", { text: "Duplicate", thread: 0 }, 409);
+  const idle = await until(s => !s.state.busy && s.cards.at(-1)?.text === "Used new guidance");
+  assert.equal(idle.state.can_steer, false);
+  assert.ok(!idle.state.stream);
+  assert.deepEqual(idle.cards.slice(count).filter(c => ["assistant","user"].includes(c.kind)).map(c => c.text),
+    ["Plan", "Use green", "Used new guidance"]);
+  console.log("PASS steer a live reply, discard stale output and reject duplicate and wrong-thread updates");
+}
+
 async function cancelAndUnpair() {
   await host.start([streaming("Partial", "Partial reply finished", 250)]);
   const ready = await sync();
@@ -268,6 +290,7 @@ try {
   await conversation();
   await permissions();
   await checkpoint();
+  await steering();
   await cancelAndUnpair();
   await login();
   await largeHistory();

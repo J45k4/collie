@@ -90,6 +90,7 @@ view cu_header(key,title,back){
         text(cu_key(key,"-title"),text:title,size:23,font:"medium",color:"#edf2ed",weight:1);
     }
 }
+view cu_spacer(key){column(key,weight:1);}
 view cu_action(key,title,action,id){
     button(key,text:title,description:title,action:action,action_id:id,padding:14,min_height:48,size:15,color:"#edf2ed",background:"#232c33",radius:12);
 }
@@ -270,6 +271,26 @@ fn cu_card_gap(user,card){
     if cu_desktop() && user && cj_int(card,"root_id") && !cj_int(card,"reply_count"){return 0;}
     return 4;
 }
+fn cu_browser_title(file){
+    let title=h_trim(cj_text(file,"title"));
+    if !h_len(title){return "Browser result";}
+    return cu_clip(title,100);
+}
+fn cu_live_browser(file){return h_len(cu_s("browser_tab")) && h_equal(cj_text(file,"browser_id"),cu_s("browser_tab"));}
+fn cu_browser_action(file){if cu_live_browser(file){return "Open Collie’s browser";}return "View saved browser screenshot";}
+fn cu_browser_label(file){if cu_live_browser(file){return "Collie’s browser";}return "Collie’s browser · Saved view";}
+view cu_browser_result(key,file){
+    row(key,padding_x:12,padding_y:10,gap:11,radius:20,background:"#1c282e",action:"preview",action_id:cu_preview(file),description:cu_browser_action(file)){
+        image(cu_key(key,"-thumb"),source:cu_key("preview:",cj_text(file,"image_id")),width:54,height:42,background:"#10171b",radius:8);
+        column(cu_key(key,"-labels"),weight:1,gap:3){
+            text(cu_key(key,"-title"),text:cu_browser_title(file),max_lines:2,size:15,color:"#f3f5f6",font:"medium");
+            row(cu_key(key,"-source"),gap:5){
+                image(cu_key(key,"-icon"),source:"resource:drawable/collie_browser",width:14,height:14);
+                text(cu_key(key,"-label"),text:cu_browser_label(file),size:12,color:"#a8b7bf",weight:1);
+            }
+        }
+    }
+}
 view cu_card(key,card){
     let kind=cj_text(card,"kind");let body=cj_text(card,"text");
     column(key,gap:cu_card_gap(h_equal(kind,"user"),card)){
@@ -300,6 +321,10 @@ view cu_card(key,card){
                         row(cu_key(key,"-reply-row")){
                             column(cu_key(key,"-gutter"),width:cu_reply_gutter());
                             column(cu_key(key,"-reply"),gap:4,weight:1){
+                                if !cu_desktop(){if cj_get(card,"browser_result"){
+                                    use cu_browser_result(cu_key(key,"-browser"),cj_get(card,"browser_result"));
+                                    column(cu_key(key,"-browser-gap"),height:2);
+                                }}
                                 use cm_text(cu_key(key,"-body"),body,cu_body_size(),"#f3f5f6");
                             }
                         }

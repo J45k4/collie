@@ -16,6 +16,32 @@ fn st_show_prompt(){let prompts=sh_array(sv,"prompts");let next=j_array();let i=
 fn st_fail(task,message,cancelled){st_dispose(task);sh_s(task,"stage","transition");sh_s(task,"action","failure");let event=j_object();sh_s(event,"error",message);sh_b(event,"cancelled",cancelled);j_set(task,"event",event);se=0;return 0;}
 fn st_next(task,action,event){sh_s(task,"stage","transition");sh_s(task,"action",action);if !event{event=j_object();}j_set(task,"event",event);return 0;}
 fn st_finish(task,error){let id=cj_int(task,"id");st_dispose(task);sd_release(task);if error && h_len(error){sv_notice(error);}j_set(sv,"tasks",sh_without(sv_tasks(),h_int(id)));st_clear_live(task);sv_update(sh_b(j_object(),"account_busy",j_count(sv_tasks())>0));st_show_prompt();sh_b(sv,"schedule_needed",1);if !id{let data=j_object();sh_b(data,"busy",0);sh_s(data,"stream","");j_set(data,"live",j_object());sh_s(data,"status","");let pending=cj_get(sv_get("state"),"pending_execution");sh_b(data,"continuation",pending && j_kind(pending)!=0);sv_update(sv_timing(data));sv_save();}return 0;}
+fn st_steer_id(task){
+    if !task || cj_int(task,"id") || cj_int(task,"cancelled"){return "";}
+    if h_equal(cj_text(task,"stage"),"transition") && h_equal(cj_text(task,"action"),"failure"){return "";}
+    return cj_text(cj_get(task,"command"),"steer_id");
+}
+fn st_steer(command){
+    let task=sv_task(0);let run=st_steer_id(task);let state=cj_get(task,"state");
+    let text=h_trim(cj_text(command,"text"));let thread=cj_int(command,"thread_id");
+    // A paired web client must never redirect a native run with access to
+    // local approval dialogs or desktop-only capabilities.
+    if !h_len(run) || !h_equal(cj_text(command,"steer_id"),run) || (hub_from_web && !cj_int(task,"web")) ||
+       !cj_get(command,"thread_id") || j_kind(cj_get(command,"thread_id"))!=1 ||
+       thread!=cj_int(state,"active_thread") || !h_len(text) || h_len(text)>32768 ||
+       j_count(sh_array(task,"updates"))>=8{
+        if !hub_from_web{
+            let packet=sv_request("update");sh_s(packet,"unsent",text);sh_n(packet,"unsent_thread",thread);sv_emit(packet);
+        }
+        return sh_fail("This update wasn’t sent. Check the current reply and try again.");
+    }
+    j_push(cj_array(task,"updates"),j_string(text));
+    if h_equal(cj_text(state,"phase"),"model"){
+        st_dispose(task);st_clear_live(task);st_next(task,"steer",0);
+    }
+    // Acknowledge the edit now, even when a tool is waiting for its result.
+    return sv_update(sh_b(j_object(),"busy",1));
+}
 fn st_apply(task,state,cards){if cj_int(task,"id"){return 1;}
     let prior=cj_get(sv_get("state"),"pending_execution");let current=cj_get(state,"pending_execution");
     let completed=prior && j_kind(prior)==4 && (!current || j_kind(current)!=4);
@@ -218,7 +244,22 @@ fn st_step(task){let id=cj_int(task,"id");let action=cj_text(task,"action");if c
     else if h_equal(stage,"wait"){if net_now()>=cj_int(task,"next_at"){st_next(task,"next",0);}}
     else if h_equal(stage,"permission"){let signal=cj_get(task,"permission");let mode=cj_get(sv_get("permissions"),cj_text(signal,"key"));if h_equal(cj_text(sv_get("permissions"),"approval_reviewer"),"auto_review") || !mode || j_kind(mode)!=2 || !h_equal(j_value(mode),"ask"){st_next(task,"next",0);st_show_prompt();}}
     else if h_equal(stage,"transition"){
-        let request=sv_request(cj_text(task,"action"));j_set(request,"state",cj_get(task,"state"));sh_b(request,"fixture",sv_n("fixture_enabled"));sh_merge(request,cj_get(task,"event"));let ticket=cj_get(cj_get(task,"command"),"agent_ticket");if ticket{j_set(request,"agent_ticket",ticket);}sg_ignores_cancel=h_equal(cj_text(task,"action"),"failure");let transition=sv_call(8,id,request);sg_ignores_cancel=0;
+        let request=sv_request(cj_text(task,"action"));j_set(request,"state",cj_get(task,"state"));sh_b(request,"fixture",sv_n("fixture_enabled"));sh_merge(request,cj_get(task,"event"));
+        let ticket=cj_get(cj_get(task,"command"),"agent_ticket");if ticket{j_set(request,"agent_ticket",ticket);}
+        let updates=cj_get(task,"updates");
+        let pending=cj_get(cj_get(task,"state"),"pending_execution");
+        if updates && j_count(updates) && !cj_int(task,"cancelled") &&
+            (!h_equal(cj_text(task,"action"),"failure") || (pending && j_kind(pending)==4)){
+            let input=sh_s(j_object(),"run_id",cj_text(cj_get(task,"command"),"steer_id"));
+            sh_n(input,"thread_id",cj_int(cj_get(task,"state"),"active_thread"));
+            j_set(input,"messages",updates);j_set(request,"steering",input);
+        }
+        sg_ignores_cancel=h_equal(cj_text(task,"action"),"failure");let transition=sv_call(8,id,request);sg_ignores_cancel=0;
+        if transition && !id{
+            if cj_get(request,"steering"){j_set(task,"updates",j_array());}
+            let run=cj_text(cj_get(transition,"command"),"steer_id");
+            if !h_equal(run,st_steer_id(task)){sv_update(sh_s(j_object(),"steer_id",run));}
+        }
         if transition{let state=j_get(transition,"state");j_set(task,"state",state);if !st_apply(task,state,sh_array(transition,"cards")){st_finish(task,se);se=0;return 0;}let command=j_get(transition,"command");j_set(task,"command",command);let kind=cj_text(command,"kind");if h_equal(kind,"done"){st_finish(task,cj_text(command,"error"));return 0;}if h_equal(cj_text(task,"action"),"failure") && cj_int(task,"cancelled"){st_finish(task,0);return 0;}
             if h_equal(kind,"delegate_model"){
                 j_set(task,"delegate_template",sh_copy(cj_get(command,"body")));

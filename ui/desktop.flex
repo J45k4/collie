@@ -22,7 +22,7 @@ view desktop_projects_screen(){
             button("projects-add",text:"Choose folder…",action:"choose_project_folder",padding:12,min_height:44,size:15,color:"#10151a",background:"#c5e3ae",radius:10);
             button("projects-cancel",text:"Cancel",action:"back",min_height:38,size:14,color:"#c5e3ae");
         }
-        column("projects-bottom",weight:1);
+        use cu_spacer("projects-bottom");
     }
 }
 fn desktop_welcome_small(){return cu_content_width()<470;}
@@ -33,9 +33,9 @@ view desktop_welcome(){
     column("desktop-welcome",padding_y:28,gap:18){
         column("desktop-welcome-space",height:36);
         row("desktop-welcome-brand-row"){
-            column("desktop-welcome-brand-left",weight:1);
+            use cu_spacer("desktop-welcome-brand-left");
             image("desktop-welcome-mark",source:"resource:drawable/collie_face",width:64,height:64);
-            column("desktop-welcome-brand-right",weight:1);
+            use cu_spacer("desktop-welcome-brand-right");
         }
         column("welcome-heading"){
             if desktop_welcome_small(){
@@ -47,7 +47,7 @@ view desktop_welcome(){
         }
         text("welcome-subtitle",text:desktop_welcome_hint(),size:desktop_welcome_type(),align:"center",color:"#a4b2b5");
         row("desktop-welcome-actions-row"){
-            column("desktop-welcome-actions-left",weight:1);
+            use cu_spacer("desktop-welcome-actions-left");
             column("desktop-welcome-actions",width:cu_welcome_width(),gap:10){
                 row("desktop-welcome-actions-buttons",gap:10){
                     button("suggest-plan",text:"Make a plan",action:"suggest_plan",weight:1,min_height:46,padding_x:8,size:desktop_welcome_type(),color:"#edf2ed",background:"#202c33",radius:14,align:"center");
@@ -55,7 +55,7 @@ view desktop_welcome(){
                 }
                 if !cu_n("authenticated"){button("welcome-connect",text:"Connect ChatGPT",action:"start_account_login",min_height:46,padding_x:14,size:desktop_welcome_type(),font:"medium",color:"#10151a",background:"#c5e3ae",radius:14,align:"center");}
             }
-            column("desktop-welcome-actions-right",weight:1);
+            use cu_spacer("desktop-welcome-actions-right");
         }
     }
 }
@@ -133,20 +133,20 @@ view desktop_main_chat(){
         }
         scroll("chat-scroll",weight:1,follow:aw_follow(),selection_scope:1){
             row("desktop-transcript-lane"){
-                column("desktop-transcript-left",weight:1);
+                use cu_spacer("desktop-transcript-left");
                 if cu_session_loading(){use desktop_session_loading();}else{use desktop_chat_transcript();}
-                column("desktop-transcript-right",weight:1);
+                use cu_spacer("desktop-transcript-right");
             }
         }
         if cu_thread_open(){
             button("main-return",text:"Back to main chat",action:"close_thread",min_height:78,size:17,color:"#c6efae",align:"center");
         }else{if !cu_session_loading(){row("desktop-composer-lane",padding_y:8){
-            column("desktop-composer-left",weight:1);
+            use cu_spacer("desktop-composer-left");
             column("desktop-composer",width:cu_content_width(),gap:2){
                 use chat_composer();
                 if !cu_single_chat(){text("desktop-composer-help",text:"Enter to send · Shift+Enter for a new line · Ctrl+O to attach",size:12,color:"#9aabb0",align:"center",padding_y:5);}
             }
-            column("desktop-composer-right",weight:1);
+            use cu_spacer("desktop-composer-right");
         }}}
     }
 }

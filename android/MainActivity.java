@@ -302,7 +302,7 @@ public class MainActivity extends Activity {
         PlatformTask owner=activeTask;
         if (owner==null || !workspace.equals(owner.root) || !owner.turn.equals(turn) || !ownsPermissionRequest(workspace))
             throw new IOException("The original conversation turn has ended.");
-        owner.check();
+        owner.checkTurn();
         return owner;
     }
     private JSONObject loadPermissions(Object saved) throws Exception {
@@ -315,6 +315,12 @@ public class MainActivity extends Activity {
     boolean workersAllowed() { return permissions.optBoolean("workers"); }
     boolean permissionNeedsPrompt(String key) { return "ask".equals(permissions.opt(key)) && !"auto_review".equals(permissions.opt("approval_reviewer")); }
     boolean ownsPermissionRequest(File workspace) { return workspace.equals(session) && !destroyed; }
+
+    void browserTab(String id) {
+        if (destroyed || ui==null) return;
+        ui.update(CollieUi.object("browser_tab",id));
+        if (!id.isEmpty()) ui.toBottom(false);
+    }
     void showPermissionRequest(JSONObject request) {
         if (!destroyed) ui.update(CollieUi.object("permission_request",request));
     }
@@ -793,6 +799,7 @@ public class MainActivity extends Activity {
             pendingExecution = null;
             clockActions.clear();
             if (streams != null) streams.pause();
+            if (browser!=null) browser.discardRetained();
             ui.clear();
             ui.continuation(false);
             save();
@@ -854,6 +861,7 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             clockActions.clear();
             if (streams != null) streams.pause();
+            if (browser!=null) browser.discardRetained();
             ui.clear();
             ui.cards(visible);
             if (drafts.length() > 0) ui.update(drafts);
@@ -1207,14 +1215,22 @@ public class MainActivity extends Activity {
         });
     }
     boolean platformClosed() { return destroyed; }
+    void steerable(PlatformTask task, String id) {
+        if (task==activeTask && ownsPermissionRequest(task.root)) ui.update(CollieUi.object("steer_id",id));
+    }
+    void unsentSteering(PlatformTask task, String text, int lane) {
+        if (ownsPermissionRequest(task.root)) ui.restoreDraft(task.root, text, lane);
+    }
     private void runConversation(String action, JSONObject input, JSONArray fixture)
         throws Exception {
         PlatformTask task = new PlatformTask(this, session, 0, this::checkStop);
         activeTask = task;
+        boolean completed = false;
         try {
             task.run(action, snapshotConversation(), input, fixture, this::applyConversation);
+            completed = true;
         } finally {
-            if (browser!=null && task.browserAttempted) browser.finish(task);
+            if (browser!=null && task.browserAttempted) browser.finish(task, completed);
             activeTask = null;
             task.phone.end();
         }
@@ -1656,6 +1672,15 @@ public class MainActivity extends Activity {
             case "exit": finish(); return;
             case "focus": ui.page.focus(command.getString("key")); return;
             case "submit": submit(command.getString("text"), command.optInt("thread_id"), composer); return;
+            case "steer": {
+                if (!composer) return;
+                PlatformTask task=activeTask;
+                if (!busy || task==null || !ownsPermissionRequest(task.root) || !task.steer(command)) {
+                    ui.restoreDraft(session,command.getString("text"),command.getInt("thread_id"));
+                    showNotice("This update wasn’t sent. Try again when the reply is ready.");
+                } else ui.page.post(() -> ui.toBottom(true));
+                return;
+            }
             case "retry_reply": {
                 int threadId = command.getInt("thread_id");
                 JSONObject input = new JSONObject().put("thread_id", threadId)

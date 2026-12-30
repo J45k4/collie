@@ -15,13 +15,13 @@ view notice_screen(){
                 use cu_action("notice-close","Got it","back",0);
             }
         }
-        if cu_desktop(){column("notice-desktop-bottom",weight:1);}
+        if cu_desktop(){use cu_spacer("notice-desktop-bottom");}
     }
 }
 view permission_request_screen(){
     let request=cj_get(cu_state,"permission_request");
     column("permission-request-overlay",height:-1,background:cu_overlay_bg(),padding:20,gap:16){
-        column("permission-request-spacer",weight:1);
+        use cu_spacer("permission-request-spacer");
         column("permission-request-panel",padding:24,gap:16,background:"#191f25",radius:24){
             text("permission-request-heading",text:"Allow access?",size:24,font:"medium",color:"#edf2ed");
             text("permission-request-title",text:cj_text(request,"title"),size:18,font:"medium",color:"#c5e3ae");
@@ -34,7 +34,7 @@ view permission_request_screen(){
             }
             button("permission-request-stop",text:"Stop this task",action:"permission_stop",action_id:cj_int(request,"request_id"),min_height:48,color:"#f1aaa6",align:"center");
         }
-        column("permission-request-bottom",weight:1);
+        use cu_spacer("permission-request-bottom");
     }
 }
 view mobile_app_view(){
@@ -230,6 +230,9 @@ fn cu_event(event){
     if h_equal(action,"preview"){
         if id<1 || id>load64(cu_previews){return c_error("Invalid preview binding.");}
         let file=load64(cu_previews+id*8);let image=h_len(cj_text(file,"image_id"));
+        if !cu_desktop() && cu_live_browser(file){
+            command=cu_command("open_browser_result");j_set(command,"browser_id",j_string(cu_s("browser_tab")));return command;
+        }
         if !image && !cj_get(file,"text"){command=cu_command("read_preview");j_set(command,"file",file);return command;}
         if h_equal(cu_s("page"),"preview"){j_set(cu_state,"preview_parent",cj_get(cu_state,"preview"));}
         else{cu_set("preview_back",cu_s("page"));j_set(cu_state,"preview_parent",cj_null());}
@@ -256,7 +259,16 @@ fn cu_event(event){
         if !value || j_kind(value)!=2{return c_error("Draft event requires text.");}cu_set("draft",j_value(value));
         if !h_equal(type,"submit"){return command;}action="send";
     }
+    if h_equal(action,"stop_response") && cu_can_stop(){return cu_command("cancel");}
     if h_equal(action,"send"){
+        if cu_can_steer(){
+            let text=h_trim(cu_s("draft"));if !h_len(text){return command;}
+            if h_len(text)>32768{cu_notice("Shorten this update to 32 KiB or less.");return command;}
+            command=cu_command("steer");j_set(command,"text",j_string(text));
+            j_set(command,"steer_id",j_string(cu_s("steer_id")));j_set(command,"thread_id",j_int(cu_thread()));
+            if cu_thread_open(){cu_int("thread_offset",0);}else{cu_int("card_offset",0);}
+            cu_set("draft","");return command;
+        }
         if cu_n("busy"){if !cu_can_stop() || h_equal(type,"submit"){return command;}return cu_command("cancel");}
         let text=h_trim(cu_s("draft"));if !h_len(text) && !j_count(cu_a("attachments")){return command;}
         if cu_n("continuation"){cu_notice("Resume the saved program before sending another message.");return command;}
@@ -456,9 +468,11 @@ fn cu_window_host(request){
     if data && cj_get(data,"worker_owner") && cj_int(data,"worker_owner")!=cu_n("worker"){data=0;}
     if cu_desktop() && !cu_sidebar() && data && cj_get(data,"project_id") && !h_equal(cj_text(data,"project_id"),cu_s("project_id")){cu_set("query","");cu_int("session_offset",0);}
     cu_merge(cu_state,data);
+    if !cu_n("busy") || h_equal(action,"clear"){cu_set("steer_id","");}
+    if h_equal(action,"clear"){cu_set("browser_tab","");}
     // A login or link check can fail after Submit cleared the composer.
     // Restore only the original thread and never overwrite a newer draft.
-    if !cu_desktop() && h_equal(action,"update") && h_len(cj_text(request,"unsent")){
+    if h_equal(action,"update") && h_len(cj_text(request,"unsent")){
         let lane=cj_int(request,"unsent_thread");let text=cj_text(request,"unsent");
         if lane==cu_thread(){
             if !h_len(cu_s("draft")){cu_set("draft",text);}

@@ -41,6 +41,12 @@ can control the session while using other apps.
 - **Take over** ends the agent turn and keeps the page open for your input.
   **Stop** ends the turn and closes the tab. Removing Collie from Recents or
   Android ending the process also ends access. No grant survives a restart.
+- When Collie finishes, its access ends and a card with the final screenshot
+  appears above the answer. Tap **Collie’s browser** to use the same tab.
+  An expanded or detached browser stays in place under your control.
+  Collie keeps one tab for the current chat. Closing it, switching chats,
+  approving a new browser session or restarting the app leaves a **Saved view**
+  that opens only the screenshot.
 
 The worker receives screenshots of this tab, including any visible account
 information. Its final view can be saved in the conversation. Handle login,

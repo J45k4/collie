@@ -14,7 +14,13 @@ fn login_required(text){
 fn login_retryable(state,id){
     let cards=cj_get(state,"cards");
     if id<2 || id!=cj_int(state,"login_restored_through") || id!=j_count(cards){return 0;}
-    let error=j_at(cards,id-1);let user=j_at(cards,id-2);
+    let error=j_at(cards,id-1);let at=id-2;let user=j_at(cards,at);
+    // A redirect can follow a tool or a partial response. Retrying is
+    // safe only if the entire turn so far consists of user messages.
+    while cj_int(user,"steering"){
+        if !at || cj_int(error,"thread_id")!=cj_int(user,"thread_id"){return 0;}
+        at=at-1;user=j_at(cards,at);
+    }
     return h_equal(cj_text(error,"kind"),"error") && login_rejected(cj_text(error,"text")) &&
            h_equal(cj_text(user,"kind"),"user") && cj_int(error,"thread_id")==cj_int(user,"thread_id");
 }

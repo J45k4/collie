@@ -310,7 +310,15 @@ fn cu_mobile_threads(){
     h_assert(uw_has("active-reply") && h_equal(uw_text("composer-send"),"↑"),"Background reply exposed a stop control in the wrong chat");
     cu_click("active-reply");
     h_assert(uw_has("thread-stream") && h_equal(uw_text("thread-composer-send"),"■"),"Could not return to a running thread");
+    cud_data("{\"steer_id\":\"test-turn\"}");
+    h_assert(uw_has("thread-composer-stop") && h_equal(uw_text("thread-composer-send"),"↑"),"Steering needs its own send and stop controls");
+    cu_command(cu_event("thread-draft",j_string("  "),"submit"),"{\"kind\":\"none\"}");
+    cu_command(cu_event("thread-draft",j_string("Use the first result"),"submit"),"{\"kind\":\"steer\",\"text\":\"Use the first result\",\"thread_id\":2,\"steer_id\":\"test-turn\"}");
+    cu_command(cu_click("thread-composer-stop"),"{\"kind\":\"cancel\"}");
     cu_step("back",0,0);
+    h_assert(!uw_has("composer-stop"),"A side-thread stop control leaked to the main conversation");
+    cu_command(cu_click("composer-send"),"{\"kind\":\"none\"}");
+    h_assert(h_equal(cj_text(cu_state,"draft"),"Main draft"),"Lost a draft when trying to steer the wrong thread");
     cu_step("append",c_json("{\"busy\":false}"),c_json("{\"card\":{\"kind\":\"assistant\",\"thread_id\":2,\"text\":\"Next step\"}}"));
     h_assert(h_equal(uw_text("card-1-thread"),"2 replies") && !uw_has("card-3"),"Thread replies appeared in the main transcript");
     cu_click("chat-threads");h_assert(h_equal(uw_text("thread-count-2"),"2 replies"),"Thread list reply count differs");cu_click("thread-item-2");
@@ -342,6 +350,15 @@ fn cu_mobile_threads(){
     h_assert(uw_has("card-0") && uw_has("chat-newer"),"Opening a thread reset the main page");
     cu_step("clear",0,0);
     cu_pass("thread list and separate history pages find older parents and interleaved replies");
+    cud_data("{\"browser_tab\":\"same-page\",\"cards\":[{\"kind\":\"assistant\",\"text\":\"Here it is\",\"browser_result\":{\"type\":\"image\",\"image_id\":\"thumb\",\"browser_id\":\"same-page\",\"title\":\"Found the article\",\"path\":\"Collie’s browser\"}}]}");
+    h_assert(h_equal(uw_text("card-0-browser-title"),"Found the article") && h_equal(uw_text("card-0-browser-label"),"Collie’s browser"),"Inline browser caption missing");
+    cu_command(cu_click("card-0-browser"),"{\"kind\":\"open_browser_result\",\"browser_id\":\"same-page\"}");
+    cud_data("{\"browser_tab\":\"different-page\"}");
+    h_assert(h_has(uw_text("card-0-browser-label"),"Saved view"),"Old browser result looks interactive");
+    cu_command(cu_click("card-0-browser"),"{\"kind\":\"hide_keyboard\"}");
+    h_assert(uw_has("preview-image") && h_equal(uw_text("preview-title"),"Collie’s browser"),"Old card opened another tab");
+    cu_click("preview-close");cu_step("clear",0,0);
+    cu_pass("browser results reopen the live tab and fall back to their own saved frame");
 }
 fn cu_new_chat_checks(){
     let expected="{\"kind\":\"new_session\",\"keyboard\":\"hide\"}";

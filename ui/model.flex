@@ -193,9 +193,11 @@ fn cu_session_count(){if cu_n("sessions_loading"){return "Loading conversations�
 fn cu_observation(card){let o=cj_get(card,"observation");if !o || j_kind(o)!=4{return 0;}return o;}
 fn cu_result_state(o){let state=cj_text(o,"state");if h_equal(state,"rejected"){return "Rejected";}if h_equal(state,"error"){return "Error";}if h_equal(state,"waiting"){return "Waiting";}if cj_int(o,"exit_code")==0{return "Completed";}return m_cat("Exit ",uv_number(cj_int(o,"exit_code")));}
 fn cu_can_stop(){return cu_n("busy") && cu_stream_here(cu_thread());}
-fn cu_send_enabled(){if cu_n("busy"){return cu_can_stop();}return h_len(h_trim(cu_s("draft"))) || j_count(cu_a("attachments"));}
-fn cu_send_label(){if cu_can_stop(){return "Stop response";}return "Send message";}
-fn cu_send_icon(){if cu_can_stop(){return "■";}return "↑";}
+fn cu_can_steer(){return cu_can_stop() && h_len(cu_s("steer_id")) && !j_count(cu_a("attachments"));}
+fn cu_stop_only(){return cu_can_stop() && !cu_can_steer();}
+fn cu_send_enabled(){if cu_n("busy") && !cu_can_steer(){return cu_can_stop();}return h_len(h_trim(cu_s("draft"))) || j_count(cu_a("attachments"));}
+fn cu_send_label(){if cu_can_steer(){return "Steer reply";}if cu_can_stop(){return "Stop response";}return "Send message";}
+fn cu_send_icon(){if cu_stop_only(){return "■";}return "↑";}
 fn cu_send_color(){if cu_can_stop(){return "#f1aaa6";}return "#c5e3ae";}
 
 

@@ -12,7 +12,7 @@ view admin_screen(){
     let request=cj_get(cu_state,"admin_request");let id=cj_int(request,"id");
     let phase=cj_int(request,"phase");let remote=h_equal(cj_text(request,"owner"),"phone");
     column("admin-wrap",height:-1){
-        column("admin-top",weight:1);
+        use cu_spacer("admin-top");
         column("admin-panel",height:cu_admin_height(request),padding:20,gap:12,background:"#191f25",radius:18,border_width:1,border_color:"#384148"){
             text("admin-title",text:"Administrator approval",font:"medium",size:21,color:"#edf2ed");
             text("admin-machine",text:m_cat("Run as root   ·   ",cj_text(request,"machine")),size:14,color:"#e5c889");
@@ -44,6 +44,6 @@ view admin_screen(){
                 }
             }
         }
-        column("admin-bottom",weight:1);
+        use cu_spacer("admin-bottom");
     }
 }

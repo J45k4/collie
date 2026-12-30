@@ -210,6 +210,20 @@ try {
   const end = await until(s => !s.state.busy && texts(s).includes("Stream in progress and done"));
   assert.deepEqual(texts(await firstWindow), texts(end));
   console.log("PASS desktop first, web restart during streaming, no second host or lost reply");
+
+  await host.start([streaming("Outdated", "Outdated answer", 250), message("Steered reply")]);
+  const native = window([...submit("Show options"),
+    event(1200, "composer-draft", "draft", "Prefer green"),
+    event(1300, "composer-send", "send")], 145, true);
+  const live = await until(s => s.state.stream === "Outdated");
+  assert.equal(live.state.can_steer, false);
+  await command(live, "steer", { text: "Web override", thread: 0 }, 409);
+  const redirected = await until(s => !s.state.busy && texts(s).includes("Steered reply"));
+  const finishedWindow = await native;
+  assert.deepEqual(texts(redirected).slice(-3), ["Show options", "Prefer green", "Steered reply"]);
+  assert.deepEqual(texts(finishedWindow), texts(redirected));
+  assert.ok(!finishedWindow.steer_id);
+  console.log("PASS native desktop steering and web isolation on the shared instance");
 } finally {
   for (const proc of open) proc.kill();
   await host.close();

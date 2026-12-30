@@ -82,7 +82,7 @@ fn cu_thread_switch(id){
     cu_set("page","chat");let command=cu_command("focus");j_set(command,"key",j_string(cu_input_key()));return command;
 }
 fn cu_input_key(){if cu_thread_open(){return "thread-draft";}return "composer-draft";}
-fn cu_input_hint(){if cu_thread_open(){return "Reply in thread…";}return "Message Collie…";}
+fn cu_input_hint(){if cu_can_steer(){return "Steer Collie…";}if cu_thread_open(){return "Reply in thread…";}return "Message Collie…";}
 fn cu_input_label(){if cu_thread_open(){return "Reply in thread";}return "Message Collie";}
 fn cu_stream_here(id){return cu_n("reply_thread")==id;}
 fn cu_other_reply(){

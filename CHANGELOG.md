@@ -1,5 +1,48 @@
 # Collie releases
 
+## 0.0.4
+
+### Pick up where Collie left off on Android
+
+When Collie finishes browsing, the final page appears in a card above
+the answer. Tap **Collie’s browser** to continue in the same tab without
+reloading. If you detached or expanded the browser, it stays in place
+and control returns to you.
+
+Collie keeps one live tab in the current chat. Closing it, switching chats,
+starting another approved browser session or restarting the app leaves a
+**Saved view**. Tap it to see the screenshot from that reply.
+
+### Steer a reply while Collie works
+
+On Android, Linux and the web, type a follow-up in the active chat or
+thread and press the up arrow. Collie replaces an unfinished model reply.
+If a tool is already running, Collie finishes that step before applying
+your message. The square **Stop** button cancels the task.
+
+Threads opened from a follow-up or its answer keep the original request.
+A paired web browser can steer replies started on the web.
+
+### Install or update
+
+On public builds of 0.0.2 or 0.0.3, open **App updates → Check now** or
+wait for the automatic download. Install manually if you have 0.0.1.
+
+- **Android ARM64** · Open `collie-0.0.4-android-arm64.apk` on Android 8
+  or later. This is `org.flexscript.collie`, version code 5. Private builds
+  require an APK signed with the same private key to preserve app data.
+- **Linux x86-64** · Extract `collie-0.0.4-linux-x86_64.tar.gz` into a
+  directory you own, keep the bundle together and run `./collie` inside
+  it. See the [Linux runtime requirements](https://github.com/J45k4/collie/blob/0.0.4/CHANGELOG.md#linux).
+  Restart Collie Web when idle to load the update.
+
+To verify a download, save `SHA256SUMS` beside it and run
+`sha256sum --check --ignore-missing SHA256SUMS`.
+
+**Public Android signing certificate SHA-256**
+
+`ef00768ce25ec4c05d1098c92ef0fa9dc213441fe8c8589ac6056e8966be640c`
+
 ## 0.0.3
 
 ### Collie Voice on Android

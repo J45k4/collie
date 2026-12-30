@@ -94,12 +94,12 @@ final class BrowserPanel {
 
     boolean visible() { return panel.getVisibility()==View.VISIBLE; }
 
-    private boolean show(String caption) {
+    private boolean show(String caption,boolean inline) {
         BrowserGrant target=watching;
         View chat=stage.getChildAt(0);
         chat.clearFocus();
         panel.setVisibility(View.VISIBLE);
-        boolean embedded=context.appWindows().mount(panel,target==null ? "browser" : "preview",caption,target!=null,() -> {
+        boolean embedded=context.appWindows().mount(panel,target==null ? "browser" : "preview",caption,inline,() -> {
             if (target!=null) host.stop(target,false);
             else host.closeManual();
         });
@@ -108,7 +108,7 @@ final class BrowserPanel {
     }
 
     void expand() { context.appWindows().expand(panel); }
-    boolean inspecting() { return visible() && (!context.appWindows().owns(panel) || context.appWindows().expanded(panel)); }
+    boolean inline() { return context.appWindows().inline(panel); }
 
     void status(BrowserGrant grant) {
         String text=grant.paused ? "Browser paused" : "Browser live";
@@ -145,7 +145,7 @@ final class BrowserPanel {
         take.setBackground(shape(GREEN));
         take.setPadding(dp(16),0,dp(16),0);
         panel.addView(bottom);
-        if (show(grant.paused ? "Browser paused" : "Browser live")) top.setVisibility(View.GONE);
+        if (show(grant.paused ? "Browser paused" : "Browser live",true)) top.setVisibility(View.GONE);
         status(grant);
         if (grant.paused) drawPreview();
     }
@@ -177,8 +177,12 @@ final class BrowserPanel {
         context.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(panel.getWindowToken(),0);
     }
 
-    void manual(BrowserPage page) {
-        hideKeyboard();
+    void manual(BrowserPage page,boolean fromChat) {
+        boolean mounted=fromChat && context.appWindows().owns(panel);
+        if (fromChat) {
+            strip.setVisibility(View.GONE);
+            clearContent();
+        } else hideKeyboard();
         LinearLayout header=row();
         label(header,"Your browser");
         button(header,"Clear data",MUTED,() -> confirmClear(page));
@@ -230,13 +234,14 @@ final class BrowserPanel {
         button(actions,"Forward",INK,() -> { if (page.web.canGoForward()) page.web.goForward(); });
         button(actions,"Reload",GREEN,page.web::reload);
         panel.addView(actions);
-        if (show("Your browser")) {
+        if (mounted) context.appWindows().handoff(panel,"Your browser",host::closeManual);
+        if (mounted || show("Your browser",fromChat)) {
             header.setVisibility(View.GONE);
             button(line,"Done",GREEN,host::closeManual);
             button(actions,"Clear data",MUTED,() -> confirmClear(page));
         }
         address(page);
-        page.web.requestFocus();
+        if (!fromChat) page.web.requestFocus();
     }
 
     void address(BrowserPage page) {
@@ -273,6 +278,10 @@ final class BrowserPanel {
         panel.setVisibility(View.GONE);
         context.appWindows().unmount(panel);
         stage.getChildAt(0).setVisibility(View.VISIBLE);
+        clearContent();
+    }
+
+    private void clearContent() {
         watching=null; image=null; preview=null; title=null; pause=null; url=null; message=null;
         panel.removeAllViews();
     }

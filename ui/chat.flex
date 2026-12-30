@@ -75,8 +75,8 @@ view chat_transcript(){
 }
 fn cu_compose_icon(name){if cu_desktop(){return h_cat("resource:collie/",name);}return "";}
 fn cu_attach_mark(){if cu_desktop(){return "";}return "＋";}
-fn cu_send_mark(){if cu_desktop() && !cu_can_stop(){return "";}return cu_send_icon();}
-fn cu_compose_fill(){if cu_can_stop(){return "#ffada8";}if cu_send_enabled(){return "#bef39f";}return "#a8cf99";}
+fn cu_send_mark(){if cu_desktop() && !cu_stop_only(){return "";}return cu_send_icon();}
+fn cu_compose_fill(){if cu_stop_only(){return "#ffada8";}if cu_send_enabled(){return "#bef39f";}return "#a8cf99";}
 view chat_composer(){
         column(cu_composer_key("composer"),padding_x:16,padding_y:12,gap:8){
             if cu_other_reply(){
@@ -88,10 +88,12 @@ view chat_composer(){
                 }
             }
             row(cu_composer_key("composer-input-row"),padding_x:10,padding_y:8,gap:4,background:"#19232a",radius:16,border_width:1,border_color:"#40515c",focus_within:cu_desktop(),focus_border_width:1,focus_border_color:"#add98f",focus_background:"#131c22"){
-                stack(cu_composer_key("attach-base"),width:42,height:42){
+                if cu_can_steer(){
+                    button(cu_composer_key("composer-stop"),text:"■",description:"Stop response",action:"stop_response",align:"center",width:42,height:42,radius:21,background:"#39282b",color:"#ffada8",size:21);
+                }else{stack(cu_composer_key("attach-base"),width:42,height:42){
                     image(cu_composer_key("attach-symbol"),source:cu_compose_icon("plus"),hidden:!cu_desktop(),width:26,height:26,position:"center");
                     button(cu_composer_key("composer-attach"),text:cu_attach_mark(),description:"Attach file",action:"attachments",enabled:!cu_n("busy"),align:"center",width:42,height:42,radius:12,color:"#f3f5f6",size:23);
-                }
+                }}
                 input(cu_input_key(),autocapitalize:"sentences",text:cu_input_hint(),description:cu_input_label(),value:cu_s("draft"),action:"draft",weight:1,max_lines:5,min_lines:1,ime:"send",padding:9,size:cu_body_size(),color:"#f5f7f8",hint_color:"#a3b2bd");
                 if !cu_desktop() && cu_n("clock_ready") && !cu_n("busy") && !cu_n("continuation") && !h_len(cu_s("draft")) && !j_count(cu_a("attachments")){
                     row("clock_voice",action:"clock_voice",description:"Voice input",width:42,height:42,align:"center"){
@@ -99,7 +101,7 @@ view chat_composer(){
                     }
                 }
                 stack(cu_composer_key("send-circle"),width:40,height:40,background:cu_compose_fill(),radius:20){
-                    image(cu_composer_key("send-symbol"),source:cu_compose_icon("arrow"),hidden:!cu_desktop() || cu_can_stop(),width:24,height:24,position:"center");
+                    image(cu_composer_key("send-symbol"),source:cu_compose_icon("arrow"),hidden:!cu_desktop() || cu_stop_only(),width:24,height:24,position:"center");
                     button(cu_composer_key("composer-send"),text:cu_send_mark(),description:cu_send_label(),action:"send",enabled:cu_send_enabled(),align:"center",width:40,height:40,color:"#10151a",radius:20,size:23);
                 }
             }

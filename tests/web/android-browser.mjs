@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -56,6 +57,9 @@ const site = createServer((req, res) => {
         res.end(html("Private field", '<input type="password" placeholder="Password" oninput="fetch(\'/typed\')">'));
     } else if (path === "/manual") {
         res.end(html("Manual takeover", '<button onclick="fetch(\'/human\')">Human only</button>'));
+    } else if (path === "/delivery") {
+        res.end(html("Delivery details", '<section>Home delivery<br><strong>12:00 to 18:00</strong></section>' +
+            '<button onclick="fetch(\'/human\')">Review delivery</button>'));
     } else res.end("OK");
 });
 site.listen(0, "127.0.0.1");
@@ -110,29 +114,44 @@ const step = (a, delay = 0) => answer(JSON.stringify(a), delay, "gpt-6.1-terra")
 const navigate = (url, delay = 0) => [
     step(["key","ctrl+l",300], delay), step(["type",url,300]), step(["key","enter",1650])
 ];
-async function start(url, actions, custom) {
+async function start(url, actions, custom, conversation = {}) {
     const name = "b-" + randomUUID();
-    const goal = "Open " + url + " and type clouds then click the green button and scroll down.";
+    const goal = "Open " + url + ". " + (conversation.prompt || "Type clouds then click the green button and scroll down.");
     const input = custom ?? 'fn main(){if !app_open("browser"){let e=db_error();db_io(0,1,e,db_len(e));return 1;}' +
         'if !delegate("visual","browser",' + JSON.stringify(goal) +
         '){let e=db_error();db_io(0,1,e,db_len(e));return 2;}return 0;}';
-    const test = { session: name, prompt: goal,
+    const test = { session: name, prompt: conversation.prompt || goal,
         initial_permissions: {workers:true, internet:true, screen_capture:false, accessibility:false},
         responses: [completed({type:"custom_tool_call",id:"ctc_browser",call_id:"call_browser",name:"flexscript",input},800),
-            answer("Browser fixture complete.")],
+            answer(conversation.reply || "Browser fixture complete.")],
         worker_responses: {1:actions} };
+    return startCase(test);
+}
+async function startCase(test) {
+    const name = test.session;
     const request = Buffer.from(JSON.stringify(test)).toString("base64");
     await shell("run-as " + pkg + " sh -c 'echo " + request + " | base64 -d > files/test/" + name + ".json'");
     await shell("am", "start", "-W", "-n", pkg + "/.MainActivity", "--es", "test_case", name);
     return name;
 }
-async function result(name) {
+async function reportFor(name) {
     const report = await until("completed test " + name, async () => {
         const json = await runAs("cat","files/test/" + name + ".result.json");
         return json.startsWith("{") && JSON.parse(json);
     }, 190000);
     assert.ok(report.ok,report.error);
+    return report;
+}
+async function result(name) {
+    const report = await reportFor(name);
     return JSON.parse(report.messages.find(m => m.type === "custom_tool_call_output").output);
+}
+async function steer(text) {
+    await find("Stop response");
+    await tap("Message Collie");
+    await shell("input","text",text.replaceAll(" ","%s"));
+    await tap("Steer reply");
+    await shell("input","keyevent","KEYCODE_ESCAPE");
 }
 async function approve() {
     await tap("Allow this turn");
@@ -151,6 +170,16 @@ const idle = () => Array.from({length: 12}, () => step(["wait",1100],10000));
 try {
     // The AVD aliases the host's loopback at 10.0.2.2. No ADB tunnel or LAN listener.
     const base = "http://10.0.2.2:" + site.address().port, url = base + "/demo";
+    await shell("am","force-stop",pkg);
+    await launch();
+    await find("Message Collie");
+    const redirected = await startCase({session:"b-"+randomUUID(), prompt:"First message",
+        responses:[answer("Superseded",20000),answer("Followed update")]});
+    await steer("Choose green");
+    const steered = await reportFor(redirected);
+    assert.deepEqual(steered.messages.map(m => [m.role,m.content]),
+        [["user","First message"],["user","Choose green"],["assistant","Followed update"]]);
+    console.log("PASS mid-response steering replaces the pending model response");
     await shell("am","force-stop",pkg);
     await launch();
     await manual(base + "/login");
@@ -218,19 +247,65 @@ try {
 
     // The test model starts choosing a valid tap, then a human pauses that
     // decision and resumes. The pre-pause tap must never reach the page.
-    const delayed = await start(base + "/manual", [...navigate(base+"/manual"),
-        step(["tap",230,392,500],20000),step(["done","Checked after resume."])]);
+    const delivery = {prompt:"Check my home delivery booking.",
+        reply:"Your delivery window is 12:00 to 18:00. Tap the card above to review the booking."};
+    const delayed = await start(base + "/delivery", [...navigate(base+"/delivery"),
+        step(["tap",230,392,500],20000),step(["done","Found your delivery window\nThe page shows 12:00 to 18:00."])], null, delivery);
     await approve();
-    await hit("/manual");
+    await hit("/delivery");
+    // Let navigation settle and the worker start the delayed tap. Pause
+    // before driving the keyboard so IME startup cannot race that decision.
     await delay(5000);
     await tap("Pause");
     await find("Browser paused");
+    await steer("Check the time");
     await tap("Resume");
     const observed = JSON.parse((await result(delayed)).stdout);
     assert.equal(observed.status,"done",observed.report);
+    const history = (await reportFor(delayed)).messages;
+    assert.equal(history.at(-3).type,"custom_tool_call_output");
+    assert.equal(history.at(-2).content,"Check the time");
+    assert.equal(history.at(-1).content,delivery.reply);
+    await find("Check the time");
     assert.equal(seen("/human"),undefined);
     await released();
     console.log("PASS a decision made before pause cannot click after resume");
+    // Completing a normal turn should release the agent, but leave a compact
+    // handoff to the same WebView immediately above the final message.
+    const card = await find("Open Collie’s browser");
+    await find("Found your delivery window");
+    const reply = await find(delivery.reply);
+    assert.ok(+card.bounds.match(/\d+/g)[3] <= +reply.bounds.match(/\d+/g)[1]);
+    if (process.env.COLLIE_TEST_SCREENSHOT)
+        await writeFile(process.env.COLLIE_TEST_SCREENSHOT, await raw("exec-out","screencap","-p"));
+    await tap("Open Collie’s browser");
+    await find("Your browser");
+    await tap("Review delivery");
+    await hit("/human");
+    assert.equal(events.filter(e=>e.path==="/delivery").length,1,"Reopening the card reloaded the page");
+    await released();
+    await tap("Done");
+    await tap("View saved browser screenshot");
+    await find("Collie’s browser");
+    assert.equal(events.filter(e=>e.path==="/delivery").length,1,"Viewing a saved screenshot reopened the site");
+    await press("KEYCODE_BACK");
+    console.log("PASS inline result reopens the same human-only page and keeps a saved view after close");
+    events.length=0;
+
+    const detached = await start(base+"/manual", [...navigate(base+"/manual"),step(["done","Ready for review"],12000)]);
+    await approve();
+    await hit("/manual");
+    await tap("Detach");
+    const handle = (await find("Resize window")).bounds;
+    await result(detached);
+    await released();
+    await find("Your browser");
+    assert.equal((await find("Resize window")).bounds,handle,"A human handoff moved the floating browser");
+    await tap("Human only");
+    await hit("/human");
+    assert.equal(events.filter(e=>e.path==="/manual").length,1,"Handoff reloaded a floating browser");
+    await tap("Done");
+    console.log("PASS a detached browser stays in place after the agent finishes");
     events.length=0;
 
     const takeover = await start(base + "/manual",[...navigate(base+"/manual"),...idle()]);

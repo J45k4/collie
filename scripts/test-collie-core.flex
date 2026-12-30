@@ -68,6 +68,7 @@ fn sc_agent_loop(){
     h_assert(h_has(cj_text(ct_call(8,req),"error"),"Stale"),"Interrupted reply applied after resume");
     sc_command(ct_step(sc_agent_event(resumed,"reply","reply",sc_parse(output))),"done");
     let manual=ct_step(sc_request("compact",j_need(done,"state"),0));
+    h_assert(!cj_get(j_need(manual,"command"),"steer_id"),"Manual compaction exposed a steerable run");
     resumed=ct_step(sc_request("resume",j_need(manual,"state"),0));sc_command(resumed,"model");
     h_assert(cj_int(j_need(resumed,"command"),"compact"),"Interrupted compaction restarted as inference");
     req=j_object();j_set(req,"messages",j_need(j_need(resumed,"state"),"messages"));
@@ -92,6 +93,14 @@ fn sc_agent_loop(){
     let compact=ct_step(req);sc_command(compact,"model");h_assert(cj_int(j_need(compact,"command"),"compact"),j_dump(compact));
     req=j_object();j_set(req,"messages",j_need(j_need(compact,"state"),"messages"));
     j_set(req,"event",sc_completed(ct_one(c_json("{\"type\":\"compaction\",\"encrypted_content\":\"new-context\"}"))));
+    let compacted=sc_agent_event(compact,"compacted","reply",ct_call(5,req));
+    let edit=c_json("{\"thread_id\":0,\"messages\":[\"Show the units\"]}");
+    j_set(edit,"run_id",j_need(j_need(compact,"command"),"steer_id"));j_set(compacted,"steering",edit);
+    let redirected=ct_step(compacted);sc_command(redirected,"model");
+    let history=j_need(j_need(redirected,"state"),"messages");
+    h_assert(h_equal(cj_text(j_at(history,j_count(history)-1),"content"),"Show the units") &&
+        !h_has(j_dump(history),"call_once"),"Compaction swallowed the new message or restored an old tool");
+    ct_pass("automatic compaction delivers steering after the saved context");
     next=ct_step(sc_agent_event(compact,"compacted","reply",ct_call(5,req)));sc_command(next,"model");
     h_assert(!h_has(j_dump(j_need(j_need(next,"state"),"messages")),"call_once"),"Call was not compacted");
     let duplicate=ct_call(8,sc_agent_event(next,"reply","reply",reply));

@@ -26,7 +26,7 @@ fn bf_reachable(source){
         if !depth && bf_word(source,at,end,"fn"){
             let name=bf_space(source,end);let key=h_slice(source+name,bf_end(source,name)-name);
             let table=bf_bucket(index,key);h_assert(!j_get(table,key),h_cat("Duplicate function ",key));
-            item=h_zero(h_take(24),24);store64(item,start);
+            item=h_zero(h_take(32),32);store64(item,start);store64(item+24,name);
             j_set(table,key,item);h_add(entries,item);
         }
         if c==123{depth=depth+1;}
@@ -43,10 +43,21 @@ fn bf_reachable(source){
     while i<h_count(queue){
         item=h_at(queue,i);i=i+1;bf_follow(index,queue,source,load64(item),load64(item+8));
     }
-    let out=h_buffer();i=0;
+    // Monolith emits a named patch routine per dynamic template. Many have
+    // exactly the same signature and instructions (e.g. update just the text).
+    // Share those routines without merging template IDs or changing keys.
+    let patches=j_object();let aliases=j_object();let out=h_buffer();i=0;
     while i<h_count(entries){
         item=h_at(entries,i);i=i+1;
-        if load64(item+16){h_append(out,source+load64(item),load64(item+8)-load64(item));h_text(out,"\n");}
+        if load64(item+16){
+            let name=load64(item+24);let keep=1;
+            if h_starts(source+name,"_mono_patch_"){
+                let end=bf_end(source,name);let key=h_slice(source+name,end-name);
+                let body=h_slice(source+end,load64(item+8)-end);let first=j_get(patches,body);
+                if first{j_set(aliases,key,first);keep=0;}else{j_set(patches,body,j_string(key));}
+            }
+            if keep{h_append(out,source+load64(item),load64(item+8)-load64(item));h_text(out,"\n");}
+        }
     }
-    return h_data(out);
+    return bf_rewrite(h_data(out),aliases);
 }

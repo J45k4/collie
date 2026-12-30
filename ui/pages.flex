@@ -187,7 +187,7 @@ view menu_screen(){
         column("menu-spacer",weight:1,action:"back");
         if cu_desktop(){use cu_workspace_menu();}
         else{scroll("menu-scroll"){use cu_workspace_menu();}}
-        if cu_desktop(){column("menu_screen-desktop-bottom",weight:1);}
+        if cu_desktop(){use cu_spacer("menu_screen-desktop-bottom");}
     }
 }
 view attachment_menu(){
@@ -201,7 +201,7 @@ view attachment_menu(){
             use cu_action("attachment-files","Files","files",0);
             use cu_action("attachment-cancel","Cancel","back",0);
         }
-        if cu_desktop(){column("attachment_menu-desktop-bottom",weight:1);}
+        if cu_desktop(){use cu_spacer("attachment_menu-desktop-bottom");}
     }
 }
 

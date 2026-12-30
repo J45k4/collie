@@ -108,7 +108,7 @@ class Pane {
   constructor(root) {
     this.root = root;
     root.append($("#pane").content.cloneNode(true));
-    for (const name of ["scroll", "messages", "intro", "jump", "live", "composer", "decision", "send"]) {
+    for (const name of ["scroll", "messages", "intro", "jump", "live", "composer", "decision", "send", "stop"]) {
       this[name] = root.querySelector("." + name);
     }
     const input = this.input = root.querySelector("textarea");
@@ -135,15 +135,10 @@ class Pane {
       if (event.key !== "Enter" || event.isComposing || event.shiftKey) return;
       if (matchMedia("(pointer: coarse)").matches && !event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
-      if (!client.state.busy) this.submit();
+      this.submit();
     };
     this.composer.onsubmit = event => { event.preventDefault(); this.submit(); };
-    this.send.onclick = event => {
-      if (client.state.busy) {
-        event.preventDefault();
-        client.command("cancel");
-      }
-    };
+    this.stop.onclick = () => client.command("cancel");
   }
 
   fit() {
@@ -158,13 +153,13 @@ class Pane {
   }
 
   async submit() {
-    if (client.state.busy || this.send.disabled) return;
+    if (this.send.disabled || (client.state.busy && !this.steering)) return;
     const key = this.key;
     const value = this.input.value;
     if (!value.trim()) return;
     if (new TextEncoder().encode(value).length > 32000) return notice("This message exceeds 32,000 bytes.");
     this.follow = true;
-    if (!await client.command("send", { text: value, thread: this.thread })) return;
+    if (!await client.command(this.steering ? "steer" : "send", { text: value, thread: this.thread })) return;
     if (drafts.get(key) === value) drafts.delete(key);
     if (key === this.key && value === this.input.value) {
       this.input.value = "";
@@ -183,7 +178,6 @@ class Pane {
       this.thread = thread;
       this.follow = true;
       this.input.value = drafts.get(key) || "";
-      this.input.placeholder = thread ? "Reply in thread…" : "Message Collie…";
       this.input.setAttribute("aria-label", thread ? "Reply in thread" : "Message Collie");
       this.fit();
     }
@@ -220,14 +214,13 @@ class Pane {
   controls() {
     const { busy, authenticated, reply_thread, continuation, permission_request: ask } = client.state;
     const here = this.thread === (reply_thread || 0);
-    const stop = !!busy && here;
-    if (stop !== this.stop) {
-      this.stop = stop;
-      this.send.replaceChildren(icon(stop ? "stop" : "send"));
-      this.send.classList.toggle("stop", stop);
-      this.send.setAttribute("aria-label", stop ? "Stop reply" : "Send message");
-    }
-    this.send.disabled = client.locked || (!stop && (busy || !authenticated || !!continuation || !this.input.value.trim()));
+    this.steering = !!busy && here && !!client.state.can_steer;
+    this.stop.hidden = !busy || !here;
+    this.stop.disabled = client.locked;
+    this.input.placeholder = this.steering ? "Steer Collie…" : this.thread ? "Reply in thread…" : "Message Collie…";
+    this.send.setAttribute("aria-label", this.steering ? "Steer reply" : "Send message");
+    this.send.disabled = client.locked || !this.input.value.trim() ||
+      (busy ? !this.steering : !authenticated || !!continuation);
     const token = JSON.stringify([ask, here, continuation, !!busy, reply_thread, client.state.script_reason]);
     if (this.prompt !== token) {
       this.prompt = token;

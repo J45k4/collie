@@ -89,6 +89,11 @@ final class CollieUi {
                 });
             }
             if (host.streams != null) host.streams.visibility(stock,state);
+            if ("open_browser_result".equals(command.optString("kind"))) {
+                if (stock && event!=null && "preview".equals(event.optString("action")))
+                    host.browser.openResult(command.optString("browser_id"));
+                return true;
+            }
             if ("open_browser".equals(command.optString("kind"))) {
                 if ("open_app".equals(action))
                     return stock && reply.optBoolean("launch_ok") && "browser".equals(extras.optString("app_id"));

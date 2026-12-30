@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.*;
 
@@ -24,6 +25,8 @@ final class LocalBrowser {
     BrowserDisplay display;
     BrowserPage page;
     private volatile boolean manual;
+    private String resultId;
+    private File resultRoot;
 
     LocalBrowser(MainActivity activity, LinearLayout shell, FrameLayout stage) {
         this.activity=activity;
@@ -113,6 +116,7 @@ final class LocalBrowser {
         if (asking==null || grant!=null || !approved || waitingForPermission) return;
         if (!mayApprove(asking) || answer.isDone()) { deny(); return; }
         if (!CollieBrowserService.enabled(activity)) { refuse("Enable Collie browser notifications first."); return; }
+        discardRetained();
         grant=new BrowserGrant(this,asking);
         BrowserGrant target=grant;
         if (!target.unlocked()) { deny(); return; }
@@ -140,7 +144,7 @@ final class LocalBrowser {
         result.complete(null);
         main.postDelayed(new Runnable() {
             @Override public void run() {
-                if (target!=grant) return;
+                if (target!=grant || target.ended) return;
                 if (!target.active() || !CollieBrowserService.enabled(activity)) {
                     failed(target,"Browser access ended.");
                     return;
@@ -165,7 +169,9 @@ final class LocalBrowser {
         if (answer==null) return;
         CompletableFuture<Void> result=answer;
         resetRequest();
-        cleanup(false,false);
+        // A declined request never took ownership of the previous result.
+        if (grant==null && resultId!=null) release();
+        else cleanup(false,false);
         result.completeExceptionally(new IOException(message));
     }
 
@@ -196,12 +202,22 @@ final class LocalBrowser {
 
     void stop(boolean takeOver) { stop(grant,takeOver); }
 
-    void finish(PlatformTask task) {
+    void finish(PlatformTask task, boolean completed) {
         BrowserGrant target=task.browserGrant;
+        // The worker must lose access before the page becomes interactive.
+        // A successful turn keeps its tab regardless of preview placement.
+        boolean keep=completed && target!=null && target.active();
         if (target!=null) target.revoke();
         activity.runOnUiThread(() -> {
             if (task==asking) deny();
-            else if (target!=null && target==grant) cleanup(panel.inspecting() && !task.cancelled,false);
+            else if (target!=null && target==grant) {
+                boolean retain=keep && !task.cancelled && !task.closed && activity.ownsPermissionRequest(task.root);
+                if (retain && task.browserCardId!=null) {
+                    resultId=task.browserCardId;
+                    resultRoot=task.root;
+                }
+                cleanup(retain,false);
+            }
         });
     }
 
@@ -211,6 +227,8 @@ final class LocalBrowser {
     }
 
     void openManual() {
+        if (resultId!=null) { openResult(resultId); return; }
+        if (manual) { panel.expand(); return; }
         if (grant!=null && grant.ready) { showPreview(); return; }
         if (busy() || !activity.hardwareResumed || !reserve()) {
             activity.showNotice("End the other control session first.");
@@ -218,19 +236,51 @@ final class LocalBrowser {
         }
         try {
             page=new BrowserPage(this,activity);
-            handoff();
+            handoff(false);
         } catch (RuntimeException error) {
             cleanup(false,false);
             activity.showNotice("Android WebView is unavailable.");
         }
     }
 
-    private void handoff() {
+    void openResult(String id) {
+        if (resultId==null || !resultId.equals(id) || !activity.ownsPermissionRequest(resultRoot)) {
+            activity.showNotice("This browser tab is no longer open.");
+            return;
+        }
+        if (manual) { panel.expand(); return; }
+        if (busy() || !activity.hardwareResumed || !reserve()) {
+            activity.showNotice("End the other control session first.");
+            return;
+        }
+        try { handoff(false); }
+        catch (RuntimeException error) {
+            cleanup(false,false);
+            activity.showNotice("This tab closed. Tap the card again to see the saved view.");
+        }
+    }
+
+    void discardRetained() {
+        if (resultId==null) return;
+        if (manual) { closeManual(); return; }
+        // begin() may already hold a new reservation. Only dispose of the
+        // unmounted page here, leaving that reservation and prompt intact.
+        clearResult();
+        page.destroy(false);page=null;
+    }
+
+    private void clearResult() {
+        resultId=null;
+        resultRoot=null;
+        activity.browserTab("");
+    }
+
+    private void handoff(boolean fromChat) {
         manual=true;
         Window w=activity.getWindow();
         addedSecure=(w.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)==0;
         if (addedSecure) w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        panel.manual(page);
+        panel.manual(page,fromChat);
         if (!activity.hardwareResumed) page.web.onPause();
     }
 
@@ -283,9 +333,21 @@ final class LocalBrowser {
             target.revoke();
             CollieBrowserService.stop(target);
         }
-        panel.clear();
+        panel.unwatch();
         if (display!=null) { display.close(); display=null; }
-        if (retain && page!=null && !crashed) { handoff(); return; }
+        if (retain && page!=null && !crashed) {
+            // Replace an inline preview with the reply card. Keep an expanded
+            // or floating window in place and switch it to human control.
+            if (resultId!=null && (panel.inline() || !panel.visible())) {
+                panel.clear();
+                page.web.onPause();
+                release();
+            } else handoff(true);
+            if (resultId!=null) activity.browserTab(resultId);
+            return;
+        }
+        if (resultId!=null) clearResult();
+        panel.clear();
         if (page!=null) { page.destroy(crashed); page=null; }
         if (addedSecure) activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         addedSecure=false;

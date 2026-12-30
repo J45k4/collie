@@ -72,6 +72,10 @@ fn hub_publish(packet){
             if field{j_set(safe,key,field);}i=i+1;
         }
         if cj_get(data,"attachments"){sh_b(safe,"has_attachments",j_count(sh_array(data,"attachments"))>0);}
+        if cj_get(data,"steer_id"){
+            let run="";if cj_int(sv_task(0),"web"){run=cj_text(data,"steer_id");}
+            sh_s(safe,"steer_id",run);
+        }
         if box_phone || box_profile{
             if cj_get(safe,"box_running"){sh_b(safe,"box_running",0);}
             if cj_get(safe,"box_manual"){sh_b(safe,"box_manual",0);}
@@ -220,7 +224,7 @@ fn hub_command(c,command){
         }
         if !hub_web_valid(command){return hub_conflict();}
         if !h_len(kind) || h_has(kind,"|") ||
-            !h_has("|submit|cancel|idle_summary_setting|permission_decision|permission|new_session|open_session|refresh_account|resume_main|discard_script|box_start|box_stop|box_take|box_release|",h_cat3("|",kind,"|")){
+            !h_has("|submit|steer|cancel|idle_summary_setting|permission_decision|permission|new_session|open_session|refresh_account|resume_main|discard_script|box_start|box_stop|box_take|box_release|",h_cat3("|",kind,"|")){
             return hub_conflict();
         }
         if (h_equal(kind,"box_stop") || h_equal(kind,"box_take") || h_equal(kind,"box_release")) && (box_phone || box_profile){

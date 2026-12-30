@@ -14,6 +14,9 @@ final class BrowserGrant {
     final LocalBrowser host;
     final PlatformTask owner;
     final String token = UUID.randomUUID().toString();
+    // Display metadata only. The tab ID cannot authorize a worker or control
+    // the service. Reuse the already-approved final frame, never a human view.
+    volatile JSONObject result;
     private final long deadline = SystemClock.elapsedRealtime() + 300000;
     private final PowerManager power;
     private final KeyguardManager keyguard;
@@ -60,7 +63,7 @@ final class BrowserGrant {
 
     private void check(PlatformTask job) throws Exception {
         job.check();
-        owner.check();
+        owner.checkTurn();
         if (!active() || holder!=job) throw new IOException("Browser access ended. Leave control with the user.");
     }
 
@@ -125,7 +128,11 @@ final class BrowserGrant {
         JSONArray action=packet.getJSONArray("browser_action");
         boolean wait=action.getString(0).equals("wait");
         synchronized (this) {
-            if (holder==null && wait) holder=job;
+            if (holder==null && wait) {
+                holder=job;
+                // A new worker may change the tab before it saves a frame.
+                result=null;
+            }
             if (holder!=job || (!wait && !presented)) throw new IOException("No matching browser screenshot.");
         }
         await(job);
@@ -176,11 +183,13 @@ final class BrowserGrant {
         checkUpload(job);
     }
 
-    JSONObject evidence(PlatformTask job) throws Exception {
+    JSONObject evidence(PlatformTask job, String report) throws Exception {
         await(job);
         checkUpload(job);
         JSONObject saved=VmViews.saveJpeg(owner.root,jpeg,BrowserDisplay.WIDTH,BrowserDisplay.HEIGHT);
         checkUpload(job);
+        result=new JSONObject(saved.toString()).put("path","Collie’s browser")
+            .put("browser_id",UUID.randomUUID().toString()).put("title",report);
         return saved;
     }
 

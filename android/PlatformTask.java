@@ -29,12 +29,20 @@ final class PlatformTask implements AutoCloseable {
     private PhonePixels delegatedPhone;
     volatile boolean browserAttempted;
     volatile BrowserGrant browserGrant;
+    String browserCardId;
     private BrowserGrant delegatedBrowser;
     final CodexSocket socket = new CodexSocket();
     private final Check owner;
     volatile boolean closed, cancelled;
     volatile HttpURLConnection connection;
     volatile okhttp3.Call desktopCall;
+    // The main looper can offer text while this job is waiting on the model
+    // or running a tool. Only the engine commits text to a conversation.
+    private String steerId = "";
+    private int steerThread;
+    private boolean accepting;
+    private volatile boolean responding, redirect;
+    private JSONArray updates = new JSONArray();
     PlatformTask(MainActivity host, File root, long id, Check owner) {
         this(host, root, id, owner, host.modelClient);
     }
@@ -47,15 +55,71 @@ final class PlatformTask implements AutoCloseable {
         phone = id == 0 ? new PhonePixels(this) : null;
         this.owner = owner;
     }
-    void check() throws Exception {
+    void checkTurn() throws Exception {
         if (closed || cancelled || Thread.currentThread().isInterrupted())
             throw new IOException("Cancelled.");
         if (owner != null)
             owner.run();
     }
+    void check() throws Exception {
+        checkTurn();
+        if (redirect) throw new IOException("Reply redirected.");
+    }
+    synchronized boolean steer(JSONObject command) {
+        String text = command.optString("text");
+        if (!accepting || closed || cancelled || steerId.isEmpty() || !steerId.equals(command.optString("steer_id"))
+            || steerThread != command.optInt("thread_id", -1) || updates.length() >= 8 || text.trim().isEmpty()
+            || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 32768) return false;
+        updates.put(text);
+        if (responding && !redirect) {
+            // Interrupt only this request. cancel() would revoke this turn's
+            // device grants and permanently close its transport.
+            redirect = true;
+            socket.close();
+            okhttp3.Call linked = desktopCall;
+            if (linked != null) linked.cancel();
+            HttpURLConnection current = connection;
+            if (current != null) current.disconnect();
+        }
+        return true;
+    }
+    private synchronized JSONObject prepareTransition(String action, JSONObject state, JSONObject event) throws JSONException {
+        accepting = false;
+        boolean replace = redirect;
+        responding = redirect = false;
+        if (updates.length() == 0 || cancelled || closed) return event;
+        if ("failure".equals(action) && !replace && state.optJSONObject("pending_execution")==null) return event;
+        if (replace) {
+            // Even a reply that won the transport race must never execute.
+            event = new JSONObject().put("agent_ticket", event.getJSONObject("agent_ticket"));
+        }
+        return event.put("steering", new JSONObject().put("run_id", steerId)
+            .put("thread_id", steerThread).put("messages", updates));
+    }
+    private synchronized void nextEffect(JSONObject command, JSONObject state, boolean delivered) {
+        if (delivered) updates = new JSONArray();
+        String run = command.optString("steer_id");
+        if (!run.equals(steerId)) host.steerable(this, run);
+        steerId = run;
+        steerThread = state.optInt("active_thread");
+        responding = "model".equals(command.optString("kind")) && !command.optBoolean("compact");
+        accepting = !run.isEmpty();
+    }
+    private synchronized void finishSteering() {
+        accepting = false;
+        if (!steerId.isEmpty()) host.steerable(this, "");
+        if (updates.length() > 0 && !closed) {
+            StringBuilder draft = new StringBuilder();
+            for (int i=0;i<updates.length();i++) {
+                if (i>0) draft.append('\n');
+                draft.append(updates.optString(i));
+            }
+            host.unsentSteering(this, draft.toString(), steerThread);
+        }
+    }
     // A suspended phone can wake up after an account check or handshake.
     // Once sent, the response may finish outside the estimated warm window.
-    boolean guardedUpload() { return idleSummary || delegatedBrowser!=null; }
+    boolean guardedUpload() { return responding || idleSummary || delegatedBrowser!=null; }
     void checkUpload() throws Exception {
         check();
         if (delegatedBrowser!=null) delegatedBrowser.checkUpload(this);
@@ -64,7 +128,7 @@ final class PlatformTask implements AutoCloseable {
     }
     void cancel() {
         cancelled = true;
-        if (browserAttempted && host.browser!=null) host.browser.finish(this);
+        if (browserAttempted && host.browser!=null) host.browser.finish(this,false);
         socket.cancel();
         okhttp3.Call linked = desktopCall;
         if (linked != null) linked.cancel();
@@ -100,6 +164,7 @@ final class PlatformTask implements AutoCloseable {
         try {
             runLoop(action, state, input, fixture, update);
         } finally {
+            if (id==0) finishSteering();
             socket.close();
             if (delegatedPhone!=null) delegatedPhone.release(this);
             if (delegatedBrowser!=null) delegatedBrowser.release(this);
@@ -109,6 +174,10 @@ final class PlatformTask implements AutoCloseable {
         throws Exception {
         JSONObject event = input;
         for (;;) {
+            if (id==0) {
+                event = prepareTransition(action, state, event);
+                if (event != null && event.has("steering") && "model".equals(state.optString("phase"))) action = "steer";
+            }
             JSONObject config = host.workerConfig(root, id);
             JSONObject request = new JSONObject()
                                      .put("config", config)
@@ -122,14 +191,22 @@ final class PlatformTask implements AutoCloseable {
                 }
             JSONObject transition = host.engineAt(root, 8, request);
             state = transition.getJSONObject("state");
-            if (update != null)
-                update.apply(state, transition.getJSONArray("cards"));
             JSONObject command = transition.getJSONObject("command");
+            if (id==0) nextEffect(command, state, request.has("steering"));
+            JSONArray added = transition.getJSONArray("cards");
+            if (update != null)
+                update.apply(state, added);
             if (action.equals("failure") && cancelled)
                 return;
             if (command.getString("kind").equals("done")) {
                 if (command.has("error"))
                     throw new IOException(command.getString("error"));
+                // A checkpoint can end this loop without a final answer.
+                // Only collapse the tab if chat actually received its card.
+                if (browserGrant!=null && added.length()>0) {
+                    JSONObject result=added.getJSONObject(added.length()-1).optJSONObject("browser_result");
+                    if (result!=null) browserCardId=result.getString("browser_id");
+                }
                 return;
             }
             try {
@@ -168,7 +245,7 @@ final class PlatformTask implements AutoCloseable {
                         event.put("stale",browser ? delegatedBrowser.input(this,packet) : delegatedPhone.input(this,packet));
                         action="delegate_seen";
                     } else {
-                        event.put("frame",browser ? delegatedBrowser.evidence(this) : delegatedPhone.evidence(this));
+                        event.put("frame",browser ? delegatedBrowser.evidence(this,state.optString("report")) : delegatedPhone.evidence(this));
                         action="delegate_saved";
                     }
                     break;
@@ -186,6 +263,8 @@ final class PlatformTask implements AutoCloseable {
                         body, compact, fixture,
                         command.getInt("response_index"), root, base, this);
                     event.put("reply", reply);
+                    if (!compact && id==0 && browserGrant!=null && browserGrant.active())
+                        event.put("browser_result",browserGrant.result);
                     if (!compact && id == 0 && !summaryRoute.isEmpty()) event.put("summary_route", summaryRoute);
                     action = compact ? "compacted" : "reply";
                     break;

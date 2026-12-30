@@ -93,7 +93,8 @@ fn wb_packet(packet){
     }else if h_equal(kind,"notice"){
         return wb_error(cj_text(packet,"text"));
     }else if h_equal(kind,"update") && data{
-        let patch=wb_copy(j_object(),data,"session_id authenticated idle_summary_disabled busy reply_thread status stream continuation script_paused script_reason has_attachments box_available box_running box_manual box_starting box_error");
+        let patch=wb_copy(j_object(),data,"session_id authenticated idle_summary_disabled busy reply_thread steer_id status stream continuation script_paused script_reason has_attachments box_available box_running box_manual box_starting box_error");
+        if cj_get(data,"busy") && !cj_int(data,"busy"){sh_s(patch,"steer_id","");}
         wb_policy(patch,data);
         if cj_get(data,"box_running") && !cj_int(data,"box_running"){wb_screen_clear();}
         if cj_get(data,"account_busy"){sh_b(patch,"task_active",cj_int(data,"account_busy"));}
@@ -128,6 +129,9 @@ fn wb_snapshot(cursor){
     j_set(out,"cards",tail);
     let fields=wb_copy(j_object(),wb_view,"session_id authenticated idle_summary_disabled busy reply_thread status stream continuation script_paused script_reason notice notice_id box_available box_running box_manual box_starting box_error");
     let prompt=cj_get(wb_view,"permission_request");if prompt{j_set(fields,"permission_request",prompt);}
+    // Keep the run identifier on the server. An edit is already bound to
+    // this exact chat and version by wb_command.
+    sh_b(fields,"can_steer",cj_int(wb_view,"busy") && h_len(cj_text(wb_view,"steer_id")) && !cj_int(prompt,"request_id"));
     j_set(fields,"grants",sh_array(wb_view,"grants"));sh_b(fields,"can_reset",wb_idle());
     sh_b(fields,"pending",wb_pending!=0);j_set(out,"state",fields);
     return out;
@@ -164,6 +168,14 @@ fn wb_command(input){
         else if h_equal(choice,"stop"){sh_b(cmd,"stop",1);}
         else{return sh_fail("That decision is unavailable in the web app.");}
         sh_n(cmd,"request_id",id);return sh_s(cmd,"kind","permission_decision");
+    }
+    if h_equal(action,"steer"){
+        let run=cj_text(wb_view,"steer_id");let thread=cj_get(input,"thread");let text=h_trim(cj_text(input,"text"));
+        if !busy || !h_len(run) || !thread || j_kind(thread)!=1 || j_value(thread)!=cj_int(wb_view,"reply_thread") ||
+           cj_int(cj_get(wb_view,"permission_request"),"request_id"){return sh_fail("This reply cannot be steered right now.");}
+        if !h_len(text) || h_len(text)>32000{return sh_fail("Send a message of up to 32,000 bytes.");}
+        sh_s(cmd,"steer_id",run);sh_n(cmd,"thread_id",j_value(thread));sh_s(cmd,"text",text);
+        return sh_s(cmd,"kind","steer");
     }
     if busy{return sh_fail("Finish or stop the active reply first.");}
     if h_equal(action,"idle_summary_setting"){

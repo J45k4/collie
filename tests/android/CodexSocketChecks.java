@@ -44,6 +44,19 @@ public final class CodexSocketChecks {
         require(socket.next(4000).contains("response.completed"),"Missing completed event");
         socket.complete();
     }
+    private static void interruptPending(CodexSocket socket, boolean steer) throws Exception {
+        require(start(socket,"/cancel"),"Missing socket for interruption");
+        socket.next(4000);
+        CountDownLatch stopped = new CountDownLatch(1);
+        Thread blocked = new Thread(() -> {
+            try { socket.next(4000); }
+            catch (IOException cancelled) { stopped.countDown(); }
+            catch (Exception failure) { throw new AssertionError(failure); }
+        });
+        blocked.start();
+        if (steer) socket.close(); else socket.cancel();
+        require(stopped.await(1,TimeUnit.SECONDS),"Interruption blocked on network");
+    }
     private static void runChecks() throws Exception {
         try (CodexSocket socket = new CodexSocket()) {
             require(start(socket, "/pair"),"Did not upgrade");
@@ -86,17 +99,12 @@ public final class CodexSocketChecks {
             }
         }
         try (CodexSocket socket = new CodexSocket()) {
-            require(start(socket,"/cancel"),"Missing socket for cancel");
-            socket.next(4000);
-            CountDownLatch stopped = new CountDownLatch(1);
-            Thread blocked = new Thread(() -> {
-                try { socket.next(4000); }
-                catch (IOException cancelled) { stopped.countDown(); }
-                catch (Exception failure) { throw new AssertionError(failure); }
-            });
-            blocked.start();
-            socket.cancel();
-            require(stopped.await(1,TimeUnit.SECONDS),"Cancellation blocked on network");
+            interruptPending(socket,true);
+            require(start(socket,"/pair"),"Steering permanently cancelled the turn");
+            consume(socket,1);
+        }
+        try (CodexSocket socket = new CodexSocket()) {
+            interruptPending(socket,false);
             try {
                 start(socket,"/pair");
                 throw new AssertionError("Cancelled task reopened socket");
@@ -127,7 +135,7 @@ public final class CodexSocketChecks {
         }
         require(client.dispatcher().executorService().awaitTermination(3, TimeUnit.SECONDS),
             "WebSocket callbacks or readers still active");
-        System.out.println("PASS Android CodexSocket reuse, credentials, network changes, failed upgrades, disconnect, binary events, timeout and cancellation");
+        System.out.println("PASS Android CodexSocket reuse, credentials, network changes, failed upgrades, disconnect, binary events, timeout, steering and cancellation");
         // Standalone app_process starts Android binder/runtime threads.
         System.exit(0);
     }

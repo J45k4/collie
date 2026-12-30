@@ -127,6 +127,7 @@ fn sv_command(command){let kind=cj_text(command,"kind");
     if h_equal(kind,"set_clock") || h_equal(kind,"remove_clock"){return sc_change(command);}
     if h_equal(kind,"load_mini") || h_equal(kind,"save_mini"){return sv_mini_command(command);}
     if h_starts(kind,"workspace_"){return sw_command(command);}
+    if h_equal(kind,"steer"){return st_steer(command);}
     if h_equal(kind,"submit"){let attachments=sh_array(sv,"attachments");let event=j_object();sh_s(event,"text",cj_text(command,"text"));sh_n(event,"thread_id",cj_int(command,"thread_id"));j_set(event,"attachments",attachments);if !st_start("begin",event){sv_update(sh_s(j_object(),"draft",cj_text(command,"text")));return 0;}j_set(sv,"attachments",j_array());let data=j_object();j_set(data,"attachments",j_array());sv_update(data);}
     else if h_equal(kind,"cancel"){let fields=j_value(sv_tasks());let i=0;while i<h_count(fields){sh_b(load64(h_at(fields,i)+8),"cancelled",1);i=i+1;}sp_close(sv_s("root"),0);st_show_prompt();}
     else if h_equal(kind,"new_session"){let project=0;if cj_get(command,"project_id"){project=cj_text(command,"project_id");}sv_open(0,project);}

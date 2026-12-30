@@ -68,14 +68,14 @@ fn scm_dispatch(command){
     let id=cj_text(command,"chat_session");if !h_len(id){id=scm_active();}if h_starts(kind,"workspace_") && h_len(cj_text(command,"project_path")){let fields=j_value(scm_contexts());let at=0;while at<h_count(fields){let pair=h_at(fields,at);if h_equal(scm_files(load64(pair+8)),cj_text(command,"project_path")){id=load64(pair);}at=at+1;}}let context=cj_get(scm_contexts(),id);if !context{if !scm_open(id,0,cj_int(command,"chat_panel"),0){return 0;}context=cj_get(scm_contexts(),id);}if !context{return 0;}scm_select(context);let ok=sv_command(command);if se{sv_notice(se);se=0;ok=0;}scm_publish();scm_restore();return ok;
 }
 fn scm_busy(){let contexts=scm_contexts();let fields=j_value(contexts);let i=0;while i<h_count(fields){if !scm_idle(load64(h_at(fields,i)+8)){return 1;}i=i+1;}return 0;}
-// A device wait can queue navigation and several timing edits together.
+// A device wait can queue navigation, steering and timing edits together.
 // Let the service apply this chat's edits in order before deciding the
 // outcome of a checkpoint. Other conversations and cancellations proceed.
-fn scm_timing_queued(){
+fn scm_turn_edit_queued(){
     let queue=scm_queue();let i=0;
     while i<j_count(queue){
         let command=j_at(queue,i);i=i+1;
-        if h_equal(cj_text(command,"kind"),"script_timing"){
+        if h_equal(cj_text(command,"kind"),"script_timing") || h_equal(cj_text(command,"kind"),"steer"){
             let id=cj_text(command,"chat_session");if !scm_hub{return 1;}if !h_len(id){id=scm_active();}
             if h_equal(id,scm_id()){return 1;}
         }
@@ -88,7 +88,7 @@ fn sv_step(){
     while i<h_count(fields) && !sv_eof{
         let task=load64(h_at(fields,i)+8);
         if sv_task(cj_int(task,"id"))==task{
-            if cj_int(task,"id") || cj_int(task,"cancelled") || !scm_timing_queued(){se=0;st_step(task);}
+            if cj_int(task,"id") || cj_int(task,"cancelled") || !scm_turn_edit_queued(){se=0;st_step(task);}
         }
         i=i+1;
     }

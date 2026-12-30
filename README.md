@@ -1,15 +1,21 @@
 # Collie
 
-See the [0.0.3 installation guide and release notes](CHANGELOG.md#003)
+See the [0.0.4 installation guide and release notes](CHANGELOG.md#004)
 for Android ARM64 and Linux x86-64.
 
 On Android, tap [**Collie Voice**](android/README.md#voice-input-and-clocks)
 and say a request to send it in a fresh chat. The regular **Collie** icon
 opens chat quietly.
 
+To redirect a reply on Android, Linux or the web, type in the active chat
+or thread and press the up arrow. **Steer reply** replaces an unfinished
+model response. If a tool is running, Collie applies your message after
+that step finishes. Use the square **Stop** button to cancel the task.
+A paired web browser can steer replies started on the web.
+
 [App updates](docs/updates.md) checks GitHub for newer stable releases
 and downloads them in the background. Watch progress in the top bar,
-then choose **Install** or **Later**. If you have 0.0.1, install 0.0.3
+then choose **Install** or **Later**. If you have 0.0.1, install 0.0.4
 manually once to get this feature.
 
 A conversational agent harness written in Flexscript. Ordinary text streams to
@@ -115,6 +121,8 @@ On Android, ask “Open example.org in Collie Browser and read the heading.”
 [Collie's on-phone browser](android/README.md#browse-on-this-phone) keeps
 its own site logins. Approve access for one turn, then use other apps while
 Collie browses. The notification lets you watch, pause, take over or stop.
+Tap the thumbnail above the answer to continue in the same tab yourself.
+Older cards marked **Saved view** show the screenshot from that reply.
 
 On Android 14 or newer, [ask Collie to operate this phone](android/README.md#use-this-phone-from-chat).
 It takes a screenshot, taps or swipes at coordinates, then checks the result

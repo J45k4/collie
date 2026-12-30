@@ -69,10 +69,54 @@ signer against the public certificate in [ReleasePackage.java](../android/Releas
 Linux validates the archive’s contents and trusts GitHub over HTTPS for
 the digest. It does not have a separate publisher signature.
 
-For each new release, increase both values in [lib/version.flex](../lib/version.flex).
-Publish the stable tag `X.Y.Z` or `vX.Y.Z` with
-`collie-X.Y.Z-linux-x86_64.tar.gz` and `collie-X.Y.Z-android-arm64.apk`
-using the same public Android signing key. Keep each file at or below
-64 MiB. Run `build/tools/test-collie-updates` after `./build.sh tools`
-to check version selection, verification and installation in a temporary
-directory without contacting GitHub.
+## Publishing a stable version
+
+Pushing a new version tag to `J45k4/collie` starts the
+[Collie workflow](../.github/workflows/collie.yml). A push to `master`
+alone runs the tests. Pull requests and manual runs cannot publish.
+
+1. Increase the stable version and Android version code in
+   [lib/version.flex](../lib/version.flex). Add a `## X.Y.Z` section to
+   [CHANGELOG.md](../CHANGELOG.md) with the public release notes.
+2. Push the changes to `master`. Wait for the tests and verify the
+   commit you want to ship. For a full rehearsal, use **Actions → Collie
+   → Run workflow** and enable **rehearse_release**, or run
+   `gh workflow run collie.yml --ref master -f rehearse_release=true`.
+   This also works for the current version. It builds both packages,
+   tests the artifact transfer, signs with a disposable key and simulates
+   the GitHub release locally on the runner.
+3. Tag that commit with the exact version, optionally prefixed with `v`.
+   For example, after preparing 0.0.4, run
+   `git tag -a 0.0.4 <commit> -m "Collie 0.0.4"` and
+   `git push origin refs/tags/0.0.4`. **This publishes automatically.**
+
+The workflow requires a commit in `master` history and compares both
+version numbers against the latest signed public APK. It tests the
+Linux archive with Collie's own installer and checks the Android package
+and signing certificate. A separate job uploads exactly three files to
+a draft, checks GitHub's sizes and SHA-256 digests, then publishes it as
+the latest stable release.
+
+- `collie-X.Y.Z-android-arm64.apk`
+- `collie-X.Y.Z-linux-x86_64.tar.gz`
+- `SHA256SUMS`
+
+The temporary Actions artifact contains an **unsigned** APK. Download
+the signed APK from the [release page](https://github.com/J45k4/collie/releases/latest).
+If publication fails, inspect the run and any draft before retrying.
+The workflow refuses to replace an existing release or draft. Remove
+only a confirmed failed draft before rerunning. If the one-day candidate
+artifact has expired, rerun all jobs for the original tag.
+
+### Signing configuration
+
+The `collie-release` [GitHub environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+accepts only tags matching `[0-9]*.[0-9]*.[0-9]*` or
+`v[0-9]*.[0-9]*.[0-9]*`. Keep access to release tags and workflow edits
+restricted to trusted maintainers. Only the signing step receives the
+environment secrets `COLLIE_ANDROID_P12_BASE64` (base64 of the public
+release PKCS12 keystore, alias `collie`) and `COLLIE_ANDROID_PASSWORD`.
+Keep backups outside GitHub. Private device keys stay local.
+
+Run `build/tools/test-collie-updates` after `./build.sh tools` to check
+version selection, verification and installation using offline fixtures.

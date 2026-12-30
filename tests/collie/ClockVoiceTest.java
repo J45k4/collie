@@ -2,7 +2,10 @@ package org.flexscript.collie;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.AlarmClock;
@@ -14,20 +17,44 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Separate instrumentation APK. Drive Collie's real voice button and mock
- * only the Android recognizer and Clock. Never put a voice test hook in Collie. */
+/** Separate instrumentation APK. Drive the real launch paths with simulated
+ * callers, speech and Clock. Never put a voice test hook in Collie. */
 public final class ClockVoiceTest extends Instrumentation {
     private boolean capture;
     private volatile String speech;
     private volatile Activity activity;
+    private final List<Intent> prompts = Collections.synchronizedList(new ArrayList<>());
     private final List<Intent> handoffs = Collections.synchronizedList(new ArrayList<>());
+    private volatile boolean simulateGoogle;
+    private static final String GOOGLE = "com.google.android.googlequicksearchbox";
+
+    // The test application supplies Android's caller information. Nothing in
+    // the installed app accepts an arbitrary package as a launch parameter.
+    public static final class GoogleLaunchActivity extends MainActivity {
+        Uri origin = android.os.Build.VERSION.SDK_INT >= 34 ? null : Uri.parse("android-app://" + GOOGLE);
+        @Override public String getLaunchedFromPackage() { return GOOGLE; }
+        @Override public android.app.ComponentCaller getCurrentCaller() { return null; }
+        @Override public Uri getReferrer() { return origin; }
+    }
+
+    @Override public Activity newActivity(ClassLoader loader, String name, Intent intent)
+            throws ClassNotFoundException, IllegalAccessException, InstantiationException {
+        if (simulateGoogle && name.equals(MainActivity.class.getName())) return new GoogleLaunchActivity();
+        return super.newActivity(loader, name, intent);
+    }
 
     @Override public void onCreate(Bundle args) { super.onCreate(args); capture = args != null && "yes".equals(args.getString("capture")); start(); }
+
+    @Override public void callActivityOnResume(Activity next) {
+        super.callActivityOnResume(next);
+        if (next instanceof MainActivity) activity = next;
+    }
 
     private final ActivityMonitor monitor = new ActivityMonitor() {
         @Override public ActivityResult onStartActivity(Intent intent) {
             String action = intent.getAction();
             if (RecognizerIntent.ACTION_RECOGNIZE_SPEECH.equals(action)) {
+                prompts.add(new Intent(intent));
                 if (speech == null) return new ActivityResult(Activity.RESULT_CANCELED, null);
                 ArrayList<String> results = new ArrayList<>();
                 results.add(speech);
@@ -76,6 +103,139 @@ public final class ClockVoiceTest extends Instrumentation {
     }
 
     private void say(String words) { speech = words; await("Voice input", true); }
+
+    private Intent launcher(String name) {
+        String pkg = getTargetContext().getPackageName();
+        return Intent.makeMainActivity(new ComponentName(pkg, pkg + name))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+    }
+
+    private void launchVoice(String words) {
+        int before = prompts.size();
+        speech = words;
+        // Even a launcher providing its own recognition "result" cannot dictate.
+        Intent launch = launcher(".CollieVoice").putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS,
+            new ArrayList<>(Collections.singletonList("Set a timer for eight hours")));
+        getTargetContext().startActivity(launch);
+        awaitPrompt(before);
+    }
+
+    private void awaitPrompt(int before) {
+        long end = SystemClock.uptimeMillis() + 7000;
+        while (prompts.size() == before && SystemClock.uptimeMillis() < end) SystemClock.sleep(40);
+        waitForIdleSync();
+        check(prompts.size() == before + 1, "expected one speech prompt per voice launch");
+        Intent prompt = prompts.get(before);
+        check(prompt.getComponent() != null && prompt.getIntExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 0) == 1,
+            "expected one result from an explicit system recognizer");
+    }
+
+    private void checkGoogleLaunch() {
+        int before = prompts.size();
+        int clocks = handoffs.size();
+        speech = null;
+        simulateGoogle = true;
+        GoogleLaunchActivity host = (GoogleLaunchActivity) startActivitySync(
+            launcher(".MainActivity").setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                .setPackage(getTargetContext().getPackageName()));
+        awaitPrompt(before);
+        await("Voice input", false);
+        runOnMainSync(() -> {
+            host.origin = Uri.parse("android-app://com.sec.android.app.launcher");
+            host.onNewIntent(launcher(".MainActivity"));
+            host.origin = null;
+            host.onNewIntent(launcher(".MainActivity"));
+            host.origin = Uri.parse("android-app://" + GOOGLE + ".other");
+            host.onNewIntent(launcher(".MainActivity"));
+            host.origin = Uri.parse("android-app://" + GOOGLE);
+            host.onNewIntent(launcher(".MainActivity").putExtra(Intent.EXTRA_REFERRER, host.origin));
+            host.onNewIntent(launcher(".MainActivity").putExtra(Intent.EXTRA_REFERRER_NAME, host.origin.toString()));
+            host.onNewIntent(launcher(".MainActivity").addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));
+            host.onNewIntent(launcher(".MainActivity").putExtra("safe_mode", false));
+            host.onNewIntent(launcher(".MainActivity").setAction(Intent.ACTION_VIEW));
+        });
+        waitForIdleSync();
+        check(prompts.size() == before + 1, "an ambiguous or stale launch reopened the microphone");
+        runOnMainSync(() -> host.onNewIntent(launcher(".MainActivity")));
+        awaitPrompt(before + 1);
+        await("Voice input", false);
+        speech = "Set a timer for four minutes";
+        runOnMainSync(() -> {
+            host.origin = Uri.parse("android-app://com.google.android.apps.bard");
+            host.onNewIntent(launcher(".MainActivity"));
+        });
+        awaitPrompt(before + 2);
+        check(handoff(clocks + 1, AlarmClock.ACTION_SET_TIMER).getIntExtra(AlarmClock.EXTRA_LENGTH, 0) == 240,
+            "Gemini launch did not use spoken input");
+        await("Dismiss timer card", true);
+        speech = null;
+        runOnMainSync(() -> {
+            host.origin = Uri.parse("android-app://com.google.android.apps.googleassistant");
+            Intent open = launcher(".MainActivity");
+            open.removeCategory(Intent.CATEGORY_LAUNCHER);
+            host.onNewIntent(open);
+        });
+        awaitPrompt(before + 3);
+        await("Voice input", false);
+        check(handoffs.size() == clocks + 1, "cancel after Google Assistant launch scheduled a timer");
+    }
+
+    private void checkLauncher() throws Exception {
+        MainActivity host = (MainActivity) activity;
+        PackageManager pm = host.getPackageManager();
+        Intent normal = pm.getLaunchIntentForPackage(host.getPackageName());
+        check(normal != null && normal.getComponent().equals(launcher(".MainActivity").getComponent()),
+            "package-only launch must open normal Collie");
+        int before = prompts.size();
+        int clocks = handoffs.size();
+        speech = "Set a timer for eight hours";
+        runOnMainSync(() -> {
+            host.onNewIntent(launcher(".CollieVoice").addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY));
+            host.onNewIntent(launcher(".CollieVoice").putExtra("safe_mode", false));
+            host.onNewIntent(launcher(".CollieVoice").setAction(Intent.ACTION_VIEW));
+        });
+        await("What alarms are set", false);
+        check(prompts.size() == before, "history or non-launcher intent opened voice");
+        String saved = host.getPreferences(0).getString("session", "");
+        if (pm.queryIntentActivities(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH),
+                PackageManager.MATCH_SYSTEM_ONLY | PackageManager.MATCH_DEFAULT_ONLY).isEmpty()) {
+            getTargetContext().startActivity(launcher(".CollieVoice"));
+            await("Collie Voice needs a system speech recognizer. Use the chat mic or type instead.", false);
+            check(prompts.size() == before && handoffs.size() == clocks, "untrusted recognizer fallback");
+            return;
+        }
+        launchVoice(null);
+        await("Voice input", false);
+        check(!saved.equals(host.getPreferences(0).getString("session", "")), "voice replaced an existing draft");
+        java.io.File file = new java.io.File(host.getFilesDir(), "workspaces/" + saved + "/drafts.json");
+        check(new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(file.toPath()),
+            java.nio.charset.StandardCharsets.UTF_8)).getString("draft").equals("What alarms are set"),
+            "draft did not survive voice launch");
+        runOnMainSync(() -> {
+            host.clockActions.resumeVoice();
+            host.clockActions.resumeVoice();
+        });
+        check(prompts.size() == before + 1 && handoffs.size() == clocks, "cancel or focus change replayed speech");
+        launchVoice("Set a timer for three minutes");
+        check(handoff(clocks + 1, AlarmClock.ACTION_SET_TIMER).getIntExtra(AlarmClock.EXTRA_LENGTH, 0) == 180,
+            "voice launcher ignored spoken time");
+        await("Dismiss timer card", true);
+        check(!host.hasAuthentication(), "voice test requires a signed-out emulator");
+        launchVoice("Explain why the sky is blue");
+        await("Sign-in required", false);
+        await("Not now", true);
+        await("Explain why the sky is blue", false);
+        // Android can recreate the activity with the previous launcher intent.
+        // The outstanding speech request is deliberately absent from saved state.
+        check(launcher(".CollieVoice").getComponent().equals(host.getIntent().getComponent()), "alias not delivered");
+        runOnMainSync(host::recreate);
+        long end = SystemClock.uptimeMillis() + 7000;
+        while (activity == host && SystemClock.uptimeMillis() < end) SystemClock.sleep(40);
+        check(activity != host, "did not recreate voice activity");
+        await("Explain why the sky is blue", false);
+        check(prompts.size() == before + 3 && handoffs.size() == clocks + 1, "voice replay or injected handoff");
+        checkGoogleLaunch();
+    }
 
     private Intent handoff(int count, String action) {
         await("Sent to Clock", false);
@@ -134,10 +294,9 @@ public final class ClockVoiceTest extends Instrumentation {
         Bundle result = new Bundle();
         try {
             addMonitor(monitor);
-            String pkg = getTargetContext().getPackageName();
-            activity = startActivitySync(new Intent().setClassName(pkg, pkg + ".MainActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            activity = startActivitySync(launcher(".MainActivity").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK));
             await("Voice input", false);
+            check(prompts.isEmpty(), "regular launcher opened speech");
             checkPhoneControl();
             say(null);
             check(handoffs.isEmpty(), "cancellation scheduled a clock");
@@ -166,7 +325,9 @@ public final class ClockVoiceTest extends Instrumentation {
             say("What alarms are set");
             await("What alarms are set", false);
             check(handoffs.size() == 2, "ambiguous or conversational input was dispatched");
-            result.putString("stream", "PASS voice alarm, timer, cancel, ambiguous time, draft and phone control");
+            checkLauncher();
+            result.putString("stream", "PASS voice alarm, timer, cancel, ambiguous time, draft, launcher and phone control"
+                + (simulateGoogle ? " with simulated Google launches" : " with no system recognizer"));
             finish(Activity.RESULT_OK, result);
         } catch (Throwable error) {
             result.putString("stream", android.util.Log.getStackTraceString(error));

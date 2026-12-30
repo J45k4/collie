@@ -24,7 +24,7 @@ Use **Auto-download** to turn automatic checks and downloads off or on.
 can use mobile data. If a check fails, Collie retries in about an hour
 when automatic checks are on.
 
-Version 0.0.1 predates this feature. [Install 0.0.2](../CHANGELOG.md#002)
+Version 0.0.1 predates this feature. [Install 0.0.3](../CHANGELOG.md#003)
 manually once to start receiving future releases.
 
 ## Android

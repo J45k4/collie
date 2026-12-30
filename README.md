@@ -1,11 +1,15 @@
 # Collie
 
-See the [0.0.2 installation guide and release notes](CHANGELOG.md#002)
+See the [0.0.3 installation guide and release notes](CHANGELOG.md#003)
 for Android ARM64 and Linux x86-64.
+
+On Android, tap [**Collie Voice**](android/README.md#voice-input-and-clocks)
+and say a request to send it in a fresh chat. The regular **Collie** icon
+opens chat quietly.
 
 [App updates](docs/updates.md) checks GitHub for newer stable releases
 and downloads them in the background. Watch progress in the top bar,
-then choose **Install** or **Later**. If you have 0.0.1, install 0.0.2
+then choose **Install** or **Later**. If you have 0.0.1, install 0.0.3
 manually once to get this feature.
 
 A conversational agent harness written in Flexscript. Ordinary text streams to

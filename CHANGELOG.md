@@ -1,5 +1,56 @@
 # Collie releases
 
+## 0.0.3
+
+### Collie Voice on Android
+
+Unlock your phone and tap **Collie Voice**, the green microphone with a
+paw. Wait for Android’s speech prompt, then say **“Set a timer for five
+minutes.”** Collie sends one spoken request in a fresh chat. Press Back
+to cancel before speaking. Your previous draft stays in its conversation.
+If you need to sign in, the spoken message stays in the composer.
+
+You can also try **“Hey Google, open Collie.”** Voice starts when Android
+identifies Google, Gemini or Google Assistant as the app opening Collie.
+This also applies to a typed request in the assistant. Google may show
+search results for a sideloaded app, or Android may omit the launch source.
+In either case, tap **Collie Voice** directly.
+
+The regular **Collie** icon opens chat quietly. Use the chat microphone
+for editable dictation. Voice launch requires an Android speech recognizer
+and an idle built-in chat. Collie keeps no background listener. Your
+system speech provider may process audio online.
+
+### Install or update
+
+In 0.0.2, open **App updates → Check now** or wait for the automatic
+download. If you have 0.0.1, install this release manually.
+
+**Android ARM64** · Open `collie-0.0.3-android-arm64.apk` on Android 8
+or later. This is `org.flexscript.collie`, version code 4. It uses the
+same public signing certificate as 0.0.2. If you use a privately signed
+build, keep it installed and use an update signed with the same key.
+
+**Public signing certificate SHA-256**
+
+`ef00768ce25ec4c05d1098c92ef0fa9dc213441fe8c8589ac6056e8966be640c`
+
+**Linux x86-64** · Extract the archive into a directory you own. Keep
+the bundle together and check the [Linux runtime requirements](https://github.com/J45k4/collie/blob/0.0.3/CHANGELOG.md#linux).
+
+```sh
+tar -xzf collie-0.0.3-linux-x86_64.tar.gz
+cd collie-0.0.3-linux-x86_64
+./collie --version
+./collie
+```
+
+After an in-app update, reopen Collie. If you run Collie Web, restart
+its service when idle to load the new version.
+
+To verify a download, save `SHA256SUMS` in the same directory and run
+`sha256sum --check --ignore-missing SHA256SUMS`.
+
 ## 0.0.2
 
 ### App updates

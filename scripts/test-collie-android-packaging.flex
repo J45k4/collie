@@ -22,6 +22,11 @@ fn pt_check(apk,debug){
     apk=h_real(apk);let archive=az_open(apk);let manifest=pt_xml(apk,"AndroidManifest.xml");let mode="false";if debug{mode="true";}h_assert(h_equal(pt_attr(manifest,"debuggable"),mode),"Compiled debuggable flag mismatch");let names=pt_definitions(archive);let fixtures=ab_files("tests/android",".java",0);let i=0;
     h_assert(h_equal(pt_attr(manifest,"versionName"),h_cat3("\"",collie_version(),"\"")),"Wrong APK version name");
     h_assert(h_equal(pt_attr(manifest,"versionCode"),h_int(collie_android_version_code())),"Wrong APK version code");
+    let voice=pt_section(manifest,"activity-alias",".CollieVoice");
+    h_assert(h_equal(pt_attr(voice,"exported"),"true") && h_equal(pt_attr(voice,"targetActivity"),"\".MainActivity\"") &&
+        h_has(voice,"android.intent.action.MAIN") && h_has(voice,"android.intent.category.LAUNCHER") &&
+        h_equal(pt_attr(voice,"priority"),"-1") && h_has(manifest,"android.speech.action.RECOGNIZE_SPEECH") &&
+        !pt_has(names,"Lorg/flexscript/collie/ClockVoiceTest;"),"Wrong Collie Voice launcher or test harness shipped in app");
     let update=pt_section(manifest,"receiver",".ReleaseUpdates$Result");
     h_assert(h_has(manifest,"android.permission.REQUEST_INSTALL_PACKAGES") && h_equal(pt_attr(update,"exported"),"false") &&
         pt_has(names,"Lorg/flexscript/collie/ReleaseUpdates$Result;") && pt_has(names,"Lorg/flexscript/collie/ReleasePackage;"),

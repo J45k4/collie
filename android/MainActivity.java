@@ -79,9 +79,23 @@ public class MainActivity extends Activity {
     }
     final ClockActions clockActions = new ClockActions(this);
     void clockCard(JSONObject value) { ui.update(CollieUi.object("clock_alarm", value)); }
-    void voiceResult(String text, int lane) {
-        if (busy || pendingExecution != null || pendingAttachments.length() > 0 || !ui.acceptsVoice(lane)) return;
-        if (!clockActions.offer(text, lane)) ui.dictation(text);
+    private boolean canOpenChat() {
+        return !browser.busy() && pendingExecution == null && !accountBusy()
+            && !openAiLogin.isRunning() && !miniApps.isRunning();
+    }
+    boolean canStartVoiceChat() {
+        if (!canOpenChat() || !ui.acceptsVoice(0) || harness.optJSONObject("pending") != null) return false;
+        try { return !hasChat(messages, archive, cards, pendingAttachments, ui.drafts()); }
+        catch (JSONException error) { return false; }
+    }
+    void voiceResult(String text, int lane, boolean send) {
+        if (send) {
+            if (lane != 0 || !canStartVoiceChat()) {
+                showNotice("Chat changed. Open Collie Voice again to send a request.");
+                return;
+            }
+        } else if (busy || pendingExecution != null || pendingAttachments.length() > 0 || !ui.acceptsVoice(lane)) return;
+        if (!clockActions.offer(text, lane)) ui.dictation(text, send);
         ui.page.post(() -> ui.toBottom(true));
     }
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -493,9 +507,10 @@ public class MainActivity extends Activity {
         ui.page.postDelayed(() -> { if (!destroyed && selfUi != null) selfUi.markHealthy(); }, 3000);
         modelNetwork=getPreferences(0).getString("model_network","default");
         try{modelRoute=new HardwareNetwork.ModelRoute(this,modelNetwork);}catch(Exception error){modelNetwork="default";try{modelRoute=new HardwareNetwork.ModelRoute(this,modelNetwork);}catch(Exception ignored){}}
+        Launch launch = state == null ? launchMode(getIntent(), true) : Launch.OTHER;
         try {
             String id=getPreferences(0).getString("session",null);
-            if (id==null) newSession(); else loadSession(id, state==null && launcherOpen(getIntent()));
+            if (id==null) newSession(); else loadSession(id, launch != Launch.OTHER);
         } catch(Exception error) { newSession(); showError("Previous session could not be loaded: "+safe(error)); }
         try { ui.update(CollieUi.object("focus_timer", miniApps.stockData("pomodoro"))); }
         catch (Exception ignored) { /* Customized timers run inside the mini-app host. */ }
@@ -512,6 +527,7 @@ public class MainActivity extends Activity {
         HardwareHce.recoverAsync(this);
         onTestIntent(getIntent());
         permissionRationale(getIntent());
+        if (launch == Launch.VOICE) clockActions.requestVoiceLaunch();
     }
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent event){if (browser==null || !browser.busy()) HardwareInput.motion(this,event,1);return super.dispatchTouchEvent(event);}
@@ -542,6 +558,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         hardwareResumed = false;
+        clockActions.cancelVoiceLaunch();
         ReleaseUpdates.get(this).pause(this);
         if (browser != null) browser.hidden();
         if (openAiLogin != null) openAiLogin.onPause();
@@ -560,23 +577,52 @@ public class MainActivity extends Activity {
         catch (Exception error) { ui.notice("Could not save your draft."); }
         VmHardware.appHidden();super.onStop();
     }
-    private static boolean launcherOpen(Intent intent) {
-        return intent != null && Intent.ACTION_MAIN.equals(intent.getAction())
-            && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
-            && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
-            && !intent.hasExtra("test_case") && !intent.hasExtra("safe_mode");
+    private enum Launch { OTHER, CHAT, VOICE }
+
+    private Launch launchMode(Intent intent, boolean initial) {
+        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction())
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+                || intent.hasExtra("test_case") || intent.hasExtra("safe_mode")) return Launch.OTHER;
+        boolean launcher = intent.hasCategory(Intent.CATEGORY_LAUNCHER);
+        if (launcher && intent.getComponent() != null &&
+                (getPackageName() + ".CollieVoice").equals(intent.getComponent().getClassName())) return Launch.VOICE;
+        // Google can open the main entry with or without the launcher category.
+        if ((launcher || intent.getCategories() == null) && intent.getData() == null && openedByGoogle(intent, initial))
+            return Launch.VOICE;
+        return launcher ? Launch.CHAT : Launch.OTHER;
+    }
+
+    private boolean openedByGoogle(Intent intent, boolean initial) {
+        // The original caller can differ from the current one on a singleTop relaunch.
+        String source = null;
+        if (initial && android.os.Build.VERSION.SDK_INT >= 34) source = getLaunchedFromPackage();
+        if (!initial && android.os.Build.VERSION.SDK_INT >= 35) {
+            android.app.ComponentCaller caller = getCurrentCaller();
+            if (caller != null) source = caller.getPackage();
+        }
+        // Some launchers do not share their identity. Use the framework referrer
+        // only as a hint to show the speech UI. Ignore app-supplied referrers.
+        if (source == null && !intent.hasExtra(Intent.EXTRA_REFERRER) && !intent.hasExtra(Intent.EXTRA_REFERRER_NAME)) {
+            Uri origin = getReferrer();
+            if (origin != null && "android-app".equals(origin.getScheme())) source = origin.getEncodedAuthority();
+        }
+        return "com.google.android.googlequicksearchbox".equals(source)
+            || "com.google.android.apps.bard".equals(source)
+            || "com.google.android.apps.googleassistant".equals(source);
     }
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        clockActions.cancelVoice();
         if (CollieBrowserService.view(intent)) return;
         setIntent(intent);
         if (intent != null && intent.getBooleanExtra("safe_mode", false) && selfUi != null) {
             selfUi.enterSafeBoot("Safe Boot requested manually.");
         }
-        if (launcherOpen(intent) && !browser.busy() && pendingExecution == null && !accountBusy() && !openAiLogin.isRunning()
-                && !miniApps.isRunning()) {
-            startFreshChat();
+        Launch launch = launchMode(intent, false);
+        if (launch != Launch.OTHER) {
+            if (canOpenChat()) startFreshChat();
+            if (launch == Launch.VOICE) clockActions.requestVoiceLaunch();
         }
         onTestIntent(intent);
         permissionRationale(intent);

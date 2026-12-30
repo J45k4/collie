@@ -10,7 +10,19 @@ fn cu_mini_test(){
     cu_command(cu_step("open_app",0,c_json("{\"app_id\":\"browser\"}")),"{\"kind\":\"none\"}");
     cud_clear("{\"platform\":\"android\",\"busy\":false,\"continuation\":false,\"attachments\":[],\"clock_ready\":true,\"apps\":[{\"id\":\"pomodoro\",\"title\":\"Focus Timer\",\"builtin\":true,\"stock\":true},{\"id\":\"notes\",\"title\":\"My Notes\",\"builtin\":true,\"stock\":false},{\"id\":\"tally\",\"title\":\"Tally Counters\",\"builtin\":true,\"stock\":true}],\"focus_timer\":{}}");
     cu_command(cu_click("clock_voice"),"{\"kind\":\"clock_voice\",\"thread\":0}");
+    let launch=c_json("{\"voice_launch\":true,\"text\":\"What time is it?\",\"normalized\":\"what time is it?\"}");
+    cu_command(cu_step("dictation",0,launch),"{\"kind\":\"submit\",\"text\":\"What time is it?\"}");
+    h_assert(!h_len(cj_text(cu_state,"draft")),"Voice launch left a duplicate draft");
+    cud_data("{\"busy\":true}");
+    cu_command(cu_step("dictation",0,launch),"{\"kind\":\"none\"}");
+    cud_data("{\"busy\":false,\"continuation\":true}");
+    cu_command(cu_step("dictation",0,launch),"{\"kind\":\"none\"}");
+    cud_data("{\"continuation\":false,\"attachments\":[{\"name\":\"draft.txt\"}]}");
+    cu_command(cu_step("dictation",0,launch),"{\"kind\":\"none\"}");
+    cud_data("{\"attachments\":[]}");
+    h_assert(!h_len(cj_text(cu_state,"draft")),"A blocked voice launch changed the composer");
     cu_step("dictation",0,c_json("{\"text\":\"What time is it?\",\"normalized\":\"what time is it?\"}"));
+    cu_command(cu_step("dictation",0,c_json("{\"voice_launch\":true,\"text\":\"Different message\"}")),"{\"kind\":\"none\"}");
     h_assert(h_equal(cj_text(cu_state,"draft"),"What time is it?") && !uw_has("clock_voice"),"Ordinary speech must remain a draft");
     cu_command(cu_step("open_app",0,c_json("{\"app_id\":\"pomodoro\"}")),"{\"kind\":\"hide_keyboard\"}");
     h_assert(uw_has("timer-readout") && !cj_int(cj_get(cu_state,"focus_timer"),"running"),"Showing Focus Timer started it");
@@ -39,7 +51,7 @@ fn cu_mini_test(){
     h_assert(uw_has("clock_show") && !uw_has("clock_set") && !uw_has("clock_edit"),"A delivered alarm still exposed creation actions");
     cu_command(cu_click("clock_show"),"{\"kind\":\"clock_show\",\"id\":5}");
     cud_data("{\"clock_alarm\":{}}");
-    let command=cu_step("dictation",0,c_json("{\"now_ms\":10000,\"text\":\"Start a five minute focus session\",\"normalized\":\"start a 5 minute focus session\"}"));
+    let command=cu_step("dictation",0,c_json("{\"voice_launch\":true,\"now_ms\":10000,\"text\":\"Start a five minute focus session\",\"normalized\":\"start a 5 minute focus session\"}"));
     h_assert(h_equal(cj_text(command,"kind"),"save_mini") && cj_int(cj_get(command,"state"),"end_ms")==310000 && h_equal(uw_text("mini-readout"),"05:00"),"Speech did not start a local timer");
     cu_step("update",0,c_json("{\"now_ms\":87000}"));
     h_assert(h_equal(uw_text("mini-readout"),"03:43"),"Timer counted updates instead of elapsed time");
@@ -61,6 +73,8 @@ fn cu_mini_test(){
     h_assert(!cj_int(timer,"running") && cj_int(timer,"sessions")==1 && h_equal(uw_text("timer-readout"),"00:00"),"Focus completion must count once");
     cu_step("back",0,0);
     h_assert(uw_has("mini-finished") && uw_has("chat-scroll"),"Finished countdown disappeared");
+    command=cu_step("dictation",0,c_json("{\"now_ms\":400000,\"text\":\"Start a five minute focus session\",\"normalized\":\"start a 5 minute focus session\"}"));
+    h_assert(h_equal(cj_text(command,"kind"),"save_mini") && cj_int(cj_get(command,"state"),"end_ms")==700000,"Composer dictation must still start a local timer");
     cud_clear("{\"clock_ready\":false,\"apps\":[],\"focus_timer\":{}}");
     cu_pass("one-shot Android Clock cards and spoken focus sessions use absolute deadlines and finish exactly once");
 }

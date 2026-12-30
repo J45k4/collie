@@ -61,6 +61,7 @@
         <package android:name="com.google.android.gms" />
         <package android:name="androidx.core.uwb.backend" />
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
     </queries>
     <permission android:name="org.flexscript.collie.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature" />
     <uses-permission android:name="org.flexscript.collie.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
@@ -110,6 +111,14 @@
             <intent-filter><action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" /></intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+        <activity-alias android:name=".CollieVoice" android:exported="true" android:targetActivity=".MainActivity"
+                android:label="@string/collie_voice" android:icon="@mipmap/ic_voice">
+            <!-- Keep normal Collie as the default for package-only launches. -->
+            <intent-filter android:priority="-1">
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <activity-alias android:name=".HealthPermissionUsage" android:exported="true" android:targetActivity=".MainActivity" android:permission="android.permission.START_VIEW_PERMISSION_USAGE">
             <intent-filter><action android:name="android.intent.action.VIEW_PERMISSION_USAGE" /><category android:name="android.intent.category.HEALTH_PERMISSIONS" /></intent-filter>
         </activity-alias>

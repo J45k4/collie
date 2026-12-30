@@ -1,5 +1,6 @@
 <resources>
     <color name="collie_launcher_background">#25332B</color>
+    <color name="collie_voice_background">#C5E3AE</color>
     <style name="CollieTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans-serif</item>
         <item name="android:colorAccent">#C5E3AE</item>

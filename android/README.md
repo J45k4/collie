@@ -69,8 +69,29 @@ Streams or backgrounding Collie shuts down both tracks.
 
 ## Voice input and clocks
 
-Tap the microphone beside the empty message box and speak one request in
-English. You can also type the request and send it.
+Unlock your phone and try **“Hey Google, open Collie.”** Wait for the
+speech prompt, then say your request. When Android identifies Google,
+Gemini or Google Assistant as the app opening Collie, Collie starts voice
+input. This also applies if you type the command into the assistant.
+
+Google decides whether to open the installed app. It may show search
+results for a sideloaded APK. If Android omits the launch source, Collie
+opens chat quietly. In either case, tap **Collie Voice**, the green
+microphone with a paw, to start the same speech prompt directly.
+
+**Collie Voice** opens a fresh chat and automatically sends one recognized
+request. Back cancels the speech prompt. An unfinished draft stays in its
+original conversation. If sign-in is required, the spoken message stays in
+the composer. The regular **Collie** icon opens chat as usual. For editable
+dictation, tap the microphone beside the empty message box.
+
+The phone's assistant handles the wake phrase. Collie uses Android's visible
+speech prompt and keeps no background listener. The system speech provider
+may process audio online. Voice launch requires a system speech recognizer,
+an unlocked phone and the built-in chat with no active task. Returning from
+Recents or restoring a conversation does not start listening.
+
+These local shortcuts work in English with either voice input or typed chat.
 
 - **Wake me at seven thirty AM** creates a one-time alarm for the next 07:30.
 - **Set a timer for five minutes and ten seconds** starts a 310-second timer.
@@ -91,11 +112,10 @@ to choose a time. If the requested date is later than the next occurrence of
 that time, choose the date in Clock. You can also open **Apps → Alarm** and
 set the time manually.
 
-The microphone uses the phone’s speech recognizer for one utterance at a time.
-Ordinary dictation stays in the composer for review. Only a new request in
-the built-in chat or an explicit action on a clock card can start a system
-clock. An assistant reply, a restored receipt or a custom layout cannot
-dispatch one. The local shortcuts work without a ChatGPT login.
+Only a new request in the built-in chat or an explicit action on a clock
+card can start a system clock. An assistant reply, a restored receipt or a
+custom layout cannot dispatch one. The local shortcuts work without a
+ChatGPT login.
 
 In the built-in main chat, ask **Show Quick Notes**, **Open Tally Counters**
 or **Open Streams**. Collie can show any available **Apps** entry, including
@@ -278,8 +298,13 @@ build/tools/test-collie-voice-android --out build/android-collie --build-only
 ```
 
 To run the checks, replace `--build-only` with `--serial emulator-N` for
-a disposable emulator with an empty chat and the matching debug APK already
-installed. Add `--captures build/phone-check` for the two phone screenshots.
+a disposable, signed-out emulator with an empty chat and the matching debug
+APK already installed. Use a Google APIs image to exercise voice launch
+with a system recognizer. An image without one tests the fallback. The
+test simulates Android reporting the calling app and intercepts speech and
+Clock requests to avoid recording audio or scheduling alarms. It does not
+test whether Google recognizes the app name. Add `--captures build/phone-check`
+for the two phone screenshots.
 Use `--sdk PATH` if the SDK is outside `ANDROID_HOME` and `~/Android/Sdk`.
 
 The other device runners require an explicitly selected `emulator-N` target and verify

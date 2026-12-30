@@ -155,8 +155,8 @@ final class CollieUi {
             catch (JSONException error) { throw new IllegalArgumentException(error); }
         });
     }
-    void dictation(String text) {
-        try { call("dictation", object("text", text).put("normalized", ClockText.normalize(text))); }
+    void dictation(String text, boolean send) {
+        try { call("dictation", object("text", text).put("normalized", ClockText.normalize(text)).put("voice_launch", send)); }
         catch (JSONException error) { throw new IllegalArgumentException(error); }
     }
     void reloadRuntime() {

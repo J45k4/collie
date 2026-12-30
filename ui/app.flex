@@ -387,6 +387,22 @@ fn cu_event(event){
     }
     return c_error("Unknown UI action.");
 }
+// The composer mic dictates. A fresh Voice launch may also submit a single
+// request through the regular composer, after local shortcuts.
+fn cu_dictation(request){
+    let launch=cj_int(request,"voice_launch");
+    if launch && (!h_equal(cu_s("page"),"chat") || cu_thread_open() || h_len(cu_s("draft")) ||
+            j_count(cu_a("attachments")) || cu_n("busy") || cu_n("continuation") ||
+            cj_int(cj_get(cu_state,"permission_request"),"request_id")){return cu_command("none");}
+    let text=cj_text(request,"text");let minutes=mini_focus_request(cj_text(request,"normalized"));
+    if minutes && mini_stock("pomodoro") && !cu_thread_open(){
+        cu_set("focus_request",text);cu_int("card_offset",0);return mini_timer_action("mini_toggle",minutes);
+    }
+    cu_set("draft",text);
+    if !launch{return cu_command("none");}
+    let send=j_object();j_set(send,"action",j_string("send"));j_set(send,"type",j_string("submit"));
+    return cu_event(send);
+}
 fn cu_session_summary(saved){
     let history=cu_array(saved,"messages");if cj_int(saved,"active_thread"){history=cu_array(cj_get(cj_get(saved,"thread_contexts"),"0"),"messages");}let title="New conversation";let preview="No messages yet";let titled=0;let i=0;
     while i<j_count(history){let item=j_at(history,i);let role=cj_text(item,"role");let text=cj_text(item,"content");if (h_equal(role,"user") || h_equal(role,"assistant")) && h_len(h_trim(text)){if !titled && h_equal(role,"user"){title=text;titled=1;}preview=rt_plain(text);}i=i+1;}
@@ -497,12 +513,7 @@ fn cu_window_host(request){
         if !node{return c_error("Stale or invalid UI event binding.");}let bound_action=load64(node+32);if !bound_action{bound_action="";}if !h_equal(bound_action,cj_text(event,"action")) || load64(node+88)!=cj_int(event,"action_id"){return c_error("Stale or invalid UI event binding.");}
         if h_equal(type,"link"){let p=cm_for_key(key);if !p && cm_enabled(){let ancestor=node;while ancestor && !p{if h_equal(load64(ancestor+8),"workspace-chat-body"){p=cws_panel(1);}ancestor=load64(ancestor+64);}}if p{cm_activate(cj_int(p,"id"));}command=cu_open_link(node,event);if cm_enabled(){command=cm_command(command,p);}}else{if !h_equal(type,"click") && !h_equal(type,"change") && !h_equal(type,"submit"){return c_error("Invalid UI event type.");}command=cm_event(event);}if j_get(command,"error"){return command;}
     }else if h_equal(action,"dictation") && !cu_desktop(){
-        // Only a recognized local focus request is started. Everything else
-        // remains an editable draft until the user decides to send it.
-        let text=cj_text(request,"text");let minutes=mini_focus_request(cj_text(request,"normalized"));
-        if minutes && mini_stock("pomodoro") && !cu_thread_open(){
-            cu_set("focus_request",text);cu_int("card_offset",0);command=mini_timer_action("mini_toggle",minutes);
-        }else{cu_set("draft",text);}
+        command=cu_dictation(request);
     }else if h_equal(action,"chat_focus") && cm_enabled(){
         let p=cws_panel(cj_int(request,"panel"));if p && h_equal(cj_text(p,"kind"),"chat"){cm_activate(cj_int(p,"id"));command=cm_command(cu_command("chat_activate"),p);}
     }else if h_equal(action,"workspace_dock") && cu_desktop(){

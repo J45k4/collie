@@ -350,13 +350,15 @@ fn cu_mobile_threads(){
     h_assert(uw_has("card-0") && uw_has("chat-newer"),"Opening a thread reset the main page");
     cu_step("clear",0,0);
     cu_pass("thread list and separate history pages find older parents and interleaved replies");
-    cud_data("{\"browser_tab\":\"same-page\",\"cards\":[{\"kind\":\"assistant\",\"text\":\"Here it is\",\"browser_result\":{\"type\":\"image\",\"image_id\":\"thumb\",\"browser_id\":\"same-page\",\"title\":\"Found the article\",\"path\":\"Collie’s browser\"}}]}");
+    cud_data("{\"browser_tab\":\"same-page\",\"cards\":[{\"kind\":\"assistant\",\"text\":\"Here it is\",\"browser_result\":{\"type\":\"image\",\"image_id\":\"e2e21051a0b60f0e9e135a01bf7af3eff13ac731b320d0c6ea2a8e2766be97e6\",\"browser_id\":\"same-page\",\"title\":\"Found the article\",\"path\":\"Collie’s browser\"}}]}");
+    let thumb=cj_text(cj_get(uw_node("card-0-browser-thumb"),"props"),"source");
     h_assert(h_equal(uw_text("card-0-browser-title"),"Found the article") && h_equal(uw_text("card-0-browser-label"),"Collie’s browser"),"Inline browser caption missing");
     cu_command(cu_click("card-0-browser"),"{\"kind\":\"open_browser_result\",\"browser_id\":\"same-page\"}");
     cud_data("{\"browser_tab\":\"different-page\"}");
     h_assert(h_has(uw_text("card-0-browser-label"),"Saved view"),"Old browser result looks interactive");
     cu_command(cu_click("card-0-browser"),"{\"kind\":\"hide_keyboard\"}");
     h_assert(uw_has("preview-image") && h_equal(uw_text("preview-title"),"Collie’s browser"),"Old card opened another tab");
+    h_assert(h_len(thumb) && h_equal(thumb,cj_text(cj_get(uw_node("preview-image"),"props"),"source")),"Saved browser view changed its screenshot");
     cu_click("preview-close");cu_step("clear",0,0);
     cu_pass("browser results reopen the live tab and fall back to their own saved frame");
 }

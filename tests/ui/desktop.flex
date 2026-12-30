@@ -58,11 +58,22 @@ fn main(argc,argv){
     dt_id=load64(gui__record(ud_window)+32);if dt_native{ur_ready(dt_event);}
     ui_desktop_image("resource:drawable/collie_face","android/res/drawable-nodpi/collie_face.png");
     ui_desktop_image("preview:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","android/res/drawable-nodpi/collie_border_collie.png");
-    let app=j_parse(h_read("build/collie-ui-packets.json"));let seen=j_object();let code=0;let image=0;i=0;
-    while i<j_count(app){let packet=j_at(app,i);ui_desktop_apply(packet);ui_desktop_draw();let page=j_s(packet,"page");j_set(seen,page,j_bool(1));if ud_find("card-1-source-numbers"){code=1;}if h_equal(page,"preview"){image=load64(ud_need("preview-image")+160)!=0;dt_shot("build/ui-desktop-preview.rgba");}if h_equal(page,"permissions"){dt_shot("build/ui-desktop-permissions.rgba");}i=i+1;}
+    ui_desktop_image("preview:e2e21051a0b60f0e9e135a01bf7af3eff13ac731b320d0c6ea2a8e2766be97e6","android/res/drawable-nodpi/collie_lake.png");
+    let app=j_parse(h_read("build/collie-ui-packets.json"));let seen=j_object();let code=0;i=0;
+    while i<j_count(app){
+        let packet=j_at(app,i);ui_desktop_apply(packet);ui_desktop_draw();let page=j_s(packet,"page");j_set(seen,page,j_bool(1));
+        if ud_find("card-1-source-numbers"){code=1;}
+        if h_equal(page,"preview"){
+            let preview=ud_need("preview-image");
+            dt_check(load64(preview+160)!=0,h_cat("decoded preview image: ",ud_s(preview,"source")));
+            dt_shot("build/ui-desktop-preview.rgba");
+        }
+        if h_equal(page,"permissions"){dt_shot("build/ui-desktop-permissions.rgba");}
+        i=i+1;
+    }
     let pages=j_parse("[\"chat\",\"menu\",\"permissions\",\"accounts\",\"connection\",\"conversations\",\"workers\",\"preview\",\"attachments\",\"notice\",\"settings\",\"projects\",\"threads\",\"apps\"]");
     i=0;while i<j_count(pages){let page=j_value(j_at(pages,i));dt_check(j_get(seen,page),h_cat("shared page: ",page));i=i+1;}
-    dt_check(code,"shared highlighted code and gutter");dt_check(image,gui_error);
+    dt_check(code,"shared highlighted code and gutter");
     dt_check(h_equal(ui_desktop_value("card-179-body"),"Historical message 179"),"shared history paging renders the final message");
     dt_check(load64(ud_need("chat-mark")+160)!=0,"virtual app resource resolves to decoded desktop pixels");
     ui_desktop_draw();dt_shot("build/ui-desktop-collie.rgba");ui_desktop_present();

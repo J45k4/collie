@@ -109,13 +109,15 @@ final class BrowserPanel {
 
     void expand() { context.appWindows().expand(panel); }
     boolean inline() { return context.appWindows().inline(panel); }
+    boolean shortcut() { return context.appWindows().hasBrowserShortcut(); }
 
     void status(BrowserGrant grant) {
         String text=grant.paused ? "Browser paused" : "Browser live";
         String action=grant.paused ? "Resume" : "Pause";
         label.setText(text);
         toggle.setText(action);
-        strip.setVisibility(visible()?View.GONE:View.VISIBLE);
+        if (shortcut()) context.appWindows().browserShortcutTitle(text);
+        strip.setVisibility(visible() || shortcut()?View.GONE:View.VISIBLE);
         if (title!=null) {
             title.setText(text);
             context.appWindows().title(panel,text);
@@ -169,7 +171,7 @@ final class BrowserPanel {
 
     void collapse(BrowserGrant grant) {
         if (grant==null || grant!=watching) return;
-        clear();
+        clear(true);
         status(grant);
     }
 
@@ -269,14 +271,17 @@ final class BrowserPanel {
         clearDialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
-    void clear() {
+    void clear() { clear(false); }
+
+    void clear(boolean keepShortcut) {
         unwatch();
         if (clearDialog!=null) clearDialog.dismiss();
         clearDialog=null;
         if (visible()) hideKeyboard();
         strip.setVisibility(View.GONE);
         panel.setVisibility(View.GONE);
-        context.appWindows().unmount(panel);
+        context.appWindows().unmount(panel,keepShortcut);
+        if (!keepShortcut) context.appWindows().browserShortcutTitle("");
         stage.getChildAt(0).setVisibility(View.VISIBLE);
         clearContent();
     }

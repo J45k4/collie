@@ -1,5 +1,41 @@
 # Collie releases
 
+## 0.0.5
+
+### Hide the Android browser and keep your place
+
+Tap **×** in the browser header to leave a single shortcut in chat.
+Tap **Show** to reopen the same page without reloading it. This works
+with the inline, floating and expanded browser.
+
+Collie can keep working while the preview is hidden. The shortcut shows
+**Browser live** or **Browser paused**. Use the Android notification to
+pause, resume, view or stop the session.
+
+When Collie finishes, the shortcut becomes a thumbnail above the reply.
+Tap it to take over the tab. **×** returns to the thumbnail and keeps
+your page open. **Done** closes the tab and leaves the saved screenshot.
+
+### Install or update
+
+On public builds of 0.0.2 through 0.0.4, choose **App updates → Check now**
+or wait for the automatic download. Install manually if you have 0.0.1.
+
+- **Android ARM64** · Open `collie-0.0.5-android-arm64.apk` on Android 8
+  or later. This is `org.flexscript.collie`, version code 6. Private builds
+  need an APK signed with their original key to preserve app data.
+- **Linux x86-64** · Extract `collie-0.0.5-linux-x86_64.tar.gz` into a
+  directory you own, keep the bundle together and run `./collie` inside it.
+  See the [Linux runtime requirements](https://github.com/J45k4/collie/blob/0.0.5/CHANGELOG.md#linux).
+  Restart Collie Web when idle to load the update.
+
+To verify a download, save `SHA256SUMS` beside it and run
+`sha256sum --check --ignore-missing SHA256SUMS`.
+
+**Public Android signing certificate SHA-256**
+
+`ef00768ce25ec4c05d1098c92ef0fa9dc213441fe8c8589ac6056e8966be640c`
+
 ## 0.0.4
 
 ### Pick up where Collie left off on Android

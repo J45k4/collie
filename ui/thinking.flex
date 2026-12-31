@@ -24,8 +24,9 @@ fn cu_timeline_items(cards,start,limit,live,prefix){
 // Split only the projected timeline. The main lane gets one live app below
 // the requesting card, even when later tools are folded into activity.
 fn cu_attachment_at(entries,prefix){
-    if !h_equal(prefix,"card-") || !aw_attached() || aw_timer_card(){return -1;}
+    if !h_equal(prefix,"card-") || (!aw_attached() && !aw_shortcut()) || aw_timer_card(){return -1;}
     let i=0;let key=cu_s("window_anchor");
+    if aw_shortcut(){key=cu_s("browser_anchor");}
     while i<j_count(entries){if h_equal(cj_text(j_at(entries,i),"key"),key){return i+1;}i=i+1;}
     // Keep this wrapper mounted while paging. Removing it in the same patch
     // that moves its child would also tear down the browser or video surface.

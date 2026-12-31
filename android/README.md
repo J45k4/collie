@@ -36,6 +36,10 @@ can control the session while using other apps.
 - After approval, the live preview appears below your request. **View**
   expands it. Choose **In chat** to return to the message. **Detach** keeps
   the preview over chat while you scroll.
+- Tap **×** (Hide browser) to leave only a shortcut in chat. Tap the shortcut
+  to reopen the same tab. Collie can keep browsing while the preview is
+  hidden. The shortcut shows **Browser live** or **Browser paused**, and the
+  notification still offers **Pause** and **Stop**.
 - **Pause** suspends agent actions. Locking the phone pauses them too.
   Unlock and choose **Resume** to continue. A request already sent can finish.
 - **Take over** ends the agent turn and keeps the page open for your input.
@@ -44,6 +48,7 @@ can control the session while using other apps.
 - When Collie finishes, its access ends and a card with the final screenshot
   appears above the answer. Tap **Collie’s browser** to use the same tab.
   An expanded or detached browser stays in place under your control.
+  **×** returns to the card and keeps your page open. **Done** closes the tab.
   Collie keeps one tab for the current chat. Closing it, switching chats,
   approving a new browser session or restarting the app leaves a **Saved view**
   that opens only the screenshot.

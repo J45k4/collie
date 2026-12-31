@@ -4,7 +4,7 @@ import "alarm.flex";
 import "mini-tools.flex";
 import "script-timing.flex";
 fn cu_chat_hidden(){let page=cu_s("page");return h_equal(page,"threads") || h_equal(page,"settings") || h_equal(page,"accounts") || h_equal(page,"conversations") || h_equal(page,"workers") || h_equal(page,"permissions") || h_equal(page,"preview");}
-fn cu_welcome(){if aw_attached() || cu_alarm_visible(0) || mini_timer_visible() || desktop_clock_latest(){return 0;}let cards=cu_a("cards");let i=0;while i<j_count(cards){let card=j_at(cards,i);if !h_equal(cj_text(card,"kind"),"info") || !h_starts(cj_text(card,"text"),"App-private workspace ready."){return 0;}i=i+1;}return !h_len(cu_s("stream"));}
+fn cu_welcome(){if aw_attached() || aw_shortcut() || cu_alarm_visible(0) || mini_timer_visible() || desktop_clock_latest(){return 0;}let cards=cu_a("cards");let i=0;while i<j_count(cards){let card=j_at(cards,i);if !h_equal(cj_text(card,"kind"),"info") || !h_starts(cj_text(card,"text"),"App-private workspace ready."){return 0;}i=i+1;}return !h_len(cu_s("stream"));}
 view welcome_screen(){
     column("welcome",padding:20,gap:16,align:"center"){
         image("welcome-mark",source:"resource:drawable/collie_face",width:64,height:64);

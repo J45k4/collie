@@ -115,9 +115,20 @@ fn cu_app_window_test(){
     cu_step("window_host",0,c_json("{\"host\":\"preview\",\"title\":\"Collie Browser\",\"inline\":true}"));
     cu_click("window-detach");cu_click("window-return");
     h_assert(uw_has("window-content") && !uw_has("mini-input") && h_equal(cj_text(cu_state,"window_anchor"),"card-3"),"Native content lost its host");
+    cu_command(cu_click("window-hide"),"{\"kind\":\"hide_browser\"}");
+    cu_step("window_host",0,c_json("{\"host\":\"\",\"shortcut\":true}"));
+    h_assert(uw_has("browser-shortcut") && !uw_has("mini-panel") && !uw_has("window-receipt") &&
+        h_equal(cj_text(cu_state,"browser_anchor"),"card-3") && !h_len(cj_text(cu_state,"mini_open")),"Hiding left an active window");
+    cu_step("window_host",0,c_json("{\"host\":\"shortcut\",\"title\":\"Browser paused\"}"));
+    h_assert(h_equal(uw_text("browser-shortcut-title"),"Browser paused") &&
+        h_equal(cj_text(cu_state,"draft"),"private draft") && j_count(cj_get(cu_state,"cards"))==4,"Pausing the hidden browser changed chat");
+    cu_command(cu_click("browser-shortcut"),"{\"kind\":\"restore_browser\"}");
+    cu_step("window_host",0,c_json("{\"host\":\"preview\",\"title\":\"Browser paused\",\"inline\":true}"));
+    h_assert(uw_has("window-content") && !uw_has("browser-shortcut") && h_equal(cj_text(cu_state,"window_anchor"),"card-3"),"Browser reopened twice or at another message");
     cu_step("window_host",0,c_json("{\"host\":\"\"}"));
     h_assert(!uw_has("window-content") && !uw_has("window-message"),"Closed native window left a stale mount");
     cu_step("window_host",0,c_json("{\"host\":\"app\",\"title\":\"Local app\",\"inline\":true}"));
+    h_assert(!uw_has("window-hide"),"An unrelated app got a browser control");
     let tail=j_array();let i=0;
     while i<43{
         j_push(tail,c_json("{\"kind\":\"thinking\",\"text\":\"step\"}"));i=i+1;
@@ -133,6 +144,20 @@ fn cu_app_window_test(){
     cud_data("{\"session_id\":\"next-conversation\",\"cards\":[]}");
     h_assert(!uw_has("window-content") && !uw_has("window-message") && !h_len(cj_text(cu_state,"mini_open")),"A live window crossed conversations");
     cu_pass("message app windows preserve anchor and drafts while moving, expanding, resizing, docking and closing");
+    cud_clear("{\"session_id\":\"tab-one\",\"viewport_width\":320,\"viewport_height\":640}");
+    cu_step("window_host",0,c_json("{\"host\":\"browser\",\"title\":\"Your browser\"}"));
+    cu_command(cu_click("window-hide"),"{\"kind\":\"hide_browser\"}");
+    cu_step("window_host",0,c_json("{\"host\":\"\",\"shortcut\":true}"));
+    h_assert(uw_has("browser-shortcut") && !uw_has("welcome-title") && uw_has("composer-draft"),"Hidden tab missing in empty chat");
+    cu_step("update",0,c_json("{\"append_cards\":[{\"kind\":\"user\",\"text\":\"New question\"}]}"));
+    cu_command(cu_click("browser-shortcut"),"{\"kind\":\"restore_browser\"}");
+    cu_step("window_host",0,c_json("{\"host\":\"browser\",\"title\":\"Your browser\"}"));
+    h_assert(h_equal(cj_text(cu_state,"window_anchor"),"start") && uw_has("window-content") && uw_has("chat-scroll"),"Newer request stole the browser attachment");
+    cu_step("window_host",0,c_json("{\"host\":\"\",\"shortcut\":true}"));
+    cud_data("{\"session_id\":\"tab-two\",\"cards\":[]}");
+    cu_step("window_host",0,c_json("{\"host\":\"shortcut\",\"title\":\"Browser live\"}"));
+    h_assert(!uw_has("browser-shortcut") && !h_len(cj_text(cu_state,"browser_anchor")),"A stale caption revived a shortcut in a different chat");
+    cu_pass("a hidden browser keeps one shortcut and its place in the current conversation");
 }
 
 // Profile parsing is a separate stock call. Only public rows enter UI state.

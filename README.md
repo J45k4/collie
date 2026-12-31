@@ -1,11 +1,15 @@
 # Collie
 
-See the [0.0.4 installation guide and release notes](CHANGELOG.md#004)
+See the [0.0.5 installation guide and release notes](CHANGELOG.md#005)
 for Android ARM64 and Linux x86-64.
 
 On Android, tap [**Collie Voice**](android/README.md#voice-input-and-clocks)
 and say a request to send it in a fresh chat. The regular **Collie** icon
 opens chat quietly.
+
+In [Collie Browser on Android](android/README.md#browse-on-this-phone),
+tap **×** to hide the browser and keep a shortcut in chat. Tap the shortcut
+to return to the same page. Collie can keep browsing while the preview is hidden.
 
 To redirect a reply on Android, Linux or the web, type in the active chat
 or thread and press the up arrow. **Steer reply** replaces an unfinished
@@ -15,7 +19,7 @@ A paired web browser can steer replies started on the web.
 
 [App updates](docs/updates.md) checks GitHub for newer stable releases
 and downloads them in the background. Watch progress in the top bar,
-then choose **Install** or **Later**. If you have 0.0.1, install 0.0.4
+then choose **Install** or **Later**. If you have 0.0.1, install 0.0.5
 manually once to get this feature.
 
 A conversational agent harness written in Flexscript. Ordinary text streams to

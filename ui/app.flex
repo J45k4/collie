@@ -469,7 +469,7 @@ fn cu_window_host(request){
     if cu_desktop() && !cu_sidebar() && data && cj_get(data,"project_id") && !h_equal(cj_text(data,"project_id"),cu_s("project_id")){cu_set("query","");cu_int("session_offset",0);}
     cu_merge(cu_state,data);
     if !cu_n("busy") || h_equal(action,"clear"){cu_set("steer_id","");}
-    if h_equal(action,"clear"){cu_set("browser_tab","");}
+    if h_equal(action,"clear"){cu_set("browser_tab","");aw_forget_shortcut();}
     // A login or link check can fail after Submit cleared the composer.
     // Restore only the original thread and never overwrite a newer draft.
     if h_equal(action,"update") && h_len(cj_text(request,"unsent")){
@@ -552,8 +552,10 @@ fn cu_window_host(request){
         command=cu_command("load_worker");j_set(command,"id",j_int(cu_n("worker")));
     }
     cm_packet_end(chat_frame,request);
-    if h_len(cj_text(before,"session_id")) && !h_equal(cj_text(before,"session_id"),cu_s("session_id")) &&
-        h_len(cu_s("window_anchor")){mini_close();}
+    if h_len(cj_text(before,"session_id")) && !h_equal(cj_text(before,"session_id"),cu_s("session_id")){
+        if h_len(cu_s("window_anchor")){mini_close();}
+        aw_forget_shortcut();
+    }
     if chat_frame && cj_int(request,"now_ms"){cu_int("now_ms",cj_int(request,"now_ms"));mini_sync();}
     let out=j_object();
     if h_equal(action,"window_frame"){aw_frame(request);}

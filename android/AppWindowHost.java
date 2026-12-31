@@ -15,7 +15,7 @@ import org.json.JSONObject;
 final class AppWindowHost {
     private final CollieUi ui;
     private final UiRenderer page;
-    private String mode="", app="", anchor="", title="";
+    private String mode="", app="", anchor="", title="", browserShortcut="";
     private boolean chat, mounting;
     private View panel, content;
     private View transcript;
@@ -106,10 +106,24 @@ final class AppWindowHost {
         lost=null;
     }
 
-    void unmount(View view) {
+    void unmount(View view) { unmount(view,false); }
+
+    void unmount(View view,boolean keepShortcut) {
         if (content!=view) return;
         restore();
-        ui.windowRequest("window_host",CollieUi.object("host",""));
+        JSONObject request=CollieUi.object("host","");
+        try { request.put("shortcut",keepShortcut); }
+        catch (JSONException error) { throw new IllegalArgumentException(error); }
+        ui.windowRequest("window_host",request);
+    }
+
+    boolean hasBrowserShortcut() { return !browserShortcut.isEmpty(); }
+    void browserShortcutTitle(String label) {
+        if (!hasBrowserShortcut() || browserShortcut.equals(label)) return;
+        JSONObject request=CollieUi.object("host","shortcut");
+        try { request.put("title",label); }
+        catch (JSONException error) { throw new IllegalArgumentException(error); }
+        ui.windowRequest("window_host",request);
     }
 
     boolean owns(View view) { return view==content; }
@@ -164,6 +178,7 @@ final class AppWindowHost {
         mode=next;
         app=id;
         title=state.optString("window_title");
+        browserShortcut=stock ? state.optString("browser_shortcut") : "";
         anchor=key;
         bounds=state.optJSONObject("window_bounds");
         if (content!=null) {

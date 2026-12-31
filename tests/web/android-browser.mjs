@@ -87,6 +87,18 @@ const visible = async () => {
 const match = (n,k) => [n.text,n["content-desc"]].some(s =>
     s && (k instanceof RegExp ? k.test(s) : s.toLowerCase() === k.toLowerCase()));
 const find = k => until(String(k), async () => (await visible()).find(n => match(n,k)));
+async function onlyShortcut(label) {
+    const nodes = await until(label, async () => {
+        const rows = await visible();
+        return rows.some(n => match(n,label)) && rows;
+    });
+    const shortcuts = nodes.filter(n => match(n,/^(Show browser · |Open Collie’s browser)/));
+    assert.equal(shortcuts.length,1,"Expected a single browser shortcut in the conversation");
+    for (const control of ["Browser address","Hide browser","View","Pause","Resume","Take over",
+        "Live browser preview. Take over to interact."])
+        assert.ok(!nodes.some(n => match(n,control)),"Hidden browser still shows " + control);
+    assert.ok(nodes.some(n => match(n,"Message Collie")),"Chat composer is missing");
+}
 async function tap(k) {
     const n = await find(k);
     const [l,t,r,b] = n.bounds.match(/\d+/g).map(Number);
@@ -190,12 +202,17 @@ try {
     await tap("Dock in chat");
     await find("Message Collie");
     await find("Demo login");
+    await tap("Hide browser");
+    await onlyShortcut("Show browser · Your browser");
+    await tap("Show browser · Your browser");
+    await find("Message Collie");
+    await find("Demo login");
     assert.equal(events.filter(e=>e.path==="/login").length,1,"Reparenting reloaded the page");
     await released();
     await tap("Done");
     await shell("am","force-stop",pkg);
     await launch();
-    console.log("PASS private manual login, drag, resize and dock with no reload or display grant");
+    console.log("PASS private manual login, drag, resize, dock, hide and restore without reload or display grant");
 
     const denied = await start(url,navigate(url));
     await tap(/DON.T ALLOW/i);
@@ -250,16 +267,23 @@ try {
     const delivery = {prompt:"Check my home delivery booking.",
         reply:"Your delivery window is 12:00 to 18:00. Tap the card above to review the booking."};
     const delayed = await start(base + "/delivery", [...navigate(base+"/delivery"),
-        step(["tap",230,392,500],20000),step(["done","Found your delivery window\nThe page shows 12:00 to 18:00."])], null, delivery);
+        step(["tap",230,392,500],20000),step(["done","Found your delivery window\nThe page shows 12:00 to 18:00."],8000)], null, delivery);
     await approve();
     await hit("/delivery");
     // Let navigation settle and the worker start the delayed tap. Pause
     // before driving the keyboard so IME startup cannot race that decision.
     await delay(5000);
+    if (process.env.COLLIE_TEST_INLINE)
+        await writeFile(process.env.COLLIE_TEST_INLINE, await raw("exec-out","screencap","-p"));
     await tap("Pause");
     await find("Browser paused");
     await steer("Check the time");
     await tap("Resume");
+    await tap("Hide browser");
+    await onlyShortcut("Show browser · Browser live");
+    if (process.env.COLLIE_TEST_SHORTCUT)
+        await writeFile(process.env.COLLIE_TEST_SHORTCUT, await raw("exec-out","screencap","-p"));
+    assert.ok(await display() && await active(),"Hiding the preview stopped the browser");
     const observed = JSON.parse((await result(delayed)).stdout);
     assert.equal(observed.status,"done",observed.report);
     const history = (await reportFor(delayed)).messages;
@@ -273,6 +297,7 @@ try {
     // Completing a normal turn should release the agent, but leave a compact
     // handoff to the same WebView immediately above the final message.
     const card = await find("Open Collie’s browser");
+    await onlyShortcut("Open Collie’s browser");
     await find("Found your delivery window");
     const reply = await find(delivery.reply);
     assert.ok(+card.bounds.match(/\d+/g)[3] <= +reply.bounds.match(/\d+/g)[1]);
@@ -280,6 +305,10 @@ try {
         await writeFile(process.env.COLLIE_TEST_SCREENSHOT, await raw("exec-out","screencap","-p"));
     await tap("Open Collie’s browser");
     await find("Your browser");
+    await tap("Dock in chat");
+    await tap("Hide browser");
+    await onlyShortcut("Open Collie’s browser");
+    await tap("Open Collie’s browser");
     await tap("Review delivery");
     await hit("/human");
     assert.equal(events.filter(e=>e.path==="/delivery").length,1,"Reopening the card reloaded the page");
@@ -289,7 +318,7 @@ try {
     await find("Collie’s browser");
     assert.equal(events.filter(e=>e.path==="/delivery").length,1,"Viewing a saved screenshot reopened the site");
     await press("KEYCODE_BACK");
-    console.log("PASS inline result reopens the same human-only page and keeps a saved view after close");
+    console.log("PASS hidden preview becomes one result, hide preserves the human tab and Done keeps a saved view");
     events.length=0;
 
     const detached = await start(base+"/manual", [...navigate(base+"/manual"),step(["done","Ready for review"],12000)]);
@@ -321,11 +350,17 @@ try {
     await tap("Pause");
     await tap("Resume");
     await find("Browser live");
+    await tap("Hide browser");
+    await onlyShortcut("Show browser · Browser live");
     await press("KEYCODE_SLEEP");
     await delay(1500);
     await press("KEYCODE_WAKEUP");
     await shell("wm","dismiss-keyguard");
+    await onlyShortcut("Show browser · Browser paused");
+    await tap("Show browser · Browser paused");
     await find("Browser paused");
+    await find("Message Collie");
+    assert.equal(events.filter(e=>e.path==="/manual").length,1,"Restoring the preview reloaded the page");
     await tap("Resume");
     await tap("Take over");
     await find("Your browser");
@@ -339,6 +374,8 @@ try {
 
     const stopped = await start(url,idle());
     await approve();
+    await tap("Hide browser");
+    await onlyShortcut("Show browser · Browser live");
     await press("KEYCODE_HOME");
     await delay(1000);
     await shell("cmd statusbar expand-notifications");
@@ -348,6 +385,8 @@ try {
     await tap("Resume");
     await tap("View");
     await find("Browser live");
+    await find("Take over");
+    await tap("Hide browser");
     await press("KEYCODE_HOME");
     await delay(1000);
     await shell("cmd statusbar expand-notifications");
@@ -355,9 +394,11 @@ try {
     await shell("cmd statusbar collapse");
     await released();
     assert.match((await result(stopped)).stderr,/cancelled/i);
-    console.log("PASS notification pause, resume, view and stop");
-
     await launch();
+    await find("Message Collie");
+    assert.ok(!(await visible()).some(n => match(n,/^Show browser · /)),"Stop left a dead browser shortcut");
+    console.log("PASS notification pause, resume, view and stop while the preview is hidden");
+
     await tap("App Gallery");
     await tap("Open Browser");
     await tap("Clear data");

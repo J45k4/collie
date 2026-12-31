@@ -170,7 +170,7 @@ final class LocalBrowser {
         CompletableFuture<Void> result=answer;
         resetRequest();
         // A declined request never took ownership of the previous result.
-        if (grant==null && resultId!=null) release();
+        if (grant==null && page!=null) release();
         else cleanup(false,false);
         result.completeExceptionally(new IOException(message));
     }
@@ -235,7 +235,7 @@ final class LocalBrowser {
             return;
         }
         try {
-            page=new BrowserPage(this,activity);
+            if (page==null) page=new BrowserPage(this,activity);
             handoff(false);
         } catch (RuntimeException error) {
             cleanup(false,false);
@@ -261,11 +261,12 @@ final class LocalBrowser {
     }
 
     void discardRetained() {
-        if (resultId==null) return;
+        if (page==null || grant!=null) return;
         if (manual) { closeManual(); return; }
         // begin() may already hold a new reservation. Only dispose of the
         // unmounted page here, leaving that reservation and prompt intact.
-        clearResult();
+        if (resultId!=null) clearResult();
+        activity.appWindows().browserShortcutTitle("");
         page.destroy(false);page=null;
     }
 
@@ -288,6 +289,28 @@ final class LocalBrowser {
         if (grant==null || !grant.active()) return;
         panel.preview(grant);
         panel.expand();
+    }
+
+    void hide() {
+        if (!visible()) return;
+        if (manual) keepTab();
+        else panel.collapse(grant);
+    }
+
+    void restore() {
+        if (!panel.shortcut() || visible() || page==null) return;
+        if (grant==null) openManual();
+        else if (grant.active()) panel.preview(grant);
+    }
+
+    // Leave the actual tab in memory. Never put its address or contents in
+    // shortcut state, and never give a later agent grant this WebView.
+    private void keepTab() {
+        page.web.onPause();
+        page.detach();
+        panel.clear(resultId==null);
+        if (resultId==null) activity.appWindows().browserShortcutTitle("Your browser");
+        releasePanel();
     }
 
     boolean back() {
@@ -338,17 +361,18 @@ final class LocalBrowser {
         if (retain && page!=null && !crashed) {
             // Replace an inline preview with the reply card. Keep an expanded
             // or floating window in place and switch it to human control.
-            if (resultId!=null && (panel.inline() || !panel.visible())) {
-                panel.clear();
-                page.web.onPause();
-                release();
-            } else handoff(true);
+            if (panel.shortcut() || (resultId!=null && (panel.inline() || !panel.visible()))) keepTab();
+            else handoff(true);
             if (resultId!=null) activity.browserTab(resultId);
             return;
         }
         if (resultId!=null) clearResult();
         panel.clear();
         if (page!=null) { page.destroy(crashed); page=null; }
+        releasePanel();
+    }
+
+    private void releasePanel() {
         if (addedSecure) activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         addedSecure=false;
         manual=false;

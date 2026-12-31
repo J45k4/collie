@@ -24,7 +24,7 @@ Use **Auto-download** to turn automatic checks and downloads off or on.
 can use mobile data. If a check fails, Collie retries in about an hour
 when automatic checks are on.
 
-Version 0.0.1 predates this feature. [Install 0.0.4](../CHANGELOG.md#004)
+Version 0.0.1 predates this feature. [Install 0.0.5](../CHANGELOG.md#005)
 manually once to start receiving future releases.
 
 ## Android
@@ -86,9 +86,9 @@ alone runs the tests. Pull requests and manual runs cannot publish.
    tests the artifact transfer, signs with a disposable key and simulates
    the GitHub release locally on the runner.
 3. Tag that commit with the exact version, optionally prefixed with `v`.
-   For example, after preparing 0.0.5, run
-   `git tag -a 0.0.5 <commit> -m "Collie 0.0.5"` and
-   `git push origin refs/tags/0.0.5`. **This publishes automatically.**
+   For example, after preparing 0.0.6, run
+   `git tag -a 0.0.6 <commit> -m "Collie 0.0.6"` and
+   `git push origin refs/tags/0.0.6`. **This publishes automatically.**
 
 The workflow requires a commit in `master` history and compares both
 version numbers against the latest signed public APK. It tests the

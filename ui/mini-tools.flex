@@ -240,14 +240,20 @@ fn aw_status(){if aw_float(){return "Floating";}return "Expanded";}
 fn aw_expand_label(){if aw_float(){return "Dock";}return "In chat";}
 view aw_attachment(){
     column("window-message"){
-    if aw_inline(){use mini_screen();}
+    if aw_shortcut(){
+        row("browser-shortcut",padding_x:14,gap:11,min_height:54,radius:18,background:"#1c282e",action:"window_restore",description:m_cat("Show browser · ",cu_s("browser_shortcut"))){
+            image("browser-shortcut-icon",source:"resource:drawable/collie_browser",width:22,height:22);
+            text("browser-shortcut-title",text:cu_s("browser_shortcut"),size:15,font:"medium",max_lines:1,weight:1,color:"#f3f5f6");
+            text("browser-shortcut-open",text:"Show",size:14,color:"#c5e3ae");
+        }
+    }else{if aw_inline(){use mini_screen();}
     else{
         row("window-receipt",gap:10,padding_x:14,padding_y:6,radius:14,background:"#19252b"){
             text("window-receipt-title",text:mini_header_title(cu_s("mini_open")),size:15,font:"medium",max_lines:1,weight:1,color:"#e4ece9");
             text("window-receipt-state",text:aw_status(),size:13,color:"#9db0b4");
             button("window-return",text:"Dock here",description:"Return app to this message",action:"window_dock",size:14,min_height:42,padding_x:6,color:"#c5e3ae");
         }
-    }
+    }}
     }
 }
 fn aw_icon(name){
@@ -273,6 +279,9 @@ view aw_controls(){
             if h_equal(cu_s("window_host"),"preview"){
                 button("window-expand",text:"View",action:"window_expand",description:"Expand window",padding_x:8,min_height:44,align:"center",size:14,color:"#dfebe6");
             }else{use aw_icon_button("window-expand","expand","Expand window","window_expand");}
+        }
+        if aw_browser(){
+            button("window-hide",text:"×",description:"Hide browser",action:"window_hide",align:"center",width:44,height:44,size:24,color:"#dfebe6");
         }
     }
 }

@@ -7,6 +7,11 @@ fn aw_supported(){
         (!cu_desktop() || !cws_show_docks());
 }
 fn aw_native(){return !cu_desktop() && h_equal(cu_s("mini_open"),"@native") && h_len(cu_s("window_host"));}
+fn aw_browser(){return aw_native() && (h_equal(cu_s("window_host"),"preview") || h_equal(cu_s("window_host"),"browser"));}
+// A hidden tab has no native slot. Only its caption and position belong to
+// the chat UI. A finished tab with a result uses its existing message card.
+fn aw_shortcut(){return !cu_desktop() && h_len(cu_s("browser_shortcut")) && !mini_open() && aw_supported();}
+fn aw_forget_shortcut(){cu_set("browser_shortcut","");cu_set("browser_anchor","");return 0;}
 fn aw_mode(name){return h_equal(cu_s("window_mode"),name) && aw_supported() && mini_open();}
 fn aw_inline(){return aw_mode("inline");}
 fn aw_float(){return aw_mode("float");}
@@ -124,18 +129,33 @@ fn aw_link(){
 fn aw_host(request){
     if cu_desktop(){return 0;}
     let kind=cj_text(request,"host");
+    if h_equal(kind,"shortcut"){
+        let label=cu_clip(cj_text(request,"title"),80);
+        if !h_len(label){return aw_forget_shortcut();}
+        if h_len(cu_s("browser_shortcut")){cu_set("browser_shortcut",label);}
+        return 0;
+    }
     if !h_len(kind){
+        if aw_browser() && cj_int(request,"shortcut"){
+            if !h_len(cu_s("window_anchor")){aw_anchor(0);}
+            cu_set("browser_anchor",cu_s("window_anchor"));cu_set("browser_shortcut",cu_s("window_title"));
+        }
         if aw_native(){cu_set("mini_open","");aw_forget();}
         return 0;
     }
     if !h_equal(kind,"browser") && !h_equal(kind,"preview") && !h_equal(kind,"app"){return 0;}
     cu_set("mini_open","@native");cu_set("window_host",kind);cu_set("window_title",cu_clip(cj_text(request,"title"),80));
-    if cj_int(request,"inline"){aw_link();}else{cu_set("window_mode","");cu_set("window_anchor","");}
+    if aw_browser() && h_len(cu_s("browser_shortcut")) && aw_supported(){
+        cu_set("window_anchor",cu_s("browser_anchor"));cu_set("window_mode","inline");aw_return_page();
+    }else if cj_int(request,"inline"){aw_link();}else{cu_set("window_mode","");cu_set("window_anchor","");}
+    if aw_browser(){aw_forget_shortcut();}
     return 0;
 }
 fn aw_action(action,key){
     let none=cu_command("none");
     if !aw_supported() || !h_equal(cu_s("page"),"chat"){return none;}
+    if h_equal(action,"window_hide") && aw_browser(){return cu_command("hide_browser");}
+    if h_equal(action,"window_restore") && aw_shortcut(){return cu_command("restore_browser");}
     if h_equal(action,"window_timer") && mini_timer_visible() && !mini_open(){
         mini_launch("pomodoro");cu_set("window_anchor","timer");cu_set("window_mode","float");return cu_command("hide_keyboard");
     }

@@ -202,8 +202,12 @@ fn cu_release_test(){
     cud_data("{\"viewport_width\":320,\"app_update\":{\"phase\":\"downloading\",\"received\":700,\"size\":700}}");
     h_assert(!uw_has("chat-download-percent") && h_equal(cj_text(cj_get(uw_node("chat-rule-download"),"props"),"progress"),"1000") &&
         !uw_has("release-banner") && !uw_has("release-install-99.0.0"),"Narrow header or prompt before verification");
-    cud_data("{\"busy\":true,\"app_update\":{\"phase\":\"ready\",\"version\":\"99.0.0\",\"enabled\":true}}");
-    h_assert(!uw_has("chat-rule-download") && !uw_has("release-banner"),"Update interrupted a turn");
+    // Android launches with no explicit platform name. Exercise the same
+    // mobile default as the Java host as well as an explicit Android value.
+    cud_data("{\"platform\":\"\",\"busy\":true,\"app_update\":{\"phase\":\"ready\",\"version\":\"99.0.0\",\"enabled\":true}}");
+    h_assert(!uw_has("chat-rule-download") && uw_has("release-banner") && h_has(uw_text("release-banner-restart"),"interrupt"),"Android update unavailable during a turn or missing restart warning");
+    cu_command(cu_click("release-install-99.0.0"),"{\"kind\":\"release_install\",\"version\":\"99.0.0\"}");
+    h_assert(cj_int(cu_state,"busy"),"Requesting Android installation cancelled the turn");
     cud_data("{\"busy\":false}");
     h_assert(uw_has("release-banner") && uw_has("release-install-99.0.0"),"Missing phone update");
     let stale=c_json("{\"action\":\"event\",\"event\":{\"type\":\"click\",\"key\":\"release-install-98.0.0\",\"action\":\"release_install\"}}");
@@ -213,7 +217,11 @@ fn cu_release_test(){
     cud_data("{\"app_update\":{\"phase\":\"ready\",\"version\":\"99.0.0\",\"enabled\":true,\"later\":true}}");
     h_assert(!uw_has("release-banner") && !cj_get(cud_nav(),"app_update"),"Deferred download in chat or saved navigation");
     cu_click("chat-menu");
+    cud_data("{\"platform\":\"android\",\"account_busy\":true,\"continuation\":true,\"workers\":[[1,[\"Worker\",\"Task\",\"running\"]]],\"account_login\":{\"running\":true},\"draft\":\"Keep me\",\"attachments\":[{\"path\":\"/report.txt\",\"file_bytes\":32}]}");
+    h_assert(uw_has("release-settings-restart") && !h_has(uw_text("release-summary"),"Finish active"),"Android settings still require an idle chat");
     cu_command(cu_click("release-install-99.0.0"),"{\"kind\":\"release_install\",\"version\":\"99.0.0\"}");
+    h_assert(cj_int(cu_state,"continuation") && h_equal(cj_text(cu_state,"draft"),"Keep me") && h_equal(cj_text(j_at(cj_get(cu_state,"attachments"),0),"path"),"/report.txt"),"Android install request discarded pending work");
+    cud_data("{\"account_busy\":false,\"continuation\":false,\"workers\":[],\"account_login\":{},\"draft\":\"\",\"attachments\":[]}");
     cu_command(cu_click("release-check"),"{\"kind\":\"release_check\"}");
     cu_command(cu_click("release-auto"),"{\"kind\":\"release_toggle\"}");
     cud_data("{\"app_update\":{\"phase\":\"private\"}}");
@@ -225,6 +233,9 @@ fn cu_release_test(){
     cu_command(cu_click("release-install-99.0.0"),"{\"kind\":\"release_install\",\"version\":\"99.0.0\"}");
     cu_click("chat-menu");cu_click("settings-nav-model");
     h_assert(uw_has("release-install-99.0.0") && !uw_has("release-banner"),"Desktop settings lost the staged update");
+    cud_data("{\"busy\":true}");
+    h_assert(!uw_has("release-settings-restart") && h_has(uw_text("release-summary"),"Finish active") && !cj_int(cj_get(uw_node("release-install-99.0.0"),"props"),"enabled"),"Android install rules leaked into desktop settings");
+    cud_data("{\"busy\":false}");
     cud_data("{\"app_update\":{\"phase\":\"downloading\",\"size\":8,\"received\":6}}");
     h_assert(uw_has("settings-rule-download") && h_equal(uw_text("settings-download-percent"),"↓ 75%"),"Manual check missing progress in Settings header");
     cud_data("{\"app_update\":{\"phase\":\"error\"}}");
@@ -234,7 +245,7 @@ fn cu_release_test(){
     let restore=c_json("{\"platform\":\"android\",\"app_update\":null}");
     j_set(restore,"chat_tabs",j_bool(oldTabs));j_set(restore,"workspace_mode",j_int(oldWorkspace));
     cu_step("clear",restore,0);
-    cu_pass("Stock updates wait for verified idle state, support Later and settings, and isolate private APKs and chat history");
+    cu_pass("Verified Android updates preserve pending work, desktop waits for idle, and Later and private APK isolation still apply");
 }
 fn cu_idle_summary_test(){
     cud_clear("{\"platform\":\"android\",\"authenticated\":true,\"account_login\":{},\"busy\":false,\"continuation\":false,\"idle_summary_disabled\":false}");

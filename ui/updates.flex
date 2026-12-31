@@ -25,11 +25,13 @@ view cu_release_line(key,bg,active){
 }
 fn cu_choose(condition,yes,no){if condition{return yes;}return no;}
 fn cu_release_working(){return cu_release_is("checking") || cu_release_is("downloading") || cu_release_is("installing");}
-fn cu_release_idle(){
+fn cu_release_can_install(){
+    // The Android host uses the default mobile layout and can omit platform.
+    if !cu_desktop(){return 1;}
     return !cu_n("busy") && !cu_n("account_busy") && !cu_active() && !cu_n("continuation") && !cj_int(cj_get(cu_state,"account_login"),"running");
 }
 fn cu_release_ready(){return cu_release_is("ready") && ur_number(cj_text(cu_release(),"version"))>ur_number(collie_version());}
-fn cu_release_prompt(){return cu_release_ready() && !cj_int(cu_release(),"later") && cu_release_idle() && h_equal(cu_s("page"),"chat");}
+fn cu_release_prompt(){return cu_release_ready() && !cj_int(cu_release(),"later") && cu_release_can_install() && h_equal(cu_s("page"),"chat");}
 fn cu_release_message(ready){
     if h_len(cj_text(cu_release(),"detail")){return cj_text(cu_release(),"detail");}
     if cu_release_is("private"){return "GitHub updates use a different signing key. To keep your data, install an APK signed with this build’s key.";}
@@ -40,7 +42,7 @@ fn cu_release_message(ready){
     if cu_release_is("installed"){return "Update installed. Reopen Collie and restart Collie Web when convenient.";}
     if cu_release_is("error"){return "Couldn’t verify the update. Try again later.";}
     if cu_release_ready(){
-        if !cu_release_idle(){return "Update downloaded. Finish active tasks before installing.";}
+        if !cu_release_can_install(){return "Update downloaded. Finish active tasks before installing.";}
         return ready;
     }
     if !cj_int(cu_release(),"enabled"){return "Check now to download the latest stable release from GitHub.";}
@@ -62,6 +64,9 @@ view cu_release_card(key,banner){
                 button("release-auto",text:toggle,action:"release_toggle",enabled:!cu_release_working(),min_height:46,padding_x:12,size:14,color:"#c5e3ae",background:"#242d34",radius:10);
             }
         }
+        if cu_release_ready() && !cu_desktop(){
+            text(m_cat(key,"-restart"),text:"Installing closes Collie and may interrupt tasks.",size:13,color:"#b6c1c3");
+        }
         if cu_release_editable(){
             row(m_cat(key,"-actions"),gap:8){
                 if wide{text("release-wide-title",text:ready,weight:1,size:15,font:"medium",color:"#edf2ed");}
@@ -71,7 +76,7 @@ view cu_release_card(key,banner){
                     button("release-check",text:"Check now",description:"Check GitHub and download updates",action:"release_check",enabled:!cu_release_working(),min_height:46,weight:1,align:"center",size:14,color:"#c5e3ae");
                 }
                 if cu_release_ready(){
-                    button(m_cat("release-install-",version),text:cu_choose(cu_desktop(),"Install","Install…"),description:m_cat("Install Collie ",version),action:"release_install",enabled:cu_release_idle(),min_height:48,weight:!wide,padding_x:18,size:14,align:"center",color:"#10151a",background:"#c5e3ae",radius:12);
+                    button(m_cat("release-install-",version),text:cu_choose(cu_desktop(),"Install","Install…"),description:m_cat("Install Collie ",version),action:"release_install",enabled:cu_release_can_install(),min_height:48,weight:!wide,padding_x:18,size:14,align:"center",color:"#10151a",background:"#c5e3ae",radius:12);
                 }
             }
         }
@@ -85,7 +90,7 @@ fn cu_release_event(action,type,key){
     if !cu_release_ready() || (!settings && !cu_release_prompt()){return none;}
     let version=cj_text(cu_release(),"version");
     let install=h_equal(action,"release_install") && h_equal(key,m_cat("release-install-",version));
-    if (install && cu_release_idle()) || (h_equal(action,"release_later") && !settings){
+    if (install && cu_release_can_install()) || (h_equal(action,"release_later") && !settings){
         let command=cu_command(action);j_set(command,"version",j_string(version));return command;
     }
     return none;

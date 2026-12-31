@@ -10,8 +10,8 @@ top bar tracks the bytes received. A percentage appears beside the
 controls when there’s room. You can keep chatting during the download.
 
 After the download passes verification, a card in the main chat lets you
-choose **Install** or **Later**. Collie waits until the chat is idle to
-show the card. **Later** hides it for that download, even after a restart.
+choose **Install** or **Later**. On Linux the card waits until the chat
+is idle. **Later** hides it for that download, even after a restart.
 You can still install it from **App updates**.
 
 | App | Where to find App updates |
@@ -24,16 +24,21 @@ Use **Auto-download** to turn automatic checks and downloads off or on.
 can use mobile data. If a check fails, Collie retries in about an hour
 when automatic checks are on.
 
-Version 0.0.1 predates this feature. [Install 0.0.5](../CHANGELOG.md#005)
+Version 0.0.1 predates this feature. [Install 0.0.6](../CHANGELOG.md#006)
 manually once to start receiving future releases.
 
 ## Android
 
 Use the public ARM64 APK. When you tap **Install…**, Android may ask you
 to allow installs from Collie. Confirm **Update** in the Android installer
-to finish. Cancelling leaves the current app installed. Save or send
-pending attachments and finish active tasks first. Collie saves text
-drafts before asking Android to update.
+to finish. Starting in 0.0.6, you can install with a browser or mini-app
+open, even during a reply. Collie saves text drafts and keeps imported
+attachments with the chat. Installing closes Collie, including open tabs,
+and can interrupt active tasks. Cancelling leaves the current app installed.
+
+If an older public build asks you to finish tasks or remove attachments,
+download the [latest public APK](https://github.com/J45k4/collie/releases/latest)
+and choose **Update** in Android. Keep the existing app installed.
 
 The public APK must match the installed app’s package name and public
 signing certificate and have a higher Android version code. A privately
@@ -86,9 +91,9 @@ alone runs the tests. Pull requests and manual runs cannot publish.
    tests the artifact transfer, signs with a disposable key and simulates
    the GitHub release locally on the runner.
 3. Tag that commit with the exact version, optionally prefixed with `v`.
-   For example, after preparing 0.0.6, run
-   `git tag -a 0.0.6 <commit> -m "Collie 0.0.6"` and
-   `git push origin refs/tags/0.0.6`. **This publishes automatically.**
+   For example, after preparing 0.0.7, run
+   `git tag -a 0.0.7 <commit> -m "Collie 0.0.7"` and
+   `git push origin refs/tags/0.0.7`. **This publishes automatically.**
 
 The workflow requires a commit in `master` history and compares both
 version numbers against the latest signed public APK. It tests the

@@ -1,6 +1,6 @@
 # Collie
 
-See the [0.0.5 installation guide and release notes](CHANGELOG.md#005)
+See the [0.0.6 installation guide and release notes](CHANGELOG.md#006)
 for Android ARM64 and Linux x86-64.
 
 On Android, tap [**Collie Voice**](android/README.md#voice-input-and-clocks)
@@ -19,8 +19,11 @@ A paired web browser can steer replies started on the web.
 
 [App updates](docs/updates.md) checks GitHub for newer stable releases
 and downloads them in the background. Watch progress in the top bar,
-then choose **Install** or **Later**. If you have 0.0.1, install 0.0.5
-manually once to get this feature.
+then choose **Install** or **Later**. Starting in 0.0.6, Android lets you
+install while a task is running or a browser is open. Draft attachments
+stay with the chat. If an older public Android build asks you to finish
+tasks first, open the [release APK](https://github.com/J45k4/collie/releases/latest)
+and choose **Update**. Keep the existing app installed.
 
 A conversational agent harness written in Flexscript. Ordinary text streams to
 the user. The model has one native tool, `flexscript`, which accepts raw source

@@ -1,5 +1,41 @@
 # Collie releases
 
+## 0.0.6
+
+### Choose when to update on Android
+
+Starting with 0.0.6, you can tap **Install** while Collie is replying,
+a worker is running, or a browser or mini-app is open. Drafts and imported
+attachments stay with the chat. You can also update with a paused task or
+sign-in in progress.
+
+Android still asks you to confirm. Installing closes Collie and can
+interrupt tasks or close unsaved tabs. Choose **Later** to keep working.
+
+### Getting past the old warning
+
+If your current public version asks you to finish tasks or remove
+attachments, open the [Android APK](https://github.com/J45k4/collie/releases/download/0.0.6/collie-0.0.6-android-arm64.apk)
+directly and choose **Update**. **Keep the existing app installed.**
+The old version handles this upgrade. The new behavior applies to updates
+you start from 0.0.6 onwards.
+
+### Downloads
+
+- **Android ARM64** · `collie-0.0.6-android-arm64.apk` supports Android 8
+  or later. The package is `org.flexscript.collie`, version code 7.
+  Private builds need an APK signed with their original key.
+- **Linux x86-64** · Extract `collie-0.0.6-linux-x86_64.tar.gz` into a
+  directory you own and run `./collie` inside it. The Linux updater still
+  waits for idle. See the [Linux runtime requirements](https://github.com/J45k4/collie/blob/0.0.6/CHANGELOG.md#linux).
+
+To verify a download, save `SHA256SUMS` beside it and run
+`sha256sum --check --ignore-missing SHA256SUMS`.
+
+**Public Android signing certificate SHA-256**
+
+`ef00768ce25ec4c05d1098c92ef0fa9dc213441fe8c8589ac6056e8966be640c`
+
 ## 0.0.5
 
 ### Hide the Android browser and keep your place

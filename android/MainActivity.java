@@ -362,11 +362,8 @@ public class MainActivity extends Activity {
     void releaseStatus(JSONObject facts) { ui.update(CollieUi.object("app_update",facts)); }
     boolean prepareReleaseInstall() {
         if (destroyed || !hardwareResumed || selfUi.usingCustomUi()) return false;
-        if (accountBusy() || pendingExecution != null || openAiLogin.isRunning() ||
-                browser.busy() || miniApps.isRunning() || pendingAttachments.length() > 0) {
-            ui.notice("Finish active tasks and send or remove pending attachments before installing.");
-            return false;
-        }
+        // Imports persist their files and attachment list with the conversation.
+        // Flush the composer without cancelling work before Android's confirmation.
         try { saveDrafts(); return true; }
         catch (Exception failed) { ui.notice("Couldn’t save your draft. Installation paused."); return false; }
     }

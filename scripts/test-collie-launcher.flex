@@ -37,6 +37,35 @@ fn lt_access(id,key,grant){
     h_assert(h_has(ct_vm(lt_script(id)),"Permission denied"),"Denied app launched");
     j_set(policy,key,j_bool(1));lt_result(lt_launch(id,h_cat("allow-",key)),"");
 }
+fn lt_browsers(){
+    let original=ct_config;ct_config=c_json(j_dump(original));j_set(ct_config,"permissions",ct_grants(j_bool(1)));
+    let apps=j_need(ct_config,"launch_apps");
+    j_set(apps,"browser:2",j_string("Collie Browser 2"));j_set(apps,"browser:3",j_string("Collie Browser 3"));
+    j_set(ct_config,"parallel_browsers",j_bool(1));
+    if ct_desktop{
+        j_set(apps,"browser:2",j_string("Shared Work Firefox · Browser 2"));
+        j_set(apps,"browser:3",j_string("New Firefox guest · Browser 3"));
+        j_set(ct_config,"browser_sessions",c_json("{\"2\":{\"saved\":true,\"display\":\"work\",\"turn\":\"chat-turn\",\"owner\":0}}"));
+    }
+    let req=c_json("{\"messages\":[{\"role\":\"user\",\"content\":\"Use two browsers\"}]}");j_set(req,"config",ct_config);
+    let prompt=cj_text(ct_call(1,req),"instructions");
+    h_assert(h_has(prompt,"browser_start(1,") && h_has(prompt,"browser_start(2,") &&
+        !h_has(prompt,"BROWSING FROM CHAT.") && !h_has(prompt,"BROWSING ON ANDROID:"),"Competing single and parallel browser instructions");
+    j_set(apps,"browser:4",j_string("Invalid browser"));
+    h_assert(h_has(ct_vm(lt_script("browser:4")),"available app"),"Unsupported browser slot launched");
+    if ct_desktop{
+        lt_access("browser:2","internet","Shared Work Firefox · Browser 2. Collie can see this window and use the saved logins you shared");
+        lt_access("browser:3","internet","Guest Firefox · Browser 3");
+    }else{
+        lt_access("browser:2","internet","Collie Browser 2 on this phone");
+        lt_access("browser:3","workers","Collie Browser 3");
+        j_set(ct_config,"agent_id",j_int(2));j_set(ct_config,"voice_browser",j_int(3));
+        prompt=cj_text(ct_call(1,req),"instructions");
+        h_assert(h_has(prompt,"browser_open(3)") && !h_has(prompt,"browser_open(2)"),"Wrong voice worker assignment");
+        h_assert(h_has(ct_vm(lt_script("browser:2")),"available app"),"Voice worker opened a sibling browser");
+    }
+    ct_config=original;ct_pass("Numbered browser prompts, profile identification and per-browser launch permissions");
+}
 fn lt_review(){
     let policy=j_need(ct_config,"permissions");let key="self_ui";let id="custom";
     if ct_desktop{key="desktop_apps";id="linux:Blender";}
@@ -96,6 +125,7 @@ fn main(argc,argv){
         t=ct_begin(lt_script("browser"),"reuse");o=ct_observe(t);j_set(ct_config,"box_live",j_bool(0));
         lt_refuse(ct_transition("observation",t,"observation",o),"Permission denied");
         lt_access("browser","internet","Firefox");
+        lt_browsers();
         lt_access("linux:Blender","desktop_apps","Blender");
         ct_pass("Guest browser and Linux launches check their separate grants before and after the checkpoint");
     }else{
@@ -111,6 +141,7 @@ fn main(argc,argv){
         j_set(access,"workers",j_bool(1));
         lt_access("browser","internet","Collie Browser");
         lt_access("browser","workers","Collie Browser");
+        lt_browsers();
         j_set(ct_config,"local_browser",j_bool(0));
         ct_pass("Android Browser launches require availability and the Internet permission");
         j_set(apps,"custom",j_string("Custom PRIVATE_APP_LABEL"));j_set(ct_config,"launch_custom",c_json("{\"custom\":true}"));

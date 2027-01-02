@@ -5,16 +5,22 @@ import android.content.*;
 import android.content.pm.ServiceInfo;
 import android.os.*;
 
-/** A foreground notification bound to exactly one approved, in-memory chat turn. */
+/** One foreground service. Each notification controls only its original grant. */
 public final class CollieBrowserService extends Service {
     private static final String CHANNEL = "collie-browser";
     private static final String VIEW = "org.flexscript.collie.VIEW_BROWSER";
     private static final int ID = 5184;
-    private static BrowserGrant current;
-    private BrowserGrant running;
+    // All service and grant lifecycle calls run on Android's main looper.
+    private static final java.util.Map<String,BrowserGrant> grants=new java.util.LinkedHashMap<>();
+    private static CollieBrowserService service;
+    private BrowserGrant foreground;
+    private static int id(BrowserGrant g) { return ID+g.host.slot-1; }
+    // A notification failure can revoke a grant while updating its siblings.
+    private static BrowserGrant[] snapshot() { return grants.values().toArray(new BrowserGrant[0]); }
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (running != null && Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) running.pause(true);
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction()))
+                for (BrowserGrant grant:snapshot()) grant.pause(true);
         }
     };
 
@@ -28,35 +34,54 @@ public final class CollieBrowserService extends Service {
         Context context = grant.owner.host;
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Browser control",NotificationManager.IMPORTANCE_LOW));
-        if (current!=null || !enabled(context)) throw new IllegalStateException("Browser controls unavailable.");
-        current = grant;
+        if (!enabled(context)) throw new IllegalStateException("Browser controls unavailable.");
+        for (BrowserGrant other:grants.values())
+            if (other.host.slot==grant.host.slot) throw new IllegalStateException("Browser is already in use.");
+        grants.put(grant.token,grant);
         context.startForegroundService(new Intent(context,CollieBrowserService.class)
             .setAction("start").putExtra("grant",grant.token));
     }
 
     static void stop(BrowserGrant grant) {
-        if (current!=grant) return;
-        current = null;
+        if (grants.remove(grant.token)!=grant) return;
         Context c = grant.owner.host;
-        c.stopService(new Intent(c,CollieBrowserService.class));
+        if (service!=null && service.foreground==grant) {
+            service.foreground=null;
+            if (grants.isEmpty()) service.stopForeground(STOP_FOREGROUND_REMOVE);
+            else {
+                try { service.promote(grants.values().iterator().next()); }
+                catch (RuntimeException unavailable) {
+                    // Android may withdraw foreground service eligibility
+                    // while the first of several sessions is closing.
+                    service.stopForeground(STOP_FOREGROUND_REMOVE);
+                    for (BrowserGrant other:snapshot()) other.host.failed(other,"Browser controls closed.");
+                }
+            }
+        }
+        c.getSystemService(NotificationManager.class).cancel(id(grant));
+        if (grants.isEmpty()) c.stopService(new Intent(c,CollieBrowserService.class));
+        else for (BrowserGrant other:snapshot()) refresh(other);
     }
 
     static boolean view(Intent intent) {
         if (intent==null || !VIEW.equals(intent.getAction())) return false;
-        if (current!=null && current.token.equals(intent.getStringExtra("grant"))) current.host.showPreview();
+        BrowserGrant target=grants.get(intent.getStringExtra("grant"));
+        if (target!=null) target.host.showPreview();
         return true;
     }
 
     static void refresh(BrowserGrant grant) {
-        if (current==grant && grant.ready)
-            grant.owner.host.getSystemService(NotificationManager.class).notify(ID, notification(grant));
+        if (grants.get(grant.token)!=grant || !grant.ready) return;
+        try { grant.owner.host.getSystemService(NotificationManager.class).notify(id(grant), notification(grant)); }
+        catch (RuntimeException unavailable) { grant.host.failed(grant,"Android could not update browser controls."); }
     }
 
     private static PendingIntent action(BrowserGrant grant,String action) {
         Context c = grant.owner.host;
         int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         int code = grant.token.hashCode();
-        Intent intent = new Intent().setAction(action).putExtra("grant",grant.token);
+        Intent intent = new Intent().setAction(action).putExtra("grant",grant.token)
+            .setData(android.net.Uri.parse("collie-browser:session/"+grant.token));
         if (VIEW.equals(action)) {
             intent.setClass(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             return PendingIntent.getActivity(c,code,intent,flags);
@@ -66,11 +91,14 @@ public final class CollieBrowserService extends Service {
 
     private static Notification notification(BrowserGrant grant) {
         boolean paused = grant.paused;
+        String title=paused ? "Collie Browser paused" : "Collie is browsing";
+        if (grants.size()>1 || grant.host.slot!=1)
+            title="Collie · Browser "+grant.host.slot+(paused ? " paused" : " live");
         PendingIntent open = action(grant,VIEW);
         Notification.Builder builder = new Notification.Builder(grant.owner.host,CHANNEL)
             .setSmallIcon(R.drawable.collie_browser).setOngoing(true).setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_SERVICE)
-            .setContentTitle(paused ? "Collie Browser paused" : "Collie is browsing")
+            .setContentTitle(title)
             .setContentText(paused ? "Unlock and resume when ready" : "View the page or take over")
             .setContentIntent(open).setDeleteIntent(action(grant,"stop"))
             .addAction(new Notification.Action.Builder(null,"View",open).build())
@@ -82,25 +110,32 @@ public final class CollieBrowserService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
+        service=this;
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT>=33) registerReceiver(screen,filter,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(screen,filter);
     }
 
+    private void promote(BrowserGrant grant) {
+        Notification n=notification(grant);
+        if (Build.VERSION.SDK_INT>=34) startForeground(id(grant),n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        else startForeground(id(grant),n);
+        foreground=grant;
+    }
+
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
-        BrowserGrant grant = current;
-        if (grant==null) { stopSelf(startId); return START_NOT_STICKY; }
-        if (intent==null || !grant.token.equals(intent.getStringExtra("grant"))) return START_NOT_STICKY;
+        if (grants.isEmpty()) { stopSelf(startId); return START_NOT_STICKY; }
+        BrowserGrant grant=intent==null ? null : grants.get(intent.getStringExtra("grant"));
+        if (grant==null) return START_NOT_STICKY;
         String action = intent.getAction();
         if ("start".equals(action)) {
             try {
-                Notification n = notification(grant);
-                if (Build.VERSION.SDK_INT>=34) startForeground(ID,n,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-                else startForeground(ID,n);
-                running = grant;
+                if (foreground==null) promote(grant);
+                else getSystemService(NotificationManager.class).notify(id(grant),notification(grant));
+                for (BrowserGrant other:snapshot()) if (other!=grant) refresh(other);
                 grant.host.ready(grant);
             } catch (RuntimeException error) { grant.host.failed(grant,"Android could not start browser controls."); }
-        } else if (running==grant) {
+        } else if (grant.ready) {
             if ("pause".equals(action)) grant.pause(true);
             if ("resume".equals(action)) grant.pause(false);
             if ("stop".equals(action)) grant.host.stop(grant,false);
@@ -112,7 +147,8 @@ public final class CollieBrowserService extends Service {
 
     @Override public void onDestroy() {
         unregisterReceiver(screen);
-        if (running!=null && current==running) running.host.failed(running,"Browser controls closed.");
+        if (service==this) service=null;
+        for (BrowserGrant grant:snapshot()) grant.host.failed(grant,"Browser controls closed.");
         stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }

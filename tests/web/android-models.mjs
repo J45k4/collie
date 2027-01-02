@@ -24,11 +24,11 @@ const name = "link-" + randomUUID();
 const dir = "files/test/" + name;
 runAs("mkdir", "-p", "files/test");
 const host = await makeHost();
-let bridge, port, mapped = false, chunks = 0, drops = 0, cancels = 0;
+let bridge, port, mapped = false, chunks = 0, drops = 0, cancels = 0, calls = 0;
 const requests = [];
 try {
   const local = { account: "first" }, next = { account: "second" }, go = { account: "opencode_go" };
-  await host.start(fixture({
+  const config = fixture({
     [name]: [{ ...local, websocket: true, events: [created, complete("from desktop")] }],
     summary: [{ ...local, websocket: true, events: [created, complete("summary via desktop")] }],
     chunks: [{ ...local, events: [message("chunked")] }],
@@ -36,7 +36,11 @@ try {
     rotate: [{ ...local, events: [limit] }, { ...next, events: [message("other login")] }],
     go: [{ ...next, events: [limit] }, { ...go, events: glm("desktop GLM") }],
     drop: [{ ...go, events: glm("lost") }]
-  }));
+  });
+  config.phone.voice = {status: 201, sdp: ["v=0", "m=audio 9 UDP/TLS/RTP/SAVPF 111", "a=sendrecv",
+    "a=ice-ufrag:test", "a=ice-pwd:answer", "a=fingerprint:sha-256 12:34",
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "a=sctp-port:5000", ""].join("\r\n")};
+  await host.start(config);
   const key = join(host.env.HOME, "key.pem"), cert = join(host.env.HOME, "cert.pem");
   execFileSync("openssl", ["req", "-x509", "-nodes", "-newkey", "rsa:2048", "-keyout", key,
     "-out", cert, "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1"],
@@ -63,6 +67,13 @@ try {
         drops++;
         res.destroy();
         return;
+      }
+      if (result.includes("m=audio")) {
+        // The proxy can retire a pooled connection while the caller speaks.
+        // Finish the answer intact, then close without a Connection header.
+        calls++;
+        const socket = req.socket;
+        res.once("finish", () => socket.end());
       }
       res.writeHead(response.status, { "Content-Type": response.headers.get("content-type") || "application/json" });
       res.end(result);
@@ -91,7 +102,7 @@ try {
   const result = report.desktop_accounts;
   assert(result?.ok && report.ok, result?.failure || "Android link test failed");
   assert.equal(result.local_requests, 2);
-  assert(chunks >= 8 && drops === 1 && cancels >= 1);
+  assert(chunks >= 8 && drops === 1 && cancels >= 1 && calls === 1);
   assert.equal(requests.filter(x => x === "pair 200").length, 1);
   assert(requests.includes("status 401"));
   console.log("Native Android ↔ shared desktop over HTTPS passed", { chunks, drops, cancels, local: result.local_requests });

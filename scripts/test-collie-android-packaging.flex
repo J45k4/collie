@@ -52,6 +52,10 @@ fn pt_check(apk,debug){
         h_has(manifest,"android.permission.FOREGROUND_SERVICE_SPECIAL_USE") &&
         h_has(manifest,"android.permission.POST_NOTIFICATIONS") &&
         pt_has(names,"Lorg/flexscript/collie/CollieBrowserService;"),"Browser must have private, task-scoped foreground controls");
+    h_assert(pt_has(names,"Lorg/flexscript/collie/BrowserSessions;") &&
+        pt_has(names,"Lorg/chromium/support_lib_boundary/ProfileBoundaryInterface;") &&
+        pt_has(names,"Lorg/flexscript/collie/VoiceCall;") && pt_has(names,"Lorg/flexscript/collie/LivePeer;"),
+        "Missing browser session, WebView profile or call support");
     let picker=pt_section(manifest,"activity",".ShareAppActivity");
     h_assert(h_equal(pt_attr(picker,"exported"),"false") && !h_has(picker,"E: intent-filter"),"Android app sharing must be launched privately");
     h_assert(pt_has(names,"Lorg/flexscript/collie/ShareAppActivity;") &&

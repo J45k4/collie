@@ -9,24 +9,53 @@ import android.os.Message;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.*;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import java.net.URI;
 import java.util.Locale;
 
 /** One tab in Collie's app-private WebView profile. No bridge or external intents. */
 final class BrowserPage {
     final WebView web;
+    final CookieManager cookies;
+    final WebStorage storage;
     final MutableContextWrapper context;
     private final LocalBrowser host;
     private final boolean emulatorTest;
     private boolean closed;
     String status = "";
 
+    static boolean profilesAvailable() {
+        try { return WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE); }
+        catch (RuntimeException | LinkageError unavailable) { return false; }
+    }
+
     BrowserPage(LocalBrowser host, Context base) {
         this.host = host;
         emulatorTest = (base.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
             && "ranchu".equals(android.os.Build.HARDWARE);
         context = new MutableContextWrapper(base);
+        if (host.slot>1 && !profilesAvailable()) throw new IllegalStateException("Separate profiles unavailable.");
         web = new WebView(context);
+        // The default profile belongs to existing Collie installations. Set
+        // the additional profile before using any other WebView API. An
+        // unsupported or failed switch must never borrow the default jar.
+        try {
+            if (host.slot==1) {
+                cookies=CookieManager.getInstance();
+                storage=WebStorage.getInstance();
+            } else {
+                String name="CollieBrowser"+host.slot;
+                WebViewCompat.setProfile(web,name);
+                androidx.webkit.Profile profile=WebViewCompat.getProfile(web);
+                if (!name.equals(profile.getName())) throw new IllegalStateException("Incorrect browser profile.");
+                cookies=profile.getCookieManager();
+                storage=profile.getWebStorage();
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            web.destroy();
+            throw new IllegalStateException("Cannot isolate browser storage.",failure);
+        }
         WebSettings settings = web.getSettings();
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
@@ -39,7 +68,7 @@ final class BrowserPage {
         settings.setJavaScriptEnabled(true);
         settings.setBuiltInZoomControls(true);
         settings.setDisplayZoomControls(false);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        cookies.setAcceptThirdPartyCookies(web, false);
         web.setDownloadListener((url, agent, disposition, type, size) -> message("Downloads are disabled"));
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
@@ -83,7 +112,7 @@ final class BrowserPage {
             @Override public void onPageFinished(WebView v,String url) {
                 if (closed) return;
                 if (status.equals("Loading")) message("");
-                CookieManager.getInstance().flush();
+                cookies.flush();
             }
             @Override public void doUpdateVisitedHistory(WebView v,String url,boolean reload) {
                 if (!closed) host.pageChanged(BrowserPage.this);
@@ -156,7 +185,7 @@ final class BrowserPage {
         detach();
         if (!crashed) {
             web.stopLoading();
-            CookieManager.getInstance().flush();
+            cookies.flush();
         }
         web.destroy();
     }

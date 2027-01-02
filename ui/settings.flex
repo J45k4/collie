@@ -1,6 +1,8 @@
 import "account-link.flex";
 // Desktop settings use ordinary page navigation, not a modal menu.
 import "pages.flex";
+// Reuse a single template for the plain labels across settings panels.
+view cu_setting_text(key,body,points,ink){text(key,text:body,size:points,color:ink);}
 fn cu_settings_section(){let section=cu_s("settings_section");if h_equal(section,"access") || h_equal(section,"account"){return section;}return "model";}
 fn cu_settings_rail(){return cu_main_width()>=900;}
 fn cu_settings_content_width(){let width=cu_main_width()-40;if cu_settings_rail(){width=width-184;}return width;}
@@ -28,9 +30,9 @@ view cu_account_login(){
         if h_equal(cj_text(login,"status"),"checking"){
             text("settings-signin-title",text:cu_check_title(login),size:17,font:"medium",color:"#edf2ed");
         }else{text("settings-signin-title",text:"Sign in with ChatGPT",size:17,font:"medium",color:"#edf2ed");}
-        text("settings-signin-message",text:cj_text(login,"message"),size:14,color:"#a4b2b5");
+        use cu_setting_text("settings-signin-message",cj_text(login,"message"),14,"#a4b2b5");
         if h_len(cj_text(login,"code")){
-            text("settings-signin-code-label",text:"Enter this one-time code on the sign-in page:",size:13,color:"#a4b2b5");
+            use cu_setting_text("settings-signin-code-label","Enter this one-time code on the sign-in page:",13,"#a4b2b5");
             text("settings-signin-code",text:cj_text(login,"code"),selectable:1,font:"mono",size:25,color:"#c5e3ae");
             button("settings-signin-copy-code",text:"Copy code",action:"copy_account_code",min_height:38,padding_x:12,size:13,color:"#10151a",background:"#c5e3ae",radius:9);
         }
@@ -63,20 +65,20 @@ view cu_saved_account(entry){
     column(key,padding:16,gap:10,background:"#191f25",radius:12,border_width:1,border_color:cu_saved_account_border(entry)){
         row(cu_key(key,"-heading"),gap:12){
             text(cu_key(key,"-name"),text:cu_saved_account_name(entry),size:16,font:"medium",color:"#edf2ed",weight:1,selectable:1);
-            if active{text(cu_key(key,"-selected"),text:"Selected",size:13,color:cu_selected_color(blocked));}
+            if active{use cu_setting_text(cu_key(key,"-selected"),"Selected",13,cu_selected_color(blocked));}
             else{if !blocked{button(cu_key("settings-account-use-",cj_text(entry,"id")),text:"Use account",description:cu_key("Use ",cu_saved_account_name(entry)),action:"select_account",enabled:!cu_n("busy") && !cu_n("account_busy") && !cu_account_login_running() && cj_int(entry,"available"),min_height:36,padding_x:12,size:13,color:"#edf2ed",background:"#28382d",radius:8);}}
         }
         if h_len(cj_text(entry,"email")){text(cu_key(key,"-email"),text:cj_text(entry,"email"),selectable:1,size:14,color:"#a4b2b5");}
-        if h_len(cj_text(entry,"plan")){text(cu_key(key,"-plan"),text:m_cat("Plan · ",cj_text(entry,"plan")),size:13,color:"#a4b2b5");}
+        if h_len(cj_text(entry,"plan")){use cu_setting_text(cu_key(key,"-plan"),m_cat("Plan · ",cj_text(entry,"plan")),13,"#a4b2b5");}
         if blocked{
             text(cu_key(key,"-expired"),text:cu_saved_login_title(entry),size:15,font:"medium",color:"#ffce92");
-            text(cu_key(key,"-reason"),text:cu_login_reason(entry),size:14,color:"#c4cecf");
+            use cu_setting_text(cu_key(key,"-reason"),cu_login_reason(entry),14,"#c4cecf");
             if !cu_account_login_running(){
                 button(cu_key(key,"-signin"),text:"Sign in again",action:"start_account_login",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:44,padding_x:12,size:15,align:"center",color:"#10151a",background:"#c5e3ae",radius:10);
                 if active{button(cu_key(key,"-device"),text:"Use device code instead",action:"start_account_login",action_id:1,enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:44,size:14,color:"#c5e3ae",align:"center");}
             }
         }else{if cu_login_expired(entry) && (!active || !cj_int(cj_get(cu_state,"account_login"),"can_refresh")){
-            text(cu_key(key,"-renew"),text:"Collie will try to renew this login automatically on your next message.",size:14,color:"#a4b2b5");
+            use cu_setting_text(cu_key(key,"-renew"),"Collie will try to renew this login automatically on your next message.",14,"#a4b2b5");
         }}
         if active && !blocked && !cu_account_login_running(){
             if !cu_desktop() && cu_n("authenticated") && cj_int(entry,"available"){
@@ -89,7 +91,7 @@ view cu_saved_account(entry){
         if !cu_desktop() && !cu_account_login_running(){
             button(cu_key("settings-account-remove-",cj_text(entry,"id")),text:"Remove account",description:cu_key("Remove ",cu_saved_account_name(entry)),action:"remove_account",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:36,padding_x:12,size:13,color:"#f1aaa6",background:"#242d34",radius:8);
         }
-        if !cj_int(entry,"available"){text(cu_key(key,"-missing"),text:"Login unavailable. Sign in again or import a new login file.",size:13,color:"#f1aaa6");}
+        if !cj_int(entry,"available"){use cu_setting_text(cu_key(key,"-missing"),"Login unavailable. Sign in again or import a new login file.",13,"#f1aaa6");}
     }
 }
 fn cu_accounts_detail_text(){
@@ -111,8 +113,8 @@ view cu_go_account(){
     let ready=!cu_n("busy") && !cu_n("account_busy") && !cu_account_login_running();
     column("settings-go",padding:16,gap:9,background:"#191f25",radius:12){
         text("settings-go-title",text:"OpenCode Go",size:17,font:"medium",color:"#edf2ed");
-        text("settings-go-status",text:cu_go_status(),size:14,color:cu_go_color());
-        text("settings-go-detail",text:"Use Go when all ChatGPT accounts reach their limits or none are saved. Collie returns to ChatGPT when quota resets.",size:14,color:"#a4b2b5");
+        use cu_setting_text("settings-go-status",cu_go_status(),14,cu_go_color());
+        use cu_setting_text("settings-go-detail","Use Go when all ChatGPT accounts reach their limits or none are saved. Collie returns to ChatGPT when quota resets.",14,"#a4b2b5");
         row("settings-go-actions",gap:8){
             button("settings-go-key",text:cu_go_button(),action:"opencode_key",enabled:ready,weight:1,min_height:44,size:14,color:"#c5e3ae",background:"#242d34",radius:9,align:"center");
             if cu_n("opencode_enabled"){
@@ -129,10 +131,10 @@ view cu_accounts_content(){
             text("settings-local-title",text:"On this phone",size:18,font:"medium",color:"#edf2ed");
         }
         if cu_desktop(){text("settings-account-title",text:"OpenAI accounts",size:24,font:"medium",color:"#edf2ed");}
-        if cu_desktop(){text("settings-account-scope",text:"The selected account is used for messages, image generation and workers. Adding a login keeps your current selection.",size:14,color:"#a4b2b5");}
-        else{text("settings-account-scope",text:"Collie tries your selected ChatGPT account first. At a usage limit, it tries the next available login.",size:14,color:"#a4b2b5");}
+        if cu_desktop(){use cu_setting_text("settings-account-scope","The selected account is used for messages, image generation and workers. Adding a login keeps your current selection.",14,"#a4b2b5");}
+        else{use cu_setting_text("settings-account-scope","Collie tries your selected ChatGPT account first. At a usage limit, it tries the next available login.",14,"#a4b2b5");}
         if cu_account_login_running(){use cu_account_login();}
-        else{if h_len(cu_account_login_message()){text("settings-account-login-result",text:cu_account_login_message(),size:14,color:cu_account_login_color());}}
+        else{if h_len(cu_account_login_message()){use cu_setting_text("settings-account-login-result",cu_account_login_message(),14,cu_account_login_color());}}
         if j_count(cu_a("accounts")){
             each entry in cu_items(cu_a("accounts")){use cu_saved_account(entry);}
         }else{if !cu_n("opencode_active"){
@@ -141,15 +143,15 @@ view cu_accounts_content(){
             if cu_phone_login(){
                 if h_len(cj_text(cj_get(cu_state,"account"),"name")){text("settings-account-name",text:cj_text(cj_get(cu_state,"account"),"name"),selectable:1,size:18,font:"medium",color:"#edf2ed");}
                 if h_len(cj_text(cj_get(cu_state,"account"),"email")){text("settings-account-email",text:cj_text(cj_get(cu_state,"account"),"email"),selectable:1,size:14,color:"#edf2ed");}
-                if h_len(cj_text(cj_get(cu_state,"account"),"plan")){text("settings-account-plan",text:m_cat("Plan · ",cj_text(cj_get(cu_state,"account"),"plan")),size:13,color:"#a4b2b5");}
+                if h_len(cj_text(cj_get(cu_state,"account"),"plan")){use cu_setting_text("settings-account-plan",m_cat("Plan · ",cj_text(cj_get(cu_state,"account"),"plan")),13,"#a4b2b5");}
                 if !h_len(cj_text(cj_get(cu_state,"account"),"email")) && !h_len(cj_text(cj_get(cu_state,"account"),"name")) && h_len(cj_text(cj_get(cu_state,"account"),"account_id")){text("settings-account-id",text:m_cat("Account · ",cj_text(cj_get(cu_state,"account"),"account_id")),selectable:1,size:13,color:"#a4b2b5");}
             }
             if cu_phone_needs_login(){
                 text("settings-account-status",text:cu_saved_login_title(cj_get(cu_state,"account")),size:15,font:"medium",color:"#ffce92");
-                text("settings-account-reason",text:cu_login_reason(cj_get(cu_state,"account")),size:14,color:"#c4cecf");
+                use cu_setting_text("settings-account-reason",cu_login_reason(cj_get(cu_state,"account")),14,"#c4cecf");
             }else{
-                if cu_phone_login(){text("settings-account-status",text:"Connected with your Codex login",size:14,color:"#c5e3ae");}
-                else{text("settings-account-status",text:"Connect ChatGPT to send messages and generate images.",size:14,color:"#a4b2b5");}
+                if cu_phone_login(){use cu_setting_text("settings-account-status","Connected with your Codex login",14,"#c5e3ae");}
+                else{use cu_setting_text("settings-account-status","Connect ChatGPT to send messages and generate images.",14,"#a4b2b5");}
             }
         }
         }}
@@ -158,9 +160,9 @@ view cu_accounts_content(){
             button("settings-account-device",text:"Sign in with device code",action:"start_account_login",action_id:1,enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:40,padding_x:12,size:14,color:"#c5e3ae",background:"#191f25",radius:9);
             button("settings-account-import",text:"Import an existing login file…",action:"import_auth",enabled:!cu_n("busy") && !cu_n("account_busy"),min_height:36,padding_x:12,size:12,color:"#a4b2b5");
         }
-        text("settings-account-detail",text:cu_accounts_detail_text(),size:13,color:"#a4b2b5");
+        use cu_setting_text("settings-account-detail",cu_accounts_detail_text(),13,"#a4b2b5");
         if !cu_desktop(){use cu_go_account();}
-        if cu_n("account_busy"){text("settings-account-busy",text:"Stop active replies and workers before adding or switching accounts.",size:13,color:"#c5e3ae");}
+        if cu_n("account_busy"){use cu_setting_text("settings-account-busy","Stop active replies and workers before adding or switching accounts.",13,"#c5e3ae");}
     }
 }
 view mobile_accounts_screen(){
@@ -182,27 +184,26 @@ view desktop_settings_content(){
             text("settings-model-title",text:"Model & context",size:24,font:"medium",color:"#edf2ed");
             column("settings-model-card",padding:18,gap:12,background:"#191f25",radius:12){
                 text("settings-model-label",text:"Response model",size:14,font:"medium",color:"#edf2ed");
-                text("settings-model-current",text:collie_model_label(),size:16,color:"#c5e3ae");
+                use cu_setting_text("settings-model-current",collie_model_label(),16,"#c5e3ae");
             }
             use script_timing_settings();
             if cu_release(){use cu_release_card("release-settings",0);}
             column("settings-context-card",padding:18,gap:12,background:"#191f25",radius:12){
                 text("settings-context-title",text:"Conversation context",size:14,font:"medium",color:"#edf2ed");
-                text("settings-context-usage",text:cu_context(),size:14,color:"#a4b2b5");
+                use cu_setting_text("settings-context-usage",cu_context(),14,"#a4b2b5");
                 use cu_idle_summary_setting();
-                text("settings-context-detail",text:"Summarize earlier messages to make room for new replies. Saved history and workspace files are kept.",size:13,color:"#a4b2b5");
+                use cu_setting_text("settings-context-detail","Summarize earlier messages to make room for new replies. Saved history and workspace files are kept.",13,"#a4b2b5");
                 button("settings-context-compact",text:"Compact this conversation",action:"compact",enabled:!cu_n("busy") && !cu_n("continuation"),min_height:42,padding_x:12,size:14,color:"#edf2ed",background:"#242d34",radius:9);
                 if cu_single_chat(){button("settings-history",text:"Chat history",description:"Search saved chats · Ctrl+K",action:"conversations",enabled:!cu_n("busy"),min_height:42,padding_x:12,size:14,color:"#c5e3ae");}
             }
         }
         if h_equal(cu_settings_section(),"access"){
             text("settings-access-title",text:"Permissions",size:24,font:"medium",color:"#edf2ed");
-            text("settings-access-detail",text:"Permissions for this conversation and its workers. Choose Ask, Allow or Deny for each capability.",size:14,color:"#a4b2b5");
-            text("settings-access-summary",text:cu_summary(),size:13,color:"#c5e3ae");
-            use permission_profile();
-            use permission_reviewer();
+            use cu_setting_text("settings-access-detail","Permissions for this conversation and its workers. Choose Ask, Allow or Deny for each capability.",14,"#a4b2b5");
+            use cu_setting_text("settings-access-summary",cu_summary(),13,"#c5e3ae");
+            use permission_settings();
             each entry in cu_rows(){use permission_row(entry);}
-            text("settings-access-note",text:"Changes are saved automatically for this conversation. Denying access blocks future calls; it does not erase information already in the chat.",size:12,color:"#a4b2b5");
+            use cu_setting_text("settings-access-note","Changes are saved automatically for this conversation. Denying access blocks future calls; it does not erase information already in the chat.",12,"#a4b2b5");
         }
         if h_equal(cu_settings_section(),"account"){
             use cu_accounts_content();

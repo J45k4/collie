@@ -90,16 +90,19 @@ fn sv_mini_command(command){
 }
 fn sv_command(command){let kind=cj_text(command,"kind");
     if h_equal(kind,"app_ready"){return sl_app_ready(command);}
-    if h_equal(kind,"box_sound"){return box_sound();}
+    if h_equal(kind,"box_sound"){if bx_matches(command){return box_sound();}return 0;}
     if h_equal(kind,"box_start"){
         if hub_from_web{return box_start(0,0,0,0);}
+        if bx_count() && bx_matches(command) && !cj_int(command,"phone"){
+            return bx_start(cj_int(command,"slot"),0,0,cj_int(command,"profile"),0);
+        }
         return box_start(cj_int(command,"phone")==1,cj_int(command,"device")==1,cj_int(command,"profile"),0);
     }
     if h_equal(kind,"box_remove"){return box_profile_remove(cj_int(command,"profile"));}
-    if h_equal(kind,"box_take") || h_equal(kind,"box_release") || h_equal(kind,"box_input"){return box_control(command,kind);}
+    if h_equal(kind,"box_select") || h_equal(kind,"box_close") || h_equal(kind,"box_take") || h_equal(kind,"box_release") || h_equal(kind,"box_input"){return box_control(command,kind);}
     if h_equal(kind,"box_stop"){
-        if hub_from_web && (box_phone || box_profile){return 0;}
-        if box_proc{box_stop();}return box_status(0,"");
+        if hub_from_web && bx_private(){return 0;}
+        if bx_proc(bx_current()){box_stop();}return box_status("");
     }
     if h_equal(kind,"idle_summary_setting"){
         let value=cj_get(command,"disabled");

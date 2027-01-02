@@ -9,14 +9,55 @@ fn cu_box_visible(state){
         h_equal(cj_text(state,"page"),"chat") && !cj_int(state,"thread_id") && !h_len(cj_text(state,"pending_session_id"));
 }
 fn cu_box_reset(){
+    cu_int("box_slot",0);cu_int("box_generation",0);j_set(cu_state,"box_slots",j_array());
     cu_int("phone_device",0);cu_int("box_profile",0);cu_int("box_forget",0);
     cu_int("box_running",0);cu_int("box_manual",0);cu_int("box_sound_ready",0);cu_int("box_sound",0);cu_int("box_starting",0);cu_set("box_error","");return 0;
 }
 fn cu_box_selection(){if cu_n("box_selected")==2{return 2;}return 1;}
 fn cu_box_label(id){if id==2{return "Work";}return "Personal";}
 fn cu_box_ready(){return !cu_n("box_running") && !cu_n("box_starting") && !cu_n("busy") && !cu_n("continuation");}
+fn cu_box_multi(){return j_count(cu_a("box_slots"))>1;}
+fn cu_box_free(){
+    if cu_box_phone() || !cu_n("box_running") || cu_n("busy") || cu_n("continuation") || cu_n("box_starting"){return 0;}
+    let slots=cu_a("box_slots");let n=1;
+    if !j_count(slots){return 0;}
+    while n<=3{
+        let i=0;while i<j_count(slots) && cj_int(j_at(slots,i),"slot")!=n{i=i+1;}
+        if i==j_count(slots){return n;}n=n+1;
+    }
+    return 0;
+}
+fn cu_box_used(profile){
+    let slots=cu_a("box_slots");let i=0;
+    while i<j_count(slots){if cj_int(j_at(slots,i),"profile")==profile{return 1;}i=i+1;}return 0;
+}
+fn cu_box_switch(key){
+    let slots=cu_a("box_slots");let i=0;
+    while i<j_count(slots){
+        let item=j_at(slots,i);let n=cj_int(item,"slot");i=i+1;
+        if h_equal(key,cu_k("box-tab-",n)) && cu_n("box_slot")!=n{
+            let command=cu_command("box_select");j_set(command,"slot",j_int(n));j_set(command,"generation",j_need(item,"generation"));
+            return command;
+        }
+    }
+    return cu_command("none");
+}
+fn cu_box_add(key){
+    let n=cu_box_free();let profile=0;
+    if !n{return cu_command("none");}
+    while profile<=2{
+        if h_equal(key,cu_k("box-add-",profile)) && (!profile || !cu_box_used(profile)){
+            let command=cu_command("box_start");j_set(command,"slot",j_int(n));j_set(command,"profile",j_int(profile));
+            cu_int("box_starting",1);cu_set("box_error","");return command;
+        }
+        profile=profile+1;
+    }
+    return cu_command("none");
+}
 fn cu_box_event(action,type,key){
     if !cu_box_visible(cu_state) || !h_equal(type,"click"){return cu_command("none");}
+    if h_equal(action,"box_switch") && cu_box_multi(){return cu_box_switch(key);}
+    if h_equal(action,"box_add"){return cu_box_add(key);}
     let profile=cu_box_selection();
     if !cu_box_phone() && cu_box_ready(){
         if h_equal(action,"box_select") && (h_equal(key,"box-personal") || h_equal(key,"box-work")){
@@ -50,6 +91,7 @@ fn cu_box_event(action,type,key){
         }
     }
     if h_equal(action,"box_stop") && h_equal(key,"box-stop"){
+        if cu_box_multi(){return cu_command("box_close");}
         cu_box_reset();return cu_command("box_stop");
     }
     if h_equal(action,"box_sound") && h_equal(key,"box-sound") && cu_n("box_running") && cu_n("box_sound_ready"){return cu_command(action);}
@@ -69,7 +111,9 @@ fn cu_box_event(action,type,key){
     return cu_command("none");
 }
 fn cu_box_phone(){return h_equal(cu_s("mini_open"),"android");}
+fn cu_box_stop_label(){if cu_box_multi(){return "Stop tab";}return "Stop";}
 fn cu_box_stop_hint(){
+    if cu_box_multi(){return cu_k("Stop only browser ",cu_n("box_slot"));}
     if cu_box_phone(){return "Disconnect from Android";}
     if cu_n("box_profile"){return "Stop the desktop and keep this Firefox profile";}
     return "Stop and delete the guest desktop";
@@ -95,7 +139,7 @@ view cu_box_icon(name){
     }
 }
 fn cu_box_sound_label(){if cu_n("box_sound"){return "Mute";}return "Sound";}
-fn cu_box_take_label(){if cu_n("busy") && mini_panel_width()>440{return "Stop and take control";}return "Take control";}
+fn cu_box_take_label(){if !cu_box_multi() && cu_n("busy") && mini_panel_width()>440{return "Stop and take control";}return "Take control";}
 fn cu_box_owner(){
     if mini_panel_width()<430{
         if cu_n("box_manual"){return "Manual";}
@@ -122,12 +166,54 @@ view cu_phone_navigation(){
         }
     }
 }
+fn cu_box_tab_name(row){
+    let n=cj_int(row,"slot");let profile=cj_int(row,"profile");
+    if profile{return m_cat(m_cat(m_int(n)," · "),cu_box_label(profile));}
+    return m_cat("Browser ",m_int(n));
+}
+fn cu_box_tab_description(row){
+    let label=cu_box_tab_name(row);
+    if cj_int(row,"manual"){return m_cat(label,", you have control");}
+    return m_cat(label,", shared with Collie");
+}
+fn cu_box_guide(){
+    let manual=cu_n("box_manual");
+    if cu_box_phone(){
+        if cu_n("phone_device"){
+            if manual{return "Click, drag, scroll or type. Chat control is paused.";}
+            return "Your whole screen is shared. Ask Collie to open an app or take control to use it yourself.";
+        }
+        if manual{return "Click a control or type into a focused field. New screenshots and actions from chat are paused.";}
+        return "Ask Collie to use this app in chat. You can stop sharing on either device.";
+    }
+    if cu_n("box_profile"){
+        if manual{return "Click inside Firefox to sign in. Collie can’t see or control this screen until you hand it over.";}
+        return "Ask Collie to use this profile in chat. Take control before entering a password or verification code.";
+    }
+    if manual{return "Click inside the desktop to type or scroll. Choose Give to Collie when you’re done.";}
+    return "Ask Collie to do something in chat, or take control to use your mouse and keyboard.";
+}
+fn cu_box_reminder(){
+    if cu_n("box_profile"){
+        if cu_n("box_manual"){return "Giving control lets Collie use signed-in sites. Close sensitive pages first. Screenshots can be sent to the model and saved in chat.";}
+        return "Stopping ends access. Firefox keeps this profile’s history and saved sign-ins.";
+    }
+    return "Closing this panel stops all browsers and clears guest data. Screenshots shared in chat remain.";
+}
 view cu_box_screen(){
     column("box-content",padding:16,gap:14){
         if cu_n("box_running"){
             if cu_box_phone(){
                 image("media-surface",source:"resource:collie/stream/android",description:cu_phone_description(),height:cu_phone_height(),width:-1,background:"#10171b");
             }else{
+                if cu_box_multi(){
+                    row("box-tabs",gap:4,padding:4,radius:14,background:"#101b22"){
+                        each tab in cu_items(cu_a("box_slots")){
+                            let slot=cj_int(tab,"slot");
+                            use cu_box_choice(cu_k("box-tab-",slot),cu_box_tab_name(tab),"box_switch",cu_box_tab_description(tab),slot==cu_n("box_slot"));
+                        }
+                    }
+                }
                 image("media-surface",source:"resource:collie/stream/container",description:"Live Linux container desktop",height:cu_media_height(),width:-1,background:"#080f13");
             }
             row("box-status",gap:8){
@@ -146,41 +232,24 @@ view cu_box_screen(){
                     }
                 }
             }
-            if cu_box_phone(){
-                if cu_n("phone_device"){
-                    if cu_n("box_manual"){
-                        use cu_phone_navigation();
-                        text("box-guide",text:"Click, drag, scroll or type. Chat control is paused.",line_height:4,size:14,color:"#c5d3d5");
-                    }else{
-                        text("box-guide",text:"Your whole screen is shared. Ask Collie to open an app or take control to use it yourself.",line_height:4,size:15,color:"#c5d3d5");
-                    }
-                }else{
-                    if cu_n("box_manual"){
-                        text("box-guide",text:"Click a control or type into a focused field. New screenshots and actions from chat are paused.",line_height:4,size:15,color:"#c5d3d5");
-                    }else{
-                        text("box-guide",text:"Ask Collie to use this app in chat. You can stop sharing on either device.",line_height:4,size:15,color:"#c5d3d5");
-                    }
+            if cu_box_phone() && cu_n("phone_device") && cu_n("box_manual"){use cu_phone_navigation();}
+            if cu_n("box_profile"){
+                text("box-identity",text:m_cat(cu_box_label(cu_n("box_profile"))," · Sign-ins saved on this computer"),size:15,font:"medium",color:"#c5e3ae");
+            }
+            text("box-guide",text:cu_box_guide(),line_height:4,size:15,color:"#dbe4e6");
+            if !cu_box_phone(){
+                if !cu_n("box_profile") && !cu_n("box_manual") && !cu_n("busy") && !h_len(cu_s("draft")) && !cu_box_multi(){
+                    button("box-example",text:"Draft a YouTube request",action:"box_example",align:"center",min_height:46,padding_x:12,radius:12,background:"#23362e",size:15,color:"#c5e3ae");
                 }
-            }else{
-                if cu_n("box_profile"){
-                    text("box-identity",text:m_cat(cu_box_label(cu_n("box_profile"))," · Sign-ins saved on this computer"),size:15,font:"medium",color:"#c5e3ae");
-                    if cu_n("box_manual"){
-                        text("box-guide",text:"Click inside Firefox to sign in. Collie can’t see or control this screen until you hand it over.",line_height:4,size:16,color:"#dbe4e6");
-                        text("box-reminder",text:"Giving control lets Collie use signed-in sites. Close sensitive pages first. Screenshots can be sent to the model and saved in chat.",line_height:4,size:14,color:"#b6c8ce");
-                    }else{
-                        text("box-guide",text:"Ask Collie to use this profile in chat. Take control before entering a password or verification code.",line_height:4,size:16,color:"#dbe4e6");
-                        text("box-reminder",text:"Stopping ends access. Firefox keeps this profile’s history and saved sign-ins.",line_height:4,size:14,color:"#b6c8ce");
+                text("box-reminder",text:cu_box_reminder(),line_height:4,size:14,color:"#b6c8ce");
+                if cu_box_free(){
+                    text("box-new-title",text:"Open another browser",font:"medium",size:14,color:"#dbe4e6");
+                    row("box-add",gap:6){
+                        use cu_box_choice("box-add-0","Guest","box_add","Open another browser · Guest",-1);
+                        if !cu_box_used(1){use cu_box_choice("box-add-1","Personal","box_add","Open another browser · Personal",-1);}
+                        if !cu_box_used(2){use cu_box_choice("box-add-2","Work","box_add","Open another browser · Work",-1);}
                     }
-                }else{
-                    if cu_n("box_manual"){
-                        text("box-guide",text:"Click inside the desktop to type or scroll. Choose Give to Collie when you’re done.",line_height:4,size:16,color:"#dbe4e6");
-                    }else{
-                        text("box-guide",text:"Ask Collie to do something in chat, or take control to use your mouse and keyboard.",line_height:4,size:16,color:"#dbe4e6");
-                    }
-                    if !cu_n("box_manual") && !cu_n("busy") && !h_len(cu_s("draft")){
-                        button("box-example",text:"Draft a YouTube request",action:"box_example",align:"center",min_height:46,padding_x:12,radius:12,background:"#23362e",size:15,color:"#c5e3ae");
-                    }
-                    text("box-reminder",text:"Closing this panel deletes the guest desktop. Screenshots shared in chat remain.",size:13,color:"#a5b6bd");
+                    text("box-privacy",text:"Guest opens with Collie in control. Saved profiles open privately until you share them.",line_height:4,size:13,color:"#a5b6bd");
                 }
             }
         }else{
@@ -211,11 +280,10 @@ view cu_phone_intro(){
         }
     }
 }
-fn cu_box_tab_fill(on){if on{return "#32493c";}return "#101b22";}
+fn cu_box_tab_fill(on){if on<0{return "#25353c";}if on{return "#32493c";}return "#101b22";}
 fn cu_box_tab_text(on){if on{return "#c5eeb6";}return "#b6c8ce";}
-view cu_box_tab(key,id){
-    let on=cu_box_selection()==id;
-    button(key,text:cu_box_label(id),action:"box_select",description:m_cat(cu_box_label(id)," Firefox profile"),align:"center",weight:1,min_height:42,radius:11,font:"medium",size:15,background:cu_box_tab_fill(on),color:cu_box_tab_text(on));
+view cu_box_choice(key,label,action,hint,on){
+    button(key,text:label,action:action,description:hint,align:"center",weight:1,min_height:42,radius:12,font:"medium",size:14,background:cu_box_tab_fill(on),color:cu_box_tab_text(on));
 }
 view cu_box_profiles(){
     let id=cu_box_selection();let name=cu_box_label(id);
@@ -229,8 +297,8 @@ view cu_box_profiles(){
                 text("box-busy",text:"Finish or stop the current reply first.",size:15,color:"#e5d6a1");
             }else{
                 row("box-profiles",gap:6,background:"#101b22",padding:4,radius:14){
-                    use cu_box_tab("box-personal",1);
-                    use cu_box_tab("box-work",2);
+                    use cu_box_choice("box-personal",cu_box_label(1),"box_select",m_cat(cu_box_label(1)," Firefox profile"),id==1);
+                    use cu_box_choice("box-work",cu_box_label(2),"box_select",m_cat(cu_box_label(2)," Firefox profile"),id==2);
                 }
                 if cu_n("box_forget")==id{
                     text("box-confirm",text:m_cat(m_cat("Clear ",name)," on this computer? This removes its cookies, history and site data. Chat screenshots stay."),line_height:4,size:15,color:"#ffcfbf");

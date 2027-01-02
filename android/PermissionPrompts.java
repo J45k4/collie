@@ -40,6 +40,7 @@ final class PermissionPrompts {
         }
     }
     void changed() { show(); }
+    boolean pending() { return !queue.isEmpty(); }
     private void show() {
         while (!queue.isEmpty()) {
             Pending pending=queue.get(0);

@@ -276,9 +276,22 @@ fn cu_browser_title(file){
     if !h_len(title){return "Browser result";}
     return cu_clip(title,100);
 }
-fn cu_live_browser(file){return h_len(cu_s("browser_tab")) && h_equal(cj_text(file,"browser_id"),cu_s("browser_tab"));}
-fn cu_browser_action(file){if cu_live_browser(file){return "Open Collie’s browser";}return "View saved browser screenshot";}
-fn cu_browser_label(file){if cu_live_browser(file){return "Collie’s browser";}return "Collie’s browser · Saved view";}
+fn cu_live_browser(file){
+    let id=cj_text(file,"browser_id");
+    return h_len(id) && (h_equal(id,cu_s("browser_tab")) || cj_int(cj_get(cu_state,"browser_tabs"),id));
+}
+fn cu_browser_name(file){
+    let slot=cj_int(file,"browser_slot");
+    if slot>1 && slot<=3{return h_cat("Collie’s browser ",h_int(slot));}
+    return "Collie’s browser";
+}
+fn cu_browser_action(file){if cu_live_browser(file){return h_cat("Open ",cu_browser_name(file));}return "View saved browser screenshot";}
+fn cu_browser_label(file){if cu_live_browser(file){return cu_browser_name(file);}return h_cat(cu_browser_name(file)," · Saved view");}
+fn cu_browser_files(card){
+    let single=cj_get(card,"browser_result");if !single{return cu_array(card,"browser_results");}
+    let files=j_array();j_push(files,single);return files;
+}
+fn cu_browser_key(key,index){if !index{return cu_key(key,"-browser");}return cu_key(key,cu_k("-browser-",index));}
 view cu_browser_result(key,file){
     row(key,padding_x:12,padding_y:10,gap:11,radius:20,background:"#1c282e",action:"preview",action_id:cu_preview(file),description:cu_browser_action(file)){
         image(cu_key(key,"-thumb"),source:cu_key("preview:",cj_text(file,"image_id")),width:54,height:42,background:"#10171b",radius:8);
@@ -321,9 +334,9 @@ view cu_card(key,card){
                         row(cu_key(key,"-reply-row")){
                             column(cu_key(key,"-gutter"),width:cu_reply_gutter());
                             column(cu_key(key,"-reply"),gap:4,weight:1){
-                                if !cu_desktop(){if cj_get(card,"browser_result"){
-                                    use cu_browser_result(cu_key(key,"-browser"),cj_get(card,"browser_result"));
-                                    column(cu_key(key,"-browser-gap"),height:2);
+                                if !cu_desktop(){each index in cu_indices(cu_browser_files(card),0,3){
+                                    use cu_browser_result(cu_browser_key(key,index),j_at(cu_browser_files(card),index));
+                                    column(cu_key(key,cu_k("-browser-gap-",index)),height:2);
                                 }}
                                 use cm_text(cu_key(key,"-body"),body,cu_body_size(),"#f3f5f6");
                             }

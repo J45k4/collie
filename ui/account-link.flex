@@ -7,7 +7,7 @@ fn cu_phone_count(){
 view cu_link_phone(){
     column("link-phone",padding:16,gap:9,background:"#191f25",radius:12){
         text("link-phone-title",text:"Use these accounts on Android",size:17,font:"medium",color:"#edf2ed");
-        text("link-phone-detail",text:"Linked phones can use your desktop subscriptions for model requests. Each phone keeps its own chats, tools and permissions.",size:14,color:"#a4b2b5");
+        text("link-phone-detail",text:"Linked phones can use your subscriptions for chat and GPT-Live calls. Each phone keeps its own chats, tools and permissions.",size:14,color:"#a4b2b5");
         if cu_n("phone_devices")>0{text("link-phone-count",text:cu_phone_count(),size:14,color:"#c5e3ae");}
         if h_len(cu_s("phone_code")){
             text("link-phone-how",text:"On Android, open Accounts → Link desktop. Enter this address and one-time code within 10 minutes.",size:14,color:"#edf2ed");
@@ -16,7 +16,7 @@ view cu_link_phone(){
         }
         if h_len(cu_s("phone_note")){text("link-phone-note",text:cu_s("phone_note"),size:14,color:"#c4cecf");}
         if cu_n("phone_confirm"){
-            text("link-phone-confirm",text:"Disconnect every linked phone and cancel pending codes? Paired browsers stay connected.",size:14,color:"#edf2ed");
+            text("link-phone-confirm",text:"Disconnect every linked phone and cancel pending codes? Paired browsers and calls already in progress stay connected.",size:14,color:"#edf2ed");
             row("link-phone-confirm-actions",gap:10){
                 button("link-phone-cancel",text:"Cancel",action:"phone_keep",min_height:40,padding_x:12,size:14,color:"#edf2ed",background:"#242d34",radius:9);
                 button("link-phone-ok",text:"Revoke all phones",action:"phone_revoke",min_height:40,padding_x:12,size:14,color:"#f1aaa6");
@@ -86,7 +86,7 @@ view cu_link_desktop(){
             button("link-forget",text:"Disconnect desktop",action:"desktop_forget",enabled:ready,min_height:42,size:14,color:"#f1aaa6",align:"center");
         }else{
             if h_equal(cj_text(link,"state"),"broken"){text("link-desktop-broken",text:cu_link_status(),size:14,color:"#ffce92");}
-            text("link-desktop-scope",text:"Use your computer’s subscriptions when connected. Keep a phone login for when your computer is offline.",size:14,color:"#a4b2b5");
+            text("link-desktop-scope",text:"Use your computer’s subscriptions for chat and GPT-Live calls. Keep a phone login for when your computer is offline.",size:14,color:"#a4b2b5");
             button("link-desktop-pair",text:"Link desktop",action:"desktop_pair",enabled:ready,min_height:44,size:14,align:"center",color:"#10151a",background:"#c5e3ae",radius:9);
         }
     }

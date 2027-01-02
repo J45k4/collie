@@ -94,7 +94,7 @@ fn mini_from_chat(request,out){
     if cu_n("box_starting") || cu_n("box_forget") || cu_n("media_forget"){return none;}
     let same=h_equal(cu_s("mini_open"),id);
     if !same && (cu_n("box_running") || cu_n("media_video") || cu_n("media_audio")){return none;}
-    if browser && cu_n("box_manual"){return none;}
+    if browser && cu_n("box_manual") && (!cj_int(request,"browser_slot") || cj_int(request,"browser_slot")==cu_n("box_slot")){return none;}
     if !cu_desktop() && h_equal(id,"clock") && cu_n("clock_ready"){
         if mini_open(){mini_close();}
         j_set(out,"launch_ok",j_bool(1));return cu_command("new_alarm_draft");

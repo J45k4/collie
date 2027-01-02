@@ -14,62 +14,95 @@ import java.util.concurrent.*;
 /** The app-private profile is human-only until this native per-turn confirmation succeeds. */
 final class LocalBrowser {
     static final int NOTIFICATIONS = 187;
+    final BrowserSessions sessions;
+    final int slot;
     final MainActivity activity;
     final BrowserPanel panel;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private volatile BrowserGrant grant;
-    private PlatformTask asking;
+    volatile BrowserGrant grant;
+    private volatile PlatformTask asking;
     private CompletableFuture<Void> answer;
     private AlertDialog prompt;
+    private boolean callApproval;
     private boolean reserved, addedSecure, waitingForPermission, approved;
     BrowserDisplay display;
     BrowserPage page;
     private volatile boolean manual;
-    private String resultId;
+    String resultId;
     private File resultRoot;
 
-    LocalBrowser(MainActivity activity, LinearLayout shell, FrameLayout stage) {
-        this.activity=activity;
-        panel=new BrowserPanel(this,shell,stage);
+    LocalBrowser(BrowserSessions sessions,int slot) {
+        this.sessions=sessions;
+        this.slot=slot;
+        activity=sessions.activity;
+        panel=sessions.panel;
     }
 
     boolean manual() { return manual; }
+    boolean asking() { return asking!=null; }
+    boolean requestedBy(PlatformTask task) { return asking==task; }
+    boolean canShow() { return page!=null && (grant==null || grant.active()); }
     boolean busy() { return asking!=null || grant!=null || manual; }
-    boolean visible() { return panel.visible(); }
+    boolean visible() { return sessions.focused(this) && panel.visible(); }
 
     private boolean reserve() {
-        if (reserved || !HardwareAccessibility.enterExclusive()) return false;
+        if (reserved || !sessions.reserve()) return false;
         reserved=true;
         return true;
     }
 
     private void release() {
-        if (reserved) HardwareAccessibility.leaveExclusive();
+        if (reserved) sessions.release();
         reserved=false;
     }
 
     private boolean mayApprove(PlatformTask task) {
-        return !task.cancelled && !task.closed && activity.phoneTurn(task.root)==task.phone &&
-            !task.phone.requested() && !activity.selfUi.usingCustomUi() && activity.hardwareResumed &&
+        boolean caller=task.id==0 ? activity.phoneTurn(task.root)==task.phone && !task.phone.requested()
+            : task.voiceBrowser() && task.voiceSlot==slot && activity.onLiveCall() &&
+                activity.voiceWorkers()!=null && activity.voiceWorkers().runningTask(task.id)==task;
+        return caller && !task.cancelled && !task.closed && activity.ownsPermissionRequest(task.root) &&
+            !activity.selfUi.usingCustomUi() && activity.hardwareResumed &&
             !activity.miniApps.isRunning() && !manual && !activity.isFinishing();
     }
 
     // Called off the main thread by the stock app_open bridge only.
     void request(PlatformTask task) throws Exception {
-        if (task.browserGrant!=null && task.browserGrant.active()) return;
-        if (task.browserAttempted || task.phone.requested()) throw new IOException("Browser access unavailable for this turn.");
-        task.browserAttempted=true;
+        if (sessions.shared(task,slot)) return;
+        if (task.triedBrowser(slot) || task.browserDeclined || (task.phone!=null && task.phone.requested()))
+            throw new IOException("Browser access unavailable for this turn.");
+        task.browserAttempts|=1<<(slot-1);
         CompletableFuture<Void> result=new CompletableFuture<>();
         main.post(() -> {
-            if (result.isDone() || busy() || !mayApprove(task) || !reserve()) {
+            if (slot>1 && !BrowserPage.profilesAvailable()) {
+                result.completeExceptionally(new IOException("This WebView cannot isolate additional browser profiles. Update Android System WebView."));
+                return;
+            }
+            if (result.isDone() || busy() || sessions.asking() || !mayApprove(task) || !reserve()) {
                 result.completeExceptionally(new IOException("Bring the main chat forward and end any other control session."));
                 return;
             }
             asking=task;
             answer=result;
+            String heading=slot==1 ? "Let Collie use your browser?" : "Let Collie use Browser "+slot+"?";
+            if (activity.onLiveCall()) {
+                if (!CollieBrowserService.enabled(activity)) {
+                    refuse("Enable browser notifications before browsing during a call.");
+                    return;
+                }
+                String description="This turn can use the saved logins in Browser "+slot+
+                    " for up to 5 minutes. Screenshots go to the model. The final view can be saved in chat. Pause or stop from the notification.";
+                if (task.voiceJob!=null) {
+                    String text=task.voiceJob.browserRequest();
+                    description="Call request · "+(text.length()>144 ? text.substring(0,144)+"…" : text)+"\n\n"+description;
+                }
+                callApproval=true;
+                panel.requestDuringCall(heading,description,this::deny,() -> approve(task));
+                return;
+            }
             prompt=new AlertDialog.Builder(activity)
-                .setTitle("Let Collie use your browser?")
-                .setMessage("For this chat turn, Collie can browse with your saved logins, even while you use other apps.\n\n"
+                .setTitle(heading)
+                .setMessage("For this chat turn, Collie can browse with "+(slot==1 ? "your" : "Browser "+slot+"’s separate")
+                    +" saved logins, even while you use other apps.\n\n"
                     +"Page screenshots go to the model. The final view can be saved in chat. Your other apps stay private.\n\n"
                     +"Use the notification to pause, take over or stop. Access ends after 5 minutes at most.")
                 .setNegativeButton("Don’t allow",(d,b) -> deny())
@@ -93,8 +126,10 @@ final class LocalBrowser {
     }
 
     private void approve(PlatformTask task) {
-        if (asking!=task || !mayApprove(task) || answer.isDone()) { deny(); return; }
+        if (asking!=task || !mayApprove(task) || answer.isDone() || approved ||
+                (callApproval && (!activity.onLiveCall() || !activity.hasWindowFocus()))) { deny(); return; }
         approved=true;
+        if (callApproval) panel.clearApproval();
         if (Build.VERSION.SDK_INT>=33 && activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
             waitingForPermission=true;
@@ -136,9 +171,8 @@ final class LocalBrowser {
     void ready(BrowserGrant target) {
         if (target!=grant || asking==null || answer.isDone() || target.owner.cancelled ||
                 !target.unlocked() || !CollieBrowserService.enabled(activity)) { failed(target,"Browser access cancelled."); return; }
-        asking.browserGrant=target;
         target.ready=true;
-        panel.preview(target);
+        sessions.started(this);
         CompletableFuture<Void> result=answer;
         resetRequest();
         result.complete(null);
@@ -156,6 +190,8 @@ final class LocalBrowser {
     }
 
     private void resetRequest() {
+        if (callApproval) panel.clearApproval();
+        callApproval=false;
         if (prompt!=null) prompt.dismiss();
         prompt=null;
         asking=null;
@@ -165,9 +201,11 @@ final class LocalBrowser {
     }
 
     private void deny() { refuse("The user did not grant browser access. Do not retry or use another display."); }
+    void callEnded() { if (callApproval) deny(); }
     private void refuse(String message) {
         if (answer==null) return;
         CompletableFuture<Void> result=answer;
+        asking.browserDeclined=true;
         resetRequest();
         // A declined request never took ownership of the previous result.
         if (grant==null && page!=null) release();
@@ -186,7 +224,8 @@ final class LocalBrowser {
         if (grant!=target) return;
         display.cancelGesture();
         if (target.paused) page.web.onPause(); else page.web.onResume();
-        panel.status(target);
+        if (sessions.focused(this)) panel.status(target);
+        else panel.tabsChanged();
         CollieBrowserService.refresh(target);
     }
 
@@ -196,24 +235,29 @@ final class LocalBrowser {
 
     void stop(BrowserGrant target,boolean takeOver) {
         if (target==null || target!=grant) return;
+        if (takeOver) sessions.show(this);
         cleanup(takeOver,false);
-        activity.cancelBrowserTurn(target.owner);
+        sessions.stopped(target.owner);
     }
 
     void stop(boolean takeOver) { stop(grant,takeOver); }
 
     void finish(PlatformTask task, boolean completed) {
-        BrowserGrant target=task.browserGrant;
+        BrowserGrant target=grant;
+        if (target==null || target.owner!=task) {
+            if (asking==task) activity.runOnUiThread(() -> { if (asking==task) deny(); });
+            return;
+        }
         // The worker must lose access before the page becomes interactive.
         // A successful turn keeps its tab regardless of preview placement.
-        boolean keep=completed && target!=null && target.active();
-        if (target!=null) target.revoke();
+        boolean keep=completed && target.active();
+        target.revoke();
         activity.runOnUiThread(() -> {
             if (task==asking) deny();
-            else if (target!=null && target==grant) {
+            else if (target==grant) {
                 boolean retain=keep && !task.cancelled && !task.closed && activity.ownsPermissionRequest(task.root);
-                if (retain && task.browserCardId!=null) {
-                    resultId=task.browserCardId;
+                if (retain && task.browserCardIds[slot-1]!=null) {
+                    resultId=task.browserCardIds[slot-1];
                     resultRoot=task.root;
                 }
                 cleanup(retain,false);
@@ -236,6 +280,7 @@ final class LocalBrowser {
         }
         try {
             if (page==null) page=new BrowserPage(this,activity);
+            sessions.show(this);
             handoff(false);
         } catch (RuntimeException error) {
             cleanup(false,false);
@@ -253,7 +298,7 @@ final class LocalBrowser {
             activity.showNotice("End the other control session first.");
             return;
         }
-        try { handoff(false); }
+        try { sessions.show(this); handoff(false); }
         catch (RuntimeException error) {
             cleanup(false,false);
             activity.showNotice("This tab closed. Tap the card again to see the saved view.");
@@ -266,14 +311,14 @@ final class LocalBrowser {
         // begin() may already hold a new reservation. Only dispose of the
         // unmounted page here, leaving that reservation and prompt intact.
         if (resultId!=null) clearResult();
-        activity.appWindows().browserShortcutTitle("");
+        if (sessions.focused(this)) activity.appWindows().browserShortcutTitle("");
         page.destroy(false);page=null;
     }
 
     private void clearResult() {
         resultId=null;
         resultRoot=null;
-        activity.browserTab("");
+        sessions.publishTabs();
     }
 
     private void handoff(boolean fromChat) {
@@ -287,6 +332,7 @@ final class LocalBrowser {
 
     void showPreview() {
         if (grant==null || !grant.active()) return;
+        sessions.show(this);
         panel.preview(grant);
         panel.expand();
     }
@@ -301,6 +347,15 @@ final class LocalBrowser {
         if (!panel.shortcut() || visible() || page==null) return;
         if (grant==null) openManual();
         else if (grant.active()) panel.preview(grant);
+    }
+
+    void deselect() {
+        if (manual) {
+            page.web.onPause();
+            page.detach();
+            releasePanel();
+        }
+        panel.unbind();
     }
 
     // Leave the actual tab in memory. Never put its address or contents in
@@ -334,7 +389,7 @@ final class LocalBrowser {
         BrowserGrant target=grant;
         cleanup(false,true);
         if (answer!=null) refuse("Browser renderer stopped.");
-        if (target!=null && target.ready) activity.cancelBrowserTurn(target.owner);
+        if (target!=null && target.ready) sessions.stopped(target.owner);
         activity.showNotice("Browser renderer stopped. Reopen Browser to continue.");
     }
 
@@ -356,20 +411,27 @@ final class LocalBrowser {
             target.revoke();
             CollieBrowserService.stop(target);
         }
-        panel.unwatch();
+        if (sessions.focused(this)) panel.unwatch();
         if (display!=null) { display.close(); display=null; }
         if (retain && page!=null && !crashed) {
+            if (resultId!=null) sessions.leavePreview(this);
             // Replace an inline preview with the reply card. Keep an expanded
             // or floating window in place and switch it to human control.
-            if (panel.shortcut() || (resultId!=null && (panel.inline() || !panel.visible()))) keepTab();
+            if (!sessions.focused(this)) {
+                page.web.onPause();
+                page.detach();
+                releasePanel();
+            } else if (panel.shortcut() || (resultId!=null && (panel.inline() || !panel.visible()))) keepTab();
             else handoff(true);
-            if (resultId!=null) activity.browserTab(resultId);
+            if (resultId!=null) sessions.publishTabs();
+            sessions.changed(this);
             return;
         }
         if (resultId!=null) clearResult();
-        panel.clear();
+        if (sessions.focused(this)) panel.clear();
         if (page!=null) { page.destroy(crashed); page=null; }
         releasePanel();
+        sessions.changed(this);
     }
 
     private void releasePanel() {

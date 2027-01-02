@@ -248,6 +248,12 @@ stay on the host. The server stores hashes for up to 16 phone grants in the
 private data directory. Android keeps its grant in encrypted storage excluded
 from backups. Removing a phone link leaves local phone accounts in place.
 
+A linked phone can also use the host's ChatGPT subscription to start a
+GPT-Live call. The desktop forwards the audio connection offer and up to
+eight recent chat messages to OpenAI. Audio and live captions travel
+directly between the phone and OpenAI. Revoking the grant prevents new
+requests. End an established call on the phone to close its media connection.
+
 The native client checks availability before sending the prompt. It uploads
 larger requests in ordered parts, then reads batches of model events. Tickets
 belong to one grant. Cancellation, revocation and an abandoned request stop

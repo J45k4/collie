@@ -2,6 +2,7 @@
 // truncate the backing file while the receiver is reading a frame.
 // The guest mapping adds a stereo PCM ring after both frames. Frame number
 // and acknowledgment occupy 0..15, result at 16, audio cursor/status at 24/32.
+// In the native viewer mapping only, 16 identifies the active display generation.
 // Offset 40 revokes queued inputs up to that sequence number during takeover.
 // Offset 48 marks the first guest frame ready for a chat-started Firefox.
 // Android result 2 declines a stale input. Sequence numbers are positive

@@ -97,8 +97,12 @@ error the result is 0 and `db_error()` explains why. Check the report's
 `status` and the final screen before reporting success.
 
 Use `delegate_start(role, target, goal, success, limit)` and
-`delegate_wait(id)` for independent tasks. Only one visual worker can use
-a display. Wait for it or cancel it before calling any direct controls.
+`delegate_wait(id)` for independent tasks. Use `browser_open(n)` and
+`browser_start(n, goal, success, limit)` with a browser number from 1 to 3
+for [parallel browsing](../docs/delegation.md#parallel-browsers).
+Open the requested browsers first. Start one worker per approved browser,
+then collect each with `delegate_wait(id)`. Direct controls require a
+single display and no active visual worker.
 See [goals, targets and examples](../docs/delegation.md).
 
 ## Open apps from chat

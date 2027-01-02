@@ -5,6 +5,10 @@ import "specialists.flex";
 fn dg_effect(s,kind,scope){
     let cmd=j_object();j_set(cmd,"kind",j_string(kind));
     j_set(cmd,"turn",j_string(cj_text(scope,"turn")));j_set(cmd,"target",j_string(cj_text(scope,"target")));
+    if cj_int(scope,"browser_slot"){
+        j_set(cmd,"browser_slot",j_need(scope,"browser_slot"));j_set(cmd,"display",j_need(scope,"display"));
+        j_set(cmd,"owner",j_need(scope,"owner"));
+    }
     j_set(cmd,"decision",j_int(cj_int(s,"steps")));
     let out=j_object();j_set(out,"state",s);j_set(out,"command",cmd);j_set(out,"cards",j_array());
     j_set(s,"expect",j_string(kind));return out;
@@ -15,6 +19,7 @@ fn dg_end(s,id,scope,status,message,frame){
     if !worker || !h_equal(ag_text(worker,2),"running"){return out;}
     let report=j_object();j_set(report,"worker",j_int(id));j_set(report,"status",j_string(status));
     j_set(report,"role",j_string(cj_text(scope,"role")));j_set(report,"target",j_string(cj_text(scope,"target")));
+    if cj_int(scope,"browser_slot"){j_set(report,"browser_slot",j_need(scope,"browser_slot"));}
     j_set(report,"decisions",j_int(cj_int(s,"steps")));j_set(report,"report",j_string(ag_clip(message,4096)));
     let result=j_dump(report);let state="failed";let error=ag_clip(message,1024);
     if h_equal(status,"done"){state="done";error="";}

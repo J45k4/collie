@@ -8,9 +8,10 @@ fn cd_box_surface(source){
     return h_equal(source,"resource:collie/stream/container") || h_equal(source,"resource:collie/stream/android");
 }
 fn cd_box_input(op,a,b,text){
+    if !cd_box_painted || !cd_box_generation || load64(cd_box_shared+16)!=cd_box_generation{return 1;}
     let c=j_object();j_set(c,"kind",j_string("box_input"));j_set(c,"chat_session",j_string(cd_box_session));
     j_set(c,"op",j_int(op));j_set(c,"a",j_int(a));j_set(c,"b",j_int(b));j_set(c,"text",j_string(text));
-    cd_send(c);return 1;
+    cd_send(cd_box_tag(c));return 1;
 }
 fn cd_box_flush_move(){
     if cd_box_motion && cd_box_manual && gui_ticks()>=cd_box_next_motion{
@@ -58,7 +59,7 @@ fn cd_box_keyboard(){
     return 0;
 }
 fn cd_box_event(event){
-    if !cd_box_manual || !cd_box_armed || ud_focus_scope{return 0;}
+    if !cd_box_manual || !cd_box_armed || !cd_box_painted || ud_focus_scope{return 0;}
     let node=ud_find("media-surface");if !node && cd_box_chat{node=ud_find(cm_key(cd_box_chat,"media-surface"));}
     if !node || !ud_enabled(node) || !cd_box_surface(ud_s(node,"source")){return 0;}
     let kind=gui_event_kind(event);

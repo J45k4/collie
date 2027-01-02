@@ -213,6 +213,118 @@ fn dt_handoff(frame){
     j_set(ct_config,"delegation_target",j_string("desktop"));
     ct_pass("completion evidence outlives the execution timer only with a current screen grant");
 }
+fn dt_parallel(){
+    let previous=ct_config;ct_config=c_json(j_dump(previous));dt_agent(0);
+    j_set(ct_config,"permissions",ct_grants(j_bool(1)));
+    j_set(ct_config,"desktop",j_bool(ct_desktop));j_set(ct_config,"local_browser",j_bool(!ct_desktop));
+    j_set(ct_config,"browser_control",j_bool(1));j_set(ct_config,"parallel_browsers",j_bool(1));
+    j_set(ct_config,"delegation_turn",j_string("many-tabs"));
+    let sessions=j_object();j_set(ct_config,"browser_sessions",sessions);
+    let i=1;
+    while i<=3{
+        let screen=j_object();j_set(screen,"turn",j_string("many-tabs"));j_set(screen,"saved",j_bool(i==2));
+        j_set(screen,"display",j_string(h_cat("display-",h_int(i))));j_set(sessions,h_int(i),screen);i=i+1;
+    }
+    let source="fn main(){if browser_open(4) || browser_start(0,\"x\",\"y\",1) || delegate_start(\"visual\",\"browser\",\"guess tab\",\"no\",1) || delegate_start(\"visual\",\"desktop\",\"guess tab\",\"no\",1){return 1;}let i=1;while i<=3{if !browser_start(i,\"check page\",\"report title\",5){return i+1;}i=i+1;}return browser_start(1,\"race\",\"fail\",1);}";
+    ct_continued(ct_execute(source,"three-browsers",0));
+    let plan=dt_schedule(j_array());let jobs=j_need(plan,"start");h_assert(j_count(jobs)==3,j_dump(plan));
+    let running=j_array();let progress=j_array();i=0;
+    while i<3{
+        let id=cj_int(j_at(jobs,i),"id");j_push(running,j_int(id));
+        let w=ct_command(dt_open(id),"delegate_input");let input=j_need(w,"command");
+        h_assert(cj_int(input,"browser_slot")==i+1 && h_equal(cj_text(input,"display"),h_cat("display-",h_int(i+1))),j_dump(input));
+        w=ct_command(ct_transition("delegate_seen",w,0,0),"delegate_model");
+        let model=j_need(w,"command");h_assert(cj_int(model,"browser_slot")==i+1 && h_equal(cj_text(model,"display"),cj_text(input,"display")),j_dump(model));
+        if ct_desktop{h_assert(h_has(cj_text(j_need(model,"body"),"instructions"),"saved Firefox profile")==(i==1),"Wrong browser profile policy");}
+        j_push(progress,w);i=i+1;
+    }
+    ct_pass("three browsers claimed together with distinct input, screen and profile bindings");
+    // Close/reopen just the middle slot while all three models are responding.
+    dt_agent(0);j_set(j_need(sessions,"2"),"display",j_string("replacement"));
+    plan=dt_schedule(running);let cancelled=j_need(plan,"cancel");
+    h_assert(j_count(cancelled)==1 && j_value(j_at(cancelled,0))==j_value(j_at(running,1)),j_dump(plan));
+    i=0;
+    while i<3{
+        dt_agent(j_value(j_at(running,i)));
+        let action="[\"tap\",12,19,10]";if ct_desktop{action="[\"click\",12,19,10]";}
+        let w=dt_action(j_at(progress,i),action);
+        if i==1{ct_command(w,"done");}
+        else{
+            let cmd=j_need(ct_command(w,"delegate_input"),"command");
+            h_assert(cj_int(cmd,"browser_slot")==i+1 && h_equal(cj_text(cmd,"display"),h_cat("display-",h_int(i+1))),"A click moved between sessions");
+            w=ct_command(ct_transition("delegate_seen",w,0,0),"delegate_model");
+            w=ct_command(dt_action(w,"[\"done\",\"page title\"]"),"delegate_save");
+            h_assert(cj_int(j_need(w,"command"),"browser_slot")==i+1,"Wrong evidence destination");
+            let frame=c_json("{\"type\":\"image\",\"width\":960,\"height\":540}");
+            if !ct_desktop{j_set(frame,"width",j_int(540));j_set(frame,"height",j_int(960));}
+            j_set(frame,"image_id",j_string(h_repeat(h_int(i+1),64)));
+            ct_command(ct_transition("delegate_saved",w,"frame",frame),"done");
+        }
+        i=i+1;
+    }
+    dt_agent(0);
+    let collect=h_cat3("fn main(){if !delegate_wait(",h_int(j_value(j_at(running,2))),"){return 1;}return !delegate_wait(");
+    let r=ct_continued(ct_execute(h_cat3(collect,h_int(j_value(j_at(running,0))),");}"),"both-results",0));
+    let views=cj_array(r,"views");
+    h_assert(j_count(views)==2 && h_equal(cj_text(j_at(views,0),"image_id"),h_repeat("3",64)) &&
+        h_equal(cj_text(j_at(views,1),"image_id"),h_repeat("1",64)),j_dump(r));
+    j_set(j_need(sessions,"2"),"owner",j_int(99));j_set(j_need(sessions,"3"),"turn",j_string("another-turn"));
+    ct_continued(ct_execute("fn main(){return browser_start(2,\"unowned\",\"test\",2) || browser_start(3,\"stale\",\"test\",2);}","browser-authority",0));
+    ct_pass("replacing one browser rejects its pending click while siblings finish and return the right frames");
+    ct_config=previous;return 0;
+}
+// Simulate a full call queue. Only the exact voice coordinator that
+// suspended on a browser task can lend it a place in the worker pool.
+fn dt_call_browser(){
+    let previous=ct_config;let root=ct_root;
+    ct_root=h_join(root,"voice");h_mkdir(h_join(ct_root,"files"));
+    ct_config=j_object();j_set(ct_config,"workspace_file",j_string(h_join(ct_root,"agent.flexdb")));
+    j_set(ct_config,"permissions",ct_grants(j_bool(1)));dt_agent(0);
+    let n=1;
+    while n<=3{
+        let r=ct_request("voice_start",0);j_set(r,"authenticated",j_bool(1));
+        j_set(r,"key",j_string(h_cat("@voice/",h_repeat(h_int(n),36))));j_set(r,"text",j_string(h_cat("Request ",h_int(n))));
+        let out=ct_call(9,r);h_assert(cj_int(out,"id")==n,j_dump(out));n=n+1;
+    }
+    let plan=dt_schedule(j_array());h_assert(j_count(j_need(plan,"start"))==3,j_dump(plan));
+    dt_agent(1);j_set(ct_config,"voice_browser",j_int(2));j_set(ct_config,"delegation_turn",j_string("voice-1"));
+    j_set(ct_config,"local_browser",j_bool(1));j_set(ct_config,"browser_control",j_bool(1));
+    let sessions=c_json("{\"2\":{\"turn\":\"voice-1\",\"owner\":1,\"display\":\"south\",\"saved\":true},\"3\":{\"turn\":\"voice-2\",\"owner\":2,\"display\":\"east\",\"saved\":true}}");
+    j_set(ct_config,"browser_sessions",sessions);
+    let forbidden="fn main(){return worker_start(\"bad\",\"task\") || delegate_start(\"analysis\",\"text\",\"no\",\"no\",1) || browser_start(3,\"bad\",\"wrong display\",1) || worker_cancel(2);}";
+    ct_continued(ct_execute(forbidden,"unauthorized",0));
+    let source="fn main(){let id=browser_start(2,\"check title\",\"report title\",5);if !id{return 1;}return !delegate_wait(id);}";
+    let waiting=ct_execute(source,"south",0);h_assert(cj_int(waiting,"waiting_for")==4,j_dump(waiting));
+    dt_agent(0);let r=ct_request("plan",0);j_set(r,"active",c_json("[1,2,3]"));
+    j_set(r,"allowed",j_bool(1));j_set(r,"authenticated",j_bool(1));
+    let watch=c_json("{\"id\":1,\"waiting_for\":4,\"key\":\"other\"}");j_set(r,"voice",ct_one(watch));
+    h_assert(!j_count(j_need(ct_call(9,r),"start")),"Lent capacity to an unauthenticated call");
+    j_set(watch,"key",j_string(h_cat("@voice/",h_repeat("1",36))));j_set(watch,"waiting_for",j_int(3));
+    h_assert(!j_count(j_need(ct_call(9,r),"start")),"Lent capacity to an unrelated wait");
+    j_set(watch,"waiting_for",j_int(4));plan=ct_call(9,r);
+    let jobs=j_need(plan,"start");h_assert(j_count(jobs)==1 && cj_int(j_at(jobs,0),"id")==4,j_dump(plan));
+    let w=ct_command(dt_open(4),"delegate_input");let input=j_need(w,"command");
+    h_assert(cj_int(input,"owner")==1 && cj_int(input,"browser_slot")==2 && h_equal(cj_text(input,"display"),"south"),j_dump(input));
+    w=ct_command(ct_transition("delegate_seen",w,0,0),"delegate_model");
+    w=ct_command(dt_action(w,"[\"done\",\"title checked\"]"),"delegate_save");
+    let frame=c_json("{\"type\":\"image\",\"width\":540,\"height\":960}");
+    j_set(frame,"image_id",j_string(h_repeat("4",64)));ct_command(ct_transition("delegate_saved",w,"frame",frame),"done");
+    dt_agent(2);j_set(ct_config,"voice_browser",j_int(3));j_set(ct_config,"delegation_turn",j_string("voice-2"));
+    let other=ct_continued(ct_execute("fn main(){return delegate_wait(4)!=0;}","foreign",0));
+    h_assert(!cj_get(other,"views") && !h_has(j_dump(other),"title checked"),"Siblings saw another call worker's result");
+    dt_agent(1);j_set(ct_config,"voice_browser",j_int(2));j_set(ct_config,"delegation_turn",j_string("voice-1"));
+    let out=ct_continued(ct_execute(source,"south",4));
+    h_assert(j_count(cj_array(out,"views"))==1 && h_has(cj_text(out,"stdout"),"title checked"),j_dump(out));
+    ct_pass("only the suspended voice parent can lend its place and collect its own browser frame");
+    ct_continued(ct_execute("fn main(){return !browser_start(2,\"next\",\"check\",5);}","next",0));
+    dt_agent(0);let stop=ct_request("cancel",0);j_set(stop,"id",j_int(1));
+    h_assert(cj_int(ct_call(9,stop),"changed"),"Cannot stop the voice coordinator");
+    plan=dt_schedule(c_json("[2,3]"));
+    h_assert(!j_count(j_need(plan,"start")),"Cancelled parent left a runnable browser task");
+    ct_command(dt_open(5),"done");
+    ct_pass("cancelling a voice request revokes its browser even before native cleanup");
+    ct_config=previous;ct_root=root;return 0;
+}
 fn dt_many(){
     // Simulate frequent use in one chat. Ordinary jobs retain their slots,
     // finished delegated jobs never restart, and old reports stay readable.
@@ -351,6 +463,6 @@ fn main(argc,argv){
     w=ct_command(dt_action(w,"[\"click\",12,13,0]"),"delegate_save");h_assert(h_equal(cj_text(j_need(w,"state"),"outcome"),"blocked"),"Budget ignored");
     ct_command(ct_transition("delegate_saved",w,"frame",frame),"done");
     ct_pass("specialists have no VM, no nested tool calls and a hard decision budget");
-    dt_permissions();dt_recovery(frame);dt_response_gate();dt_lifecycle(frame);dt_handoff(frame);dt_browser();dt_many();
+    dt_permissions();dt_recovery(frame);dt_response_gate();dt_lifecycle(frame);dt_handoff(frame);dt_browser();dt_parallel();dt_call_browser();dt_many();
     return ct_done(j_object(),"delegation-report.json");
 }

@@ -20,7 +20,7 @@ import java.util.List;
 /** Separate instrumentation APK. Drive the real launch paths with simulated
  * callers, speech and Clock. Never put a voice test hook in Collie. */
 public final class ClockVoiceTest extends Instrumentation {
-    private boolean capture;
+    private boolean capture, calls, webrtc;
     private volatile String speech;
     private volatile Activity activity;
     private final List<Intent> prompts = Collections.synchronizedList(new ArrayList<>());
@@ -39,11 +39,19 @@ public final class ClockVoiceTest extends Instrumentation {
 
     @Override public Activity newActivity(ClassLoader loader, String name, Intent intent)
             throws ClassNotFoundException, IllegalAccessException, InstantiationException {
+        if (webrtc && name.equals(MainActivity.class.getName())) return new LiveVoiceChecks();
+        if (calls && name.equals(MainActivity.class.getName())) return new VoiceCallChecks();
         if (simulateGoogle && name.equals(MainActivity.class.getName())) return new GoogleLaunchActivity();
         return super.newActivity(loader, name, intent);
     }
 
-    @Override public void onCreate(Bundle args) { super.onCreate(args); capture = args != null && "yes".equals(args.getString("capture")); start(); }
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        capture = args != null && "yes".equals(args.getString("capture"));
+        calls = args != null && "yes".equals(args.getString("calls"));
+        webrtc = args != null && "yes".equals(args.getString("webrtc"));
+        start();
+    }
 
     @Override public void callActivityOnResume(Activity next) {
         super.callActivityOnResume(next);
@@ -69,7 +77,7 @@ public final class ClockVoiceTest extends Instrumentation {
         }
     };
 
-    private static void check(boolean ok, String label) {
+    static void check(boolean ok, String label) {
         if (!ok) throw new AssertionError(label);
     }
 
@@ -87,8 +95,8 @@ public final class ClockVoiceTest extends Instrumentation {
         return null;
     }
 
-    private void await(String label, boolean click) {
-        long end = SystemClock.uptimeMillis() + 7000;
+    void await(String label, boolean click) {
+        long end = SystemClock.uptimeMillis() + (calls || webrtc ? 18000 : 7000);
         boolean[] found = {false};
         while (SystemClock.uptimeMillis() < end) {
             runOnMainSync(() -> {
@@ -100,6 +108,84 @@ public final class ClockVoiceTest extends Instrumentation {
             SystemClock.sleep(60);
         }
         throw new AssertionError("Missing " + label + ", handoffs " + handoffs.size());
+    }
+
+    private void tapCallControl(String label) {
+        awaitVisible(label);
+        int[] point=new int[2];
+        runOnMainSync(() -> {
+            View control=find(activity.getWindow().getDecorView(),label);
+            check(control!=null && control.isEnabled(),"disabled call control "+label);
+            control.getLocationOnScreen(point);
+            point[0]+=control.getWidth()/2;
+            point[1]+=control.getHeight()/2;
+        });
+        long down=SystemClock.uptimeMillis();
+        for (int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP}) {
+            android.view.MotionEvent touch=android.view.MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,point[0],point[1],0);
+            touch.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            try { sendPointerSync(touch); } finally { touch.recycle(); }
+        }
+        waitForIdleSync();
+    }
+
+    void typeCall(String text, boolean keyboard, String captureName) throws Exception {
+        tapCallControl("Message during call");
+        if (android.os.Build.VERSION.SDK_INT>=30 && capture) {
+            long end=SystemClock.uptimeMillis()+5000;
+            boolean[] shown={false};
+            while (SystemClock.uptimeMillis()<end && !shown[0]) {
+                runOnMainSync(() -> {
+                    View root=activity.getWindow().getDecorView();
+                    shown[0]=root.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime());
+                });
+                SystemClock.sleep(90);
+            }
+            check(shown[0],"software keyboard did not open during the call");
+        }
+        runOnMainSync(() -> {
+            android.widget.EditText edit=(android.widget.EditText)find(activity.getWindow().getDecorView(),"Message during call");
+            check(edit!=null && edit.hasFocus(),"call editor cannot receive keyboard focus");
+            android.view.inputmethod.InputConnection input=edit.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+            check(input!=null && input.commitText(text,1),"IME could not type in the call editor");
+        });
+        waitForIdleSync();
+        SystemClock.sleep(450);
+        awaitVisible("End call");
+        awaitVisible("Send during call");
+        screenshot(captureName);
+        if (keyboard) {
+            runOnMainSync(() -> {
+                android.widget.EditText edit=(android.widget.EditText)find(activity.getWindow().getDecorView(),"Message during call");
+                check(edit!=null && edit.hasFocus() && text.equals(edit.getText().toString()),"call editor lost draft or focus");
+                android.view.inputmethod.EditorInfo info=new android.view.inputmethod.EditorInfo();
+                android.view.inputmethod.InputConnection input=edit.onCreateInputConnection(info);
+                int action=info.imeOptions & android.view.inputmethod.EditorInfo.IME_MASK_ACTION;
+                check(input!=null && (info.imeOptions & android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION)==0
+                    && action==android.view.inputmethod.EditorInfo.IME_ACTION_SEND && input.performEditorAction(action),
+                    "the keyboard does not offer Send");
+            });
+        } else tapCallControl("Send during call");
+        waitForIdleSync();
+        runOnMainSync(() -> {
+            View view = find(activity.getWindow().getDecorView(), "Message during call");
+            check(view instanceof TextView && ((TextView)view).length()==0, "accepted draft was not cleared");
+        });
+    }
+
+    void awaitVisible(String label) {
+        long end = SystemClock.uptimeMillis() + 4000;
+        boolean[] visible = {false};
+        while (SystemClock.uptimeMillis() < end) {
+            runOnMainSync(() -> {
+                View view = find(activity.getWindow().getDecorView(), label);
+                android.graphics.Rect bounds = new android.graphics.Rect();
+                visible[0] = view != null && view.getGlobalVisibleRect(bounds) && bounds.height() == view.getHeight();
+            });
+            if (visible[0]) return;
+            SystemClock.sleep(60);
+        }
+        throw new AssertionError("Offscreen during call: " + label);
     }
 
     private void say(String words) { speech = words; await("Voice input", true); }
@@ -246,7 +332,7 @@ public final class ClockVoiceTest extends Instrumentation {
         return intent;
     }
 
-    private void screenshot(String name) throws Exception {
+    void screenshot(String name) throws Exception {
         if (!capture) return;
         // The activity transition can outlast the first idle event.
         SystemClock.sleep(500);
@@ -295,6 +381,18 @@ public final class ClockVoiceTest extends Instrumentation {
         try {
             addMonitor(monitor);
             activity = startActivitySync(launcher(".MainActivity").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            if (webrtc) {
+                ((LiveVoiceChecks)activity).exercise(this);
+                result.putString("stream", "PASS live WebRTC, typing while listening, muted and busy, parallel browsers, concurrent tools, out-of-order results, approval, cancellation, call isolation and fallback");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (calls) {
+                ((VoiceCallChecks)activity).exercise(this);
+                result.putString("stream", "PASS hands-free calls, typing while listening and muted, spoken replies, resumed listening, silence, skip, hang-up, focus loss and stale callbacks");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             await("Voice input", false);
             check(prompts.isEmpty(), "regular launcher opened speech");
             checkPhoneControl();

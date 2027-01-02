@@ -14,6 +14,7 @@ final class BrowserGrant {
     final LocalBrowser host;
     final PlatformTask owner;
     final String token = UUID.randomUUID().toString();
+    final String displayId = UUID.randomUUID().toString();
     // Display metadata only. The tab ID cannot authorize a worker or control
     // the service. Reuse the already-approved final frame, never a human view.
     volatile JSONObject result;
@@ -36,7 +37,7 @@ final class BrowserGrant {
     }
 
     boolean active() {
-        return ready && !ended && !owner.cancelled && !owner.closed && owner.browserGrant==this &&
+        return ready && !ended && !owner.cancelled && !owner.closed && host.grant==this && (owner.id==0 || owner.voiceBrowser()) &&
             owner.host.ownsPermissionRequest(owner.root) && SystemClock.elapsedRealtime()<deadline;
     }
 
@@ -188,7 +189,7 @@ final class BrowserGrant {
         checkUpload(job);
         JSONObject saved=VmViews.saveJpeg(owner.root,jpeg,BrowserDisplay.WIDTH,BrowserDisplay.HEIGHT);
         checkUpload(job);
-        result=new JSONObject(saved.toString()).put("path","Collie’s browser")
+        result=new JSONObject(saved.toString()).put("path","Collie’s browser").put("browser_slot",host.slot)
             .put("browser_id",UUID.randomUUID().toString()).put("title",report);
         return saved;
     }

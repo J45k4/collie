@@ -100,7 +100,7 @@ final class StreamPeer extends Thread implements PeerConnection.Observer {
     }
 
     // Never block a native WebRTC callback or dispose from its signaling thread.
-    private static final class Sdp implements SdpObserver {
+    static final class Sdp implements SdpObserver {
         private final CountDownLatch done = new CountDownLatch(1);
         private SessionDescription answer;
         private boolean ok;

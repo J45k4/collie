@@ -28,6 +28,50 @@ It can also wait, report a blocker or send a question back to Astra.
 Astra can refine a goal or ask you for missing information. You get
 the result in the original chat or message thread.
 
+## Parallel browsers
+
+Ask for independent tasks in separate browsers in the same chat. For example,
+“Check the train schedule in one browser and the ferry in another. Tell me
+which leaves first.” The Android and Linux apps can run up to three
+sessions. One preview shows the selected browser. Switching it does not
+change which browser a worker sees. Take over or stop one while the
+others continue.
+
+- Android asks separately for each profile. Browser 1 reuses your original
+  Collie profile. Browsers 2 and 3 require multi-profile WebView support.
+  During a GPT-Live call you can ask for one task aloud and type another.
+  A background call task can only use its assigned browser after approval.
+- On Linux each guest gets a fresh container. You can also open Personal
+  and Work yourself, then share either or both before sending the request.
+  The paired web UI has one guest browser.
+- Whole-phone control and Android device shares still need exclusive
+  access. A browser grant never authorizes other apps on your phone.
+
+In Flexscript, open the available browsers, start each task, then collect
+their results. Waiting for the first task before starting the second would
+run them one at a time.
+
+```flexscript
+fn main(){
+    if !browser_open(1) || !browser_open(2){return 1;}
+    let a=browser_start(1,"Open https://example.org","Read the heading.",12);
+    if !a{return 1;}
+    let b=browser_start(2,"Open https://example.com","Read the heading.",12);
+    if !b{worker_cancel(a);return 1;}
+    let first=delegate_wait(a);
+    let second=delegate_wait(b);
+    return !first || !second;
+}
+```
+
+`browser_open(n)` asks for the corresponding app entry. It reuses an
+already shared browser. `browser_start(n,goal,success,limit)` uses the
+visual worker protocol below and returns its worker ID. Each result includes
+`browser_slot`. Check the status and evidence for each one. The number
+selects a browser within the current chat, never a credential or a login.
+Only explicitly numbered jobs may use a multi-browser session. Closing and
+reopening a slot invalidates pending input for the old display.
+
 ## What a worker receives
 
 | Role | Target | Input and available actions |
@@ -60,13 +104,14 @@ and reports remain in history. Direct screenshot calls still save each view.
   requires **Screen capture**, **Accessibility interaction**, Android's
   **Collie — Phone control** service and the user's on-device confirmation.
   A worker cannot grant itself access or open a connection.
-- A task belongs to the turn that created it. Only one visual worker can
-  own the connected screen. Other tasks can analyze text concurrently.
+- A task belongs to the turn that created it. Each screen has at most
+  one visual worker. Other browsers and text tasks can run concurrently.
   A visual worker starts with a screenshot. Before input, the adapter
   compares a fresh view with the decision frame. A changed target causes
   the action to be skipped and a fresh view sent. This check is a heuristic.
   It cannot guarantee that a target stays still during input.
-- **Take control** in the desktop panel cancels the turn. Choose **Give to
+- **Take control** in the desktop panel revokes the selected display.
+  With just one display it cancels the turn. Choose **Give to
   Collie** and send a new request to hand it back. The floating **Stop**
   on Android ends screen access. A gesture already in progress may finish.
   A late response cannot authorize another gesture. Jobs also expire on
@@ -130,8 +175,9 @@ fn main(){
 The goal accepts 1–8,192 UTF-8 bytes and the success condition 1–1,024.
 The decision limit is 1–64, including waits and the final report. The
 simple helper uses 32. Analysis always takes one decision. Each job has
-a five-minute budget including queue time. The shared scheduler runs up
-to three workers concurrently with eight active or queued.
+a five-minute budget including queue time. The shared scheduler has
+three execution slots and up to eight active or queued workers. A waiting
+call task can lend its slot to its own browser worker.
 
 `delegate_wait(id)` prints the report once per call and returns it as
 `db_text`. Finished jobs return immediately. API failures, including an
@@ -176,6 +222,8 @@ run the credential-free checks below. The Podman test uses the local
 build/tools/test-collie-delegation --desktop --out build/collie-desktop
 build/tools/test-collie-delegation --out build/android-worker-tests
 build/tools/test-collie-container --compiler build/compiler --out build/collie-desktop --delegate-only
+build/tools/test-collie-container --compiler build/compiler --out build/collie-desktop --parallel-only
+build/tools/test-collie-container --compiler build/compiler --out build/collie-desktop --takeover-only
 ```
 
 For the Android consent and cancellation checks, use a disposable,

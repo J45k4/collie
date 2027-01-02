@@ -22,8 +22,17 @@ Android WebView profile for Collie. It keeps persistent cookies and local site
 storage on the phone across chats and restarts. It shares neither Chrome's data
 nor a desktop profile. Sites decide how long logins last, and some sign-in
 providers block embedded browsers. **Done** closes the tab. **Clear data**
-removes cookies, cached pages and site storage. It leaves Collie accounts and
+removes the selected profile's cookies, cached pages and site storage. It leaves Collie accounts and
 previously saved chat messages and images alone.
+
+For two independent tasks, try “Check today's weather in Browser 1
+and find a train in Browser 2.” On devices with [WebView profile
+support](https://developer.android.com/reference/androidx/webkit/WebViewCompat),
+Collie can run three browsers at once. Browser 1 keeps your existing
+Collie logins. Browsers 2 and 3 each have separate persistent
+[site data](https://developer.android.com/reference/androidx/webkit/Profile).
+Use the numbered tabs to sign in manually or switch previews. On an
+older WebView, only Browser 1 is available.
 
 Try asking “In Collie Browser, open https://example.org and read the heading.”
 Chat can start Browser itself. It needs Internet access, Model tools and workers,
@@ -31,7 +40,8 @@ and an available ChatGPT account for Terra, locally or through your linked
 desktop. **Allow this turn** grants access to the saved profile for one
 chat turn, up to five minutes. Each grant opens a fresh tab. Opening Browser
 yourself grants no agent access. Android notifications must be enabled so you
-can control the session while using other apps.
+can control the session while using other apps. Each browser needs its
+own approval and has its own notification.
 
 - After approval, the live preview appears below your request. **View**
   expands it. Choose **In chat** to return to the message. **Detach** keeps
@@ -42,15 +52,16 @@ can control the session while using other apps.
   notification still offers **Pause** and **Stop**.
 - **Pause** suspends agent actions. Locking the phone pauses them too.
   Unlock and choose **Resume** to continue. A request already sent can finish.
-- **Take over** ends the agent turn and keeps the page open for your input.
-  **Stop** ends the turn and closes the tab. Removing Collie from Recents or
+- **Take over** ends access to the selected browser and keeps the page
+  open for your input. **Stop** closes that tab. Other approved browsers
+  can finish independently. Removing Collie from Recents or
   Android ending the process also ends access. No grant survives a restart.
 - When Collie finishes, its access ends and a card with the final screenshot
   appears above the answer. Tap **Collie’s browser** to use the same tab.
   An expanded or detached browser stays in place under your control.
   **×** returns to the card and keeps your page open. **Done** closes the tab.
-  Collie keeps one tab for the current chat. Closing it, switching chats,
-  approving a new browser session or restarting the app leaves a **Saved view**
+  Collie keeps one result tab per profile in the current chat. Closing
+  it, switching chats, reusing that profile or restarting the app leaves a **Saved view**
   that opens only the screenshot.
 
 The worker receives screenshots of this tab, including any visible account
@@ -69,6 +80,8 @@ emulator's serial. The test drives Android's actual permission dialogs,
 switches to Home, locks and wakes the emulator, and clears the test profile.
 It uses fixture model responses and a loopback site that independently
 checks the submitted text, button click, scroll, cookie and local storage.
+Add `--parallel` to check simultaneous taps, profile isolation, reopening
+the three results, persistence, selective clearing and takeover.
 
 ## Live streams
 
@@ -77,6 +90,77 @@ In the stock UI, open **Apps → Streams → Pair device** and import the
 audio independently. The native WebRTC receiver displays frames in a
 texture and plays audio without requesting capture permissions. Leaving
 Streams or backgrounding Collie shuts down both tracks.
+
+## Call Collie
+
+Tap the handset beside **New chat** in the main chat header, allow
+microphone access and wait for **Listening**. With an eligible ChatGPT
+account, Collie starts a GPT-Live call using your Codex subscription.
+You can interrupt a spoken answer by talking. When you ask for a task,
+GPT-Live hands the finished request to Collie's usual chat agent. Its
+permissions and on-screen approvals still apply. The result appears in
+chat and GPT-Live can speak it to you.
+
+You can type with the microphone on or muted. Tap **Type a message…**
+and press the send arrow or the keyboard's Send key. Sending a message
+keeps your microphone setting. Collie sends your text to the
+chat agent and can read the reply aloud. Typing never attaches a file
+from the regular composer. If you hang up with an unsent message, it
+moves to the empty composer. If you already have a draft or attachment,
+it stays in place and the call draft is available on the next call in
+this chat. Switching chats or restarting discards that separate call draft.
+
+You can keep talking or typing while a task runs. For example, say “Check my
+reading list.” While Collie works, type “Also count the files in this
+workspace.” The second request can finish first. Tap **Background tasks**
+to collapse or expand the list. Collie labels each background result with
+its task number in chat. Spoken results wait their turn if you're talking
+or another answer is playing.
+
+The foreground request keeps the usual chat tools, including phone and
+browser control. Additional independent requests use **Model tools and
+workers**. Each worker starts with the words from its own request and
+shares the chat's workspace and permissions. Include the details it needs
+in that request. Answer permission prompts on screen. Workers can run up
+to three model requests concurrently, with up to eight active or queued
+jobs shared across the conversation. Whole-phone control stays with
+the foreground request. A background request can ask to use its own
+available browser, 2 or 3. Approve each handoff in chat. Enable browser
+notifications before starting the call. Hanging up revokes a background
+request's browser access.
+
+Sign in on the phone or link an updated Collie desktop in **Accounts**.
+Both devices need a build with live calling to use the desktop login.
+The desktop handles session setup and keeps its login credentials.
+The phone exchanges audio directly with OpenAI over WebRTC. The call
+uses `gpt-live-1.1-codex` with the Cove voice and counts against your
+subscription. You don't need an API key.
+
+For context, Collie sends up to eight recent text messages from the main
+chat when opening the call. It leaves out drafts, attachments and thread
+replies. It sends task results and the text you submit in the call back
+to GPT-Live so it can answer aloud.
+Collie saves conversation text in chat and does not save an audio file.
+
+- **Mute** suspends listening until you tap **Unmute**. It also discards
+  speech still being recognized.
+- **Stop** next to a background task cancels only that job. **Stop**
+  beside the microphone cancels the foreground reply.
+- Say **“hang up”** while listening, tap **End call**, or press Back.
+  Ending a call stops audio immediately. Work you already sent can still
+  finish in chat. Its results stay out of any later call's audio queue.
+
+Keep the built-in chat in the foreground. Collie keeps the screen awake
+during a call. Leaving chat, switching apps or locking the phone ends the
+call. Returning to the app never starts the mic automatically.
+
+If the live connection cannot start, tap **Use Android** to continue with
+the phone's speech recognition and text-to-speech services. Collie uses
+these services directly when there's no ChatGPT login or desktop link.
+They may process speech online. With Android speech, the mic pauses during
+each reply and **Skip** cuts playback short. You can type while it works
+and send after it finishes thinking. The separate dictation
+button and **Collie Voice** launcher still use Android speech.
 
 ## Voice input and clocks
 
@@ -96,8 +180,8 @@ original conversation. If sign-in is required, the spoken message stays in
 the composer. The regular **Collie** icon opens chat as usual. For editable
 dictation, tap the microphone beside the empty message box.
 
-The phone's assistant handles the wake phrase. Collie uses Android's visible
-speech prompt and keeps no background listener. The system speech provider
+The phone's assistant handles the wake phrase. The launcher and composer
+use Android's speech prompt and keep no background listener. The system speech provider
 may process audio online. Voice launch requires a system speech recognizer,
 an unlocked phone and the built-in chat with no active task. Returning from
 Recents or restoring a conversation does not start listening.
@@ -317,6 +401,24 @@ Clock requests to avoid recording audio or scheduling alarms. It does not
 test whether Google recognizes the app name. Add `--captures build/phone-check`
 for the two phone screenshots.
 Use `--sdk PATH` if the SDK is outside `ANDROID_HOME` and `~/Android/Sdk`.
+
+For the hands-free call checks, use a disposable Google APIs emulator
+with a working text-to-speech voice and microphone permission granted to
+Collie. Run the same command with `--serial emulator-N --calls`. The test
+supplies recognition results and model responses offline. It exercises
+the Android chat engine, speech playback, cancellation, mute and hang-up.
+Use `--captures build/call-check` to save the header, listening and speaking
+screens. This test does not measure microphone quality or transcription accuracy.
+
+Run the same command with `--webrtc` in place of `--calls` for live voice.
+The test connects two WebRTC peers on the emulator and injects control
+events without a login. It holds a foreground request open while two
+workers run, checks a real Flexscript calculation, and verifies spoken
+result order, long replies, transcript order after saving, on-screen
+approval, individual cancellation, mute, hang-up, call isolation and
+fallback. It also checks typing while muted and starting a second browser
+from the keyboard while the first is running. Use `--captures` to save
+the task, keyboard, browser and result screens.
 
 The other device runners require an explicitly selected `emulator-N` target and verify
 `ro.kernel.qemu=1` plus the installed APK's exact hash. A restoring parent owns

@@ -3,6 +3,7 @@
 // Only the transport and quota state are shared. Android interprets the
 // response, owns the conversation and decides what can run on the device.
 import "../../web/access.flex";
+import "../../lib/live-call.flex";
 
 // Only a native desktop action can request a code. Keep the one-time value
 // out of hub_publish, navigation snapshots, conversation state and logs.
@@ -170,6 +171,38 @@ fn mr_start(task){
     }
     return st_connect(task,body);
 }
+// A model grant can exchange one audio offer for one answer. The phone
+// terminates DTLS and owns the control channel. Never proxy user-supplied
+// headers, URLs, other media, arbitrary model settings or provider errors.
+fn mr_live_result(ticket,status,sdp){
+    if status==401{return mr_error(ticket,"login","Check the ChatGPT login on the desktop.");}
+    if status==429{return mr_error(ticket,"quota","Live voice usage limit reached.");}
+    if (status!=200 && status!=201) || !lv_sdp(sdp,0){
+        return mr_error(ticket,"voice","Could not establish GPT-Live on the desktop.");
+    }
+    return mr_send(ticket,sh_s(sh_s(j_object(),"provider","codex"),"sdp",sdp),1);
+}
+fn mr_live(tasks,ticket,command){
+    let offer=cj_get(command,"body");
+    if cj_get(command,"summary_route") || !lv_body(offer){
+        return mr_error(ticket,"unsupported","Unsupported live voice offer.");
+    }
+    let id=mr_pick(0,1);
+    if !id{return mr_error(ticket,"unavailable","Live voice requires a ChatGPT account.");}
+    if sv_n("fixture_enabled"){
+        let fake=cj_get(mr_fixture(),"voice");
+        return mr_live_result(ticket,cj_int(fake,"status"),cj_text(fake,"sdp"));
+    }
+    let auth=sa_auth(id);if !auth{return mr_error(ticket,"login","Check the ChatGPT login on the desktop.");}
+    let req=sv_request("live_transport");j_set(req,"auth",auth);j_set(req,"offer",offer);
+    let transport=sv_call(8,-1,req);
+    if !transport || !cj_get(transport,"body"){return mr_error(ticket,"login","Cannot start GPT-Live with this account.");}
+    let slot=cn_start(cj_text(transport,"url"),cj_get(transport,"headers"),j_dump(j_need(transport,"body")),24576,15000,0);
+    if !slot{return mr_error(ticket,"voice","Could not connect to GPT-Live.");}
+    let task=sh_s(j_object(),"phone_ticket",ticket);
+    sh_n(task,"network_slot",slot);sh_s(task,"stage","voice");sh_n(task,"until",net_now()+17000);
+    j_set(tasks,ticket,task);return 1;
+}
 fn mr_dispatch(command){
     let ticket=cj_text(command,"ticket");let kind=cj_text(command,"kind");
     if !hub_ready(hub_web){return 0;}
@@ -187,7 +220,11 @@ fn mr_dispatch(command){
         return 1;
     }
     let body=cj_get(command,"body");let session=cj_text(command,"session");
-    if existing || j_count(tasks)>=4 || !sh_valid(session,100) || !mr_allowed(body){
+    if existing || j_count(tasks)>=4 || !sh_valid(session,100){
+        return mr_error(ticket,"unsupported","Invalid or duplicate phone request.");
+    }
+    if h_equal(cj_text(body,"model"),lv_model()){return mr_live(tasks,ticket,command);}
+    if !mr_allowed(body){
         return mr_error(ticket,"unsupported","Unsupported phone request. Update Collie on both devices.");
     }
     let task=sh_s(j_object(),"phone_ticket",ticket);sh_s(task,"session",session);
@@ -243,6 +280,15 @@ fn mr_step(task){
     let ticket=cj_text(task,"phone_ticket");let stage=cj_text(task,"stage");let ok=0;
     if net_now()>=cj_int(task,"until"){mr_error(ticket,"timeout","Desktop model request timed out.");return 0;}
     sg_last_limit=0;sg_last_reset=0;oc_last_rejected=0;se=0;
+    if h_equal(stage,"voice"){
+        let slot=cj_int(task,"network_slot");if !load64(slot+32){return 1;}
+        let code=cn_status(slot);let sdp="";
+        if !load64(slot+40) && !load64(slot+88) && load64(slot+16)<=24576{
+            sdp=h_slice(load64(slot+8),load64(slot+16));
+            if h_len(sdp)!=load64(slot+16){sdp="";}
+        }
+        mr_live_result(ticket,code,sdp);return 0;
+    }
     if h_equal(stage,"fixture"){
         if net_now()<cj_int(task,"after"){return 1;}
         let events=sh_array(task,"events");let i=cj_int(task,"index");

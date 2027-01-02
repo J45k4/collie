@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "purpose": "Public Play services UWB, stable OEM-service protocol, native WebRTC playback and Codex WebSocket transport",
+  "purpose": "Public Play services UWB, stable OEM-service protocol, native WebRTC playback, Codex WebSocket transport and isolated WebView browser profiles",
   "artifacts": [
     {
       "id": "androidx.activity:activity:1.0.0",
@@ -549,6 +549,20 @@
       "licenses": [
         {
           "name": "Apache 2.0",
+          "url": "https://www.apache.org/licenses/LICENSE-2.0"
+        }
+      ]
+    },
+    {
+      "id": "androidx.webkit:webkit:1.12.1",
+      "url": "https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.12.1/webkit-1.12.1.aar",
+      "file": "webkit-1.12.1.aar",
+      "type": "aar",
+      "bytes": 173950,
+      "sha256": "18a0a51ad129e0c8563f031d46c8a7e61169f56ae84e562a0d75686941262111",
+      "licenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
           "url": "https://www.apache.org/licenses/LICENSE-2.0"
         }
       ]

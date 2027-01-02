@@ -215,6 +215,71 @@ fn box_test_delegate(interrupt,automatic){
     box_test_images(messages,views);
     qa_pass("Delegated worker navigated Firefox and returned its final image to the main chat");
 }
+// Every worker sees its own frame even after a different tab is selected.
+// All three jobs are issued in one VM turn before any wait.
+fn box_test_parallel(take){
+    let name="parallel";if take{name="parallel-takeover";}
+    qa_data=qa_dir(name);qa_select("main");qa_width=1360;
+    let state=qa_nav("Open three browsers and check the colors independently.");
+    j_set(state,"permissions",c_json("{\"workers\":true,\"internet\":true}"));qa_session("main",state);
+    let source=h_buffer();
+    h_text(source,"fn fail(n){let e=db_error();if e{db_io(0,1,e,db_len(e));}return n;}\nfn main(){");
+    h_text(source,"if !browser_open(1){return fail(1);} if !browser_open(2){return fail(2);} if !browser_open(3){return fail(3);}");
+    h_text(source,"if desktop_view(0) || delegate_start(\"visual\",\"desktop\",\"guess the selected screen\",\"no\",1){return fail(6);}");
+    let workers=j_object();let n=1;
+    while n<=3{
+        let color="red";if n==2{color="green";}if n==3{color="blue";}
+        let url=h_cat3("data:text/html,<body%20bgcolor=",color,h_cat(">Browser%20",h_int(n)));
+        let decisions=j_array();let id=h_int(n);
+        if take && n==1{
+            let k=0;while k<4{box_terra(decisions,"[\"wait\",2000]");k=k+1;}
+        }
+        box_terra(decisions,"[\"key\",\"ctrl+l\",200]");
+        box_terra(decisions,h_cat3("[\"type\",",j_dump(j_string(url)),",200]"));
+        box_terra(decisions,"[\"key\",\"enter\",700]");
+        box_terra(decisions,h_cat3("[\"done\",\"",color," verified\"]"));
+        j_set(workers,id,decisions);
+        h_text(source,h_cat3("let w",id,"=browser_start("));
+        h_text(source,h_cat3(id,",",j_dump(j_string(h_cat("Open Firefox and navigate to ",url)))));
+        h_text(source,h_cat3(",\"Check the color\",10); if !w",id,"{return fail(4);}"));
+        n=n+1;
+    }
+    h_text(source,"if !delegate_wait(w3) || !delegate_wait(w2){return fail(5);}");
+    if take{h_text(source,"return delegate_wait(w1)!=0;}");}
+    else{h_text(source,"return !delegate_wait(w1);}");}
+    let mainReplies=qa_one(qa_done(qa_tool(h_data(source),"browsers")));
+    j_push(mainReplies,qa_done(qa_message("Verified blue, green and red.")));
+    let fixture=j_object();j_set(fixture,"workers",workers);j_set(fixture,"main",mainReplies);j_save(qa_fixture,fixture);
+    qa_click(300,"composer-send","send");
+    if take{qa_click(8200,"box-take","box_take");qa_click(13300,"box-stop","box_stop");}
+    else{qa_click(11200,"box-tab-2","box_switch");}
+    let saved=box_test_run(17100);let messages=j_need(saved,"messages");
+    if qa_capture{qa_png(h_join(qa_capture,h_cat(name,".png")),qa_raw,qa_width,qa_height);}
+    let results=qa_result(messages);let result=j_at(results,0);
+    h_assert(j_count(results)==1 && !cj_int(result,"exit_code"),h_cat("Could not run parallel browsers: ",j_dump(results)));
+    let views=j_need(result,"views");
+    h_assert(j_count(views)==3-take && h_has(j_dump(result),"red verified")==!take && h_has(j_dump(result),"blue verified") &&
+        h_has(j_dump(result),"green verified"),h_cat("Missing independent reports: ",j_dump(results)));
+    let ctx=image_context();let i=0;
+    while i<3-take{
+        let view=j_at(views,i);let id=j_s(view,"image_id");
+        h_assert(qa_find(views,"image_id",id)==view && !h_has(id,"/"),"Mixed or duplicated browser screenshots");
+        let raw=h_read(h_join(h_join(qa_data,"sessions/main/images"),h_cat(id,".jpg")));
+        let image=image_decode(ctx,raw,h_file_size);
+        h_assert(image && image_width(image)==960 && image_height(image)==540,"Bad tab frame");
+        let p=image_pixels(image)+(250*960+430)*4;
+        h_assert(load8(p+2-i)>112 && load8(p+(3-i)%3)<16 && load8(p+(4-i)%3)<16,"Browser frame belonged to another session");
+        image_free(image);i=i+1;
+    }
+    image_context_free(ctx);box_test_images(messages,views);
+    qa_shows("box-tab-2 box-tab-3 box-take box-stop media-surface window-detach");
+    if take{qa_hides("box-tab-1");}else{qa_shows("box-tab-1");}
+    h_assert(cj_int(qa_state,"box_slot")==2 && j_count(j_need(qa_state,"box_slots"))==3-take &&
+        qa_rgb(qa_center_x("media-surface"),qa_center_y("media-surface"))==0x008000,"Selected tab was not painted");
+    h_assert(!h_exists(h_join(qa_data,"test-browser-profiles")),"An agent opened saved browser data");
+    if take{qa_pass("Takeover cancelled only Browser 1 and Stop tab left both other guests running");}
+    else{qa_pass("Three Firefox sessions ran separate visual workers, routed input and returned the right pixels in reverse wait order");}
+}
 fn box_test_manual(){
     let text="data:text/html,<body bgcolor=green>HiCollie";
     box_test_open("manual",1360,"Pending chat draft",0,0);qa_click(2500,"box-take","box_take");
@@ -278,12 +343,16 @@ fn box_profile_visit(name,id,login){
         qa_click(750,"box-start","box_start");qa_click(2350,"box-take","box_take");
         qa_tap(2650,596,493);
     }
+    // The Work worker's approved goal contains /account. Use a unique
+    // fragment so a manual visit is distinguishable in the same workspace.
     let url="http://127.0.0.1:18624/account";if login{url="http://127.0.0.1:18624/signin";}
+    url=h_cat3(url,"#manual-",name);
     qa_tap(4850,900,302);qa_key(5050,15,64);qa_type(5250,url);qa_key(5500,40,0);
     let saved=box_test_run(6850);
     if qa_capture{qa_png(h_join(qa_capture,h_cat(name,".png")),qa_raw,qa_width,qa_height);}
     h_assert(cj_int(qa_state,"box_running") && cj_int(qa_state,"box_manual") && cj_int(qa_state,"box_profile")==id,"Wrong Firefox ownership or profile");
-    h_assert(!h_has(j_dump(qa_state),url) && !h_has(j_dump(saved),url) && !h_has(j_dump(saved),"image_id"),"Manual site access leaked into chat");
+    h_assert(!h_has(j_dump(qa_state),url) && !h_has(j_dump(saved),url),"Manual URL leaked into chat");
+    h_assert(!h_has(j_dump(saved),"image_id"),"Manual visit added a screenshot to chat");
     return qa_rgb(940,300);
 }
 fn box_profile_handoff(){
@@ -310,6 +379,31 @@ fn box_profile_handoff(){
     qa_session("main",qa_nav(""));j_save(qa_fixture,j_array());
     qa_pass("Stop and reopen keep logins, and model input and screenshots need explicit handoff");
 }
+// On this fixture Personal is signed in and Work is signed out. Sharing
+// Work must not implicitly share Personal, even in the same inline panel.
+fn box_profiles_together(){
+    let source="fn main(){if browser_start(1,\"Inspect private browser\",\"Not allowed\",5) || desktop_view(0){return 1;}if !browser_open(2){return 2;}let w=browser_start(2,\"Open http://127.0.0.1:18624/account\",\"Check account\",6);if !w || !delegate_wait(w){return 3;}return 0;}";
+    let mainReplies=qa_one(qa_done(qa_tool(source,"pair")));j_push(mainReplies,qa_done(qa_message("Work is signed out.")));
+    let decisions=j_array();box_terra(decisions,"[\"key\",\"ctrl+l\",200]");
+    box_terra(decisions,"[\"type\",\"http://127.0.0.1:18624/account\",200]");
+    box_terra(decisions,"[\"key\",\"enter\",700]");box_terra(decisions,"[\"done\",\"signed out\"]");
+    let workers=j_object();j_set(workers,"1",decisions);
+    let fixture=j_object();j_set(fixture,"workers",workers);j_set(fixture,"main",mainReplies);j_save(qa_fixture,fixture);
+    let state=qa_nav("Check Work only.");j_set(state,"permissions",c_json("{\"workers\":true,\"internet\":true}"));qa_session("main",state);
+    box_profiles_panel();qa_click(700,"box-open","box_start");qa_click(3900,"box-add-2","box_add");
+    qa_click(7250,"box-release","box_release");qa_click(7750,"composer-send","send");
+    let saved=box_test_run(13200);let slots=j_need(qa_state,"box_slots");
+    if qa_capture{qa_png(h_join(qa_capture,"two-profiles.png"),qa_raw,qa_width,qa_height);}
+    h_assert(j_count(slots)==2 && cj_int(j_at(slots,0),"manual") && !cj_int(j_at(slots,1),"manual") &&
+        cj_int(j_at(slots,0),"profile")==1 && cj_int(j_at(slots,1),"profile")==2,"Saved profile authority not isolated");
+    qa_shows("box-tab-1 box-tab-2 box-add-0 box-take");qa_hides("box-add-1 box-add-2");
+    let results=qa_result(j_need(saved,"messages"));let result=j_at(results,0);
+    h_assert(j_count(results)==1 && !cj_int(result,"exit_code") && j_count(cj_array(result,"views"))==1 &&
+        h_has(j_dump(result),"signed out") && qa_rgb(qa_center_x("media-surface"),qa_center_y("media-surface"))==0xff0000,
+        h_cat("Sharing one profile disclosed the other or failed: ",j_dump(results)));
+    qa_session("main",qa_nav(""));j_save(qa_fixture,j_array());
+    qa_pass("Personal and Work open together with distinct cookies and separate control grants");
+}
 fn box_test_profiles(){
     let original=qa_out;box_profile_fixture();
     qa_data=qa_dir("profiles");qa_select("main");qa_session("main",qa_nav(""));qa_width=1360;
@@ -325,7 +419,7 @@ fn box_test_profiles(){
     h_assert(box_profile_visit("work",2,0)==0xff0000,"Work inherited a Personal login");
     h_assert(box_profile_visit("guest",0,0)==0xff0000,"Guest inherited a saved login");
     qa_pass("Work and guest sessions start independently of Personal");
-    box_profile_handoff();
+    box_profile_handoff();box_profiles_together();
     box_profiles_panel();qa_click(700,"box-forget","box_forget");qa_click(900,"box-keep","box_keep");
     qa_replay("cancel-clear",-1350);qa_shows("box-open box-forget");qa_hides("box-remove");
     h_assert(h_isdir(personal) && h_isdir(work),"A cancelled clear deleted a profile");
@@ -341,11 +435,13 @@ fn main(argc,argv){
     // Keep Podman's local image storage visible while isolating the test chat.
     h_env=argv+(argc+1)*8;qa_headless();h_setenv("COLLIE_TEST_CONTAINER","1");
     h_ok(h_args("podman","image","exists",box_image_name(),0,0));
+    if qa_arg("--takeover-only"){box_test_parallel(1);return 0;}
+    if qa_arg("--parallel-only"){box_test_parallel(0);box_test_parallel(1);return 0;}
     if qa_arg("--auto-only"){box_test_prompts();box_test_chat_panel();box_test_chat_stop();box_test_delegate(0,1);return 0;}
     if !qa_arg("--delegate-only"){
         box_test_prompts();box_test_profiles();box_test_chat_panel();box_test_chat_stop();
         if qa_arg("--profiles-only"){return 0;}
-        box_test_play();box_test_manual();box_test_interrupt();
+        box_test_parallel(0);box_test_parallel(1);box_test_play();box_test_manual();box_test_interrupt();
     }
     box_test_delegate(1,0);box_test_delegate(0,0);box_test_delegate(0,1);
     return 0;

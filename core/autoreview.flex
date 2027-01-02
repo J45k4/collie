@@ -9,8 +9,17 @@ fn cr_context(messages){
         let copy=j_object();if cj_get(item,"observation"){role="tool";}j_set(copy,"role",j_string(role));let text=cj_text(item,"content");if h_len(text)>8192{text=ag_clip(text,8192);j_set(copy,"truncated",j_bool(1));}let source=cj_text(item,"source");if h_len(source){j_set(copy,"source",j_string(ag_clip(source,8192)));}j_set(copy,"content",j_string(text));total=total+h_len(j_dump(copy));if total>65536{i=-1;}else{j_push(out,copy);}
     }i=i-1;}let ordered=j_array();i=j_count(out)-1;while i>=0{j_push(ordered,j_at(out,i));i=i-1;}return ordered;
 }
+fn cr_speech(text){
+    let rows=j_array();let user=j_object();j_set(user,"role",j_string("user"));
+    j_set(user,"content",j_string(text));j_push(rows,user);return rows;
+}
 fn cr_conversation(s,config){
     if !cj_int(config,"agent_id"){return cj_array(s,"archive");}
+    // The main chat may still be in the middle of a tool call. A voice
+    // worker's authority is its own immutable, finalized caller transcript.
+    // Never use a sibling task, model paraphrase or later worker message.
+    let row=flexdb_get(ag_table("collie_workers"),cj_int(config,"agent_id"));
+    if ag_voice(row){return cr_speech(ag_text(row,1));}
     let text=c_read(h_join(h_dir(j_s(config,"workspace_file")),"session.json"),8388608);let root=0;if text{root=sj_parse(text);}let messages=cj_get(root,"archive");if !messages || j_kind(messages)!=3{return j_array();}return messages;
 }
 fn cr_authorization(s,config){

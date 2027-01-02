@@ -27,6 +27,7 @@ assert.match(await runAs("id"), /^uid=\d+/);
 await runAs("mkdir", "-p", "files/test");
 
 const events = [];
+const profileKey="p"+randomUUID().replaceAll("-","");
 const html = (heading, text) => '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<style>body{margin:0;font:18px sans-serif;background:#f3f5fc;color:#213553}' +
     'header{padding:4vw;background:#235685;color:white}input,button{box-sizing:border-box;' +
@@ -38,10 +39,19 @@ const html = (heading, text) => '<!doctype html><meta name="viewport" content="w
 const site = createServer((req, res) => {
     const path = req.url;
     const saved = /\bcollie_test=present\b/.test(req.headers.cookie || "");
-    events.push({ path, saved });
+    const profile=new RegExp("\\b"+profileKey+"=([123])\\b").exec(req.headers.cookie || "")?.[1];
+    events.push({ path, saved, profile });
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Cache-Control", "no-store");
-    if (path === "/login") {
+    if (/^\/parallel\/[123]$/.test(path)) {
+        const n=path.at(-1), name=["","North","South","West"][n];
+        res.setHeader("Set-Cookie",profileKey+"="+n+"; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax");
+        res.end(html(name+" studio",'<section>Browser '+n+'</section>'+
+            '<button onclick="fetch(\'/confirm/'+n+'/\' + localStorage.getItem(\''+profileKey+'\'))">Confirm '+name+'</button>'+
+            '<script>localStorage.setItem("'+profileKey+'","'+n+'");fetch("/ready/'+n+'")</script>'));
+    } else if (path.startsWith("/check/")) {
+        res.end(html("Check "+path.at(-1),'<script>fetch("/storage/'+path.at(-1)+'/"+(localStorage.getItem("'+profileKey+'")||"empty"))</script>'));
+    } else if (path === "/login") {
         res.setHeader("Set-Cookie", "collie_test=present; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax");
         res.end(html("Demo login", '<script>localStorage.setItem("test","saved");fetch("/signed-in")</script>'));
     } else if (path === "/demo") {
@@ -179,12 +189,110 @@ async function manual(url) {
     await press("KEYCODE_ENTER");
 }
 const idle = () => Array.from({length: 12}, () => step(["wait",1100],10000));
+// The three workers navigate to a shared origin before any worker is
+// allowed to tap. Each page writes the same cookie and storage key with
+// a distinct value. Reading them again on tap catches cross-session leaks.
+async function parallel(base) {
+    const open=async (count,kind,takeover=false) => {
+        const session="b-"+randomUUID(),worker_responses={};
+        let input='fn fail(){let e=db_error();db_io(0,1,e,db_len(e));return 1;}fn main(){';
+        for (let n=1;n<=count;n++) input+='if !browser_open('+n+'){return fail();}';
+        for (let n=1;n<=count;n++) {
+            const url=base+"/"+kind+"/"+n;
+            input+='let w'+n+'=browser_start('+n+',"Open '+url+'","Verify the page title",14);if !w'+n+'{return fail();}';
+            const late=kind==="parallel" ? [step(["wait",450],takeover ? 14000 : 9000),
+                step(["tap",230,392,400],takeover ? 17000 : 9500)] : [];
+            worker_responses[n]=[...navigate(url),...late,step(["done","Verified studio "+n],750)];
+        }
+        for (let n=count;n>0;n--) input+='delegate_wait(w'+n+');';
+        input+='return 0;}';
+        await startCase({session,prompt:"Compare "+count+" studios in separate browsers.",
+            initial_permissions:{workers:true,internet:true,screen_capture:false,accessibility:false},
+            responses:[completed({type:"custom_tool_call",id:"ctc_many",call_id:"call_many",name:"flexscript",input},800),
+                answer("I checked the studios.")],worker_responses});
+        for (let n=1;n<=count;n++) {
+            if (n>1) await find("Let Collie use Browser "+n+"?");
+            await tap("Allow this turn");
+            if (n===1) {
+                const next=await find(/^(Browser live|Allow|Let Collie use Browser 2\?)$/i);
+                if (next.package.endsWith("permissioncontroller")) await tap("Allow");
+            }
+        }
+        return session;
+    };
+    const first=await open(3,"parallel");
+    await Promise.all([1,2,3].map(n=>hit("/ready/"+n)));
+    assert.ok(!events.some(e=>e.path.startsWith("/confirm/")),"No concurrent session interval");
+    const count=async()=>((await shell("dumpsys","display")).match(/DisplayDeviceInfo\{"Collie Browser"/g)||[]).length;
+    assert.equal(await count(),3,"Expected three independent Android displays");
+    const notifications=async()=>new Set((await shell("cmd","notification","list")).split(/\r?\n/)
+        .map(row=>row.split("|")).filter(parts=>parts[1]===pkg).map(parts=>Number(parts[2])));
+    await until("three per-browser controls",async()=>{
+        const keys=await notifications();
+        return [5184,5185,5186].every(key=>keys.has(key));
+    });
+    await tap("Browser 2");
+    await find("Browser 2 live");
+    if (process.env.COLLIE_TEST_PARALLEL)
+        await writeFile(process.env.COLLIE_TEST_PARALLEL,await raw("exec-out","screencap","-p"));
+    const out=await result(first);
+    const reports=out.stdout.trim().split("\n").map(line=>JSON.parse(line));
+    assert.deepEqual(reports.map(r=>[r.browser_slot,r.status,r.report]),[3,2,1].map(n=>[n,"done","Verified studio "+n]));
+    assert.equal(new Set(out.views.map(f=>f.image_id)).size,3);
+    for (const n of [1,2,3]) assert.equal(seen("/confirm/"+n+"/"+n)?.profile,String(n),"Incorrect storage for tab "+n);
+    await released();
+    console.log("PASS three simultaneous private displays, real pixel taps, isolated cookies and storage, three distinct screenshots");
+    await find("Open Collie’s browser 3");
+    if (process.env.COLLIE_TEST_PARALLEL_CARDS)
+        await writeFile(process.env.COLLIE_TEST_PARALLEL_CARDS,await raw("exec-out","screencap","-p"));
+    await tap("Open Collie’s browser 2");
+    await find("South studio");
+    await tap("Browser 3");
+    await find("West studio");
+    await tap("Browser 1");
+    await find("North studio");
+    assert.equal(events.filter(e=>e.path.startsWith("/parallel/")).length,3,"Human switch reloaded a tab");
+    await tap("Browser 2");
+    await tap("Clear data");await tap("Clear data");
+    await delay(800);
+    await shell("am","force-stop",pkg);
+    await launch();await find("Message Collie");
+    const checked=await result(await open(3,"check"));
+    assert.equal(checked.views.length,3);
+    assert.equal(seen("/storage/1/1")?.profile,"1");
+    assert.ok(seen("/storage/2/empty") && !seen("/storage/2/empty").profile);
+    assert.equal(seen("/storage/3/3")?.profile,"3");
+    await released();
+    console.log("PASS inline result cards reopen the right tabs, independent sign-ins persist across restart and clear per profile");
+    events.length=0;
+    const last=await open(2,"parallel",true);
+    await Promise.all([hit("/ready/1"),hit("/ready/2")]);
+    await delay(3300);
+    await tap("Take over");
+    await find("North studio");
+    await until("second browser surviving takeover",async()=>await count()===1 && await active());
+    await until("second notification surviving takeover",async()=>{
+        const keys=await notifications();
+        return !keys.has(5184) && keys.has(5185) && !keys.has(5186);
+    });
+    await hit("/confirm/2/2");
+    const remaining=await result(last);
+    assert.ok(!events.some(e=>e.path.startsWith("/confirm/1/")),"A revoked tap was delivered");
+    assert.match(remaining.stdout,/Verified studio 2/);
+    await released();
+    assert.ok(!(await notifications()).has(5185),"Last browser notification outlived its grant");
+    console.log("PASS takeover cancels one pending click while the second worker, notification and display continue");
+}
+
 try {
     // The AVD aliases the host's loopback at 10.0.2.2. No ADB tunnel or LAN listener.
     const base = "http://10.0.2.2:" + site.address().port, url = base + "/demo";
     await shell("am","force-stop",pkg);
     await launch();
     await find("Message Collie");
+    if (process.argv.includes("--parallel")) {
+        await parallel(base);
+    } else {
     const redirected = await startCase({session:"b-"+randomUUID(), prompt:"First message",
         responses:[answer("Superseded",20000),answer("Followed update")]});
     await steer("Choose green");
@@ -409,6 +517,7 @@ try {
     assert.equal((await hit("/storage/empty")).saved,false);
     await tap("Done");
     console.log("PASS clearing the test profile signs out and removes web storage");
+    }
 } finally {
     site.close();
     site.closeAllConnections();

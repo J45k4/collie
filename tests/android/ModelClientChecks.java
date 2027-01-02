@@ -174,6 +174,48 @@ public final class ModelClientChecks {
         throw new IOException("Unexpected model success");
     }
 
+    private static final String AUDIO = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\n" +
+        "a=ice-ufrag:test\r\na=ice-pwd:synthetic\r\na=fingerprint:sha-256 12:34\r\n" +
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=sctp-port:5000\r\n";
+
+    private String live() throws Exception {
+        JSONArray recent = new JSONArray()
+            .put(new JSONObject().put("kind", "user").put("text", "Hello"))
+            .put(new JSONObject().put("kind", "result").put("text", "private-tool-result"))
+            .put(new JSONObject().put("kind", "assistant").put("thread_id", 9).put("text", "other-thread"));
+        JSONObject offer = MainActivity.stockUiCall(new JSONObject().put("action", "live_offer")
+            .put("sdp", AUDIO).put("recent", recent));
+        try (PlatformTask task = task()) { return client.live(offer, task); }
+    }
+
+    private void voiceLogin() throws Exception {
+        reset();
+        wire.http(201, AUDIO);
+        check(AUDIO.equals(live()) && wire.sent.size() == 1 && wire.upgrades.isEmpty(), "Voice session allocation");
+        Exchange http = wire.sent.get(0);
+        JSONObject body = new JSONObject(http.data.toString("UTF-8"));
+        JSONObject session = body.getJSONObject("session");
+        check(http.disconnected && !http.getInstanceFollowRedirects() && "POST".equals(http.getRequestMethod())
+            && "https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas".equals(http.getURL().toString())
+            && "quicksilver=v2".equals(http.getRequestProperty("OpenAI-Alpha"))
+            && "start".equals(http.getRequestProperty("ChatGPT-Account-ID"))
+            && http.getRequestProperty("Authorization").startsWith("Bearer e30."), "Wrong voice login");
+        java.util.HashSet<UUID> ids = new java.util.HashSet<>();
+        for (String name : new String[]{"session-id", "thread-id", "x-session-id"})
+            ids.add(UUID.fromString(http.getRequestProperty(name)));
+        check(ids.size() == 3 && !body.toString().contains(KEY) && !body.toString().contains("e30.")
+            && "gpt-live-1.1-codex".equals(session.getString("model"))
+            && "client".equals(session.getJSONObject("delegation").getString("type"))
+            && "cove".equals(session.getJSONObject("audio").getJSONObject("output").getString("voice"))
+            && session.getJSONArray("initial_items").length() == 1 && session.toString().contains("Hello")
+            && !session.toString().contains("private-tool-result") && !session.toString().contains("other-thread"),
+            "Unbounded or incorrect voice session");
+        wire.http(429, "private diagnostic");
+        try { live(); throw new IOException("Unexpected voice replay"); }
+        catch (ModelClient.Rejected expected) { check(expected.status == 429, "Voice quota status"); }
+        check(wire.sent.size() == 2 && first.equals(store.activeEntry().id), "Replayed voice call on another account");
+    }
+
     private void rotate() throws Exception {
         first = store.addOrUpdate(credential("start", now + 8000), true).id;
         store.addOrUpdate(credential("expired", now - 1000), true);
@@ -343,6 +385,9 @@ public final class ModelClientChecks {
         accounts.saveKey(KEY);
         reset();
         check(accounts.usingGo() && !accounts.facts(new JSONObject()).toString().contains(KEY), "Go key restart");
+        boolean denied = false;
+        try { live(); } catch (IOException expected) { denied = true; }
+        check(denied && wire.sent.isEmpty() && wire.upgrades.isEmpty(), "Go credential used for voice");
         wire.http(200, ANSWER);
         check("Calculation finished".equals(send(false,false).getString("text"))
             && wire.upgrades.isEmpty(), "Go-only reply");
@@ -416,6 +461,8 @@ public final class ModelClientChecks {
         reset();
         client = new ModelClient(host, accounts, login, wire, link);
         check(!store.hasAuthentication() && !accounts.hasGo(), "Unexpected local login");
+        check(AUDIO.replace("synthetic", "answer").equals(live()) && wire.sent.isEmpty(), "Desktop voice offer");
+        link.requireAvailable();
         JSONArray cards = new JSONArray();
         try (PlatformTask task = task()) {
             task.run("begin", new JSONObject(), new JSONObject().put("text", PROMPT).put("attachments", new JSONArray()),
@@ -515,6 +562,7 @@ public final class ModelClientChecks {
         try {
             test.goOnly();
             test.rotate();
+            test.voiceLogin();
             test.idleSummary();
             test.boundaries();
             check(!test.key.exists(), "Removed key still on disk");

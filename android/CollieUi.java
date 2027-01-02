@@ -8,6 +8,7 @@ import org.json.*;
 final class CollieUi {
     final UiRenderer page;
     final AppWindowHost windows;
+    final VoiceCall voice;
     private final MainActivity host;
     private File workspace;
     private JSONObject state=new JSONObject(), pending=new JSONObject();
@@ -30,6 +31,7 @@ final class CollieUi {
         host=owner;
         page=new UiRenderer(owner,event -> { flush(); call("event",object("event",event)); });
         windows=new AppWindowHost(this);
+        voice=new VoiceCall(owner,this);
     }
     static JSONObject object(String key,Object value) {
         try { return new JSONObject().put(key,value); }
@@ -76,6 +78,18 @@ final class CollieUi {
             JSONObject command = reply.getJSONObject("command");
             JSONObject event = "event".equals(action) ? extras.optJSONObject("event") : null;
             boolean stock = !wasCustom && !nowCustom && "chat".equals(page());
+            if (voice.active() && (!stock || !mainChat() || "clear".equals(action) || "restore".equals(action))) voice.end();
+            if ("call_input".equals(action)) {
+                if (!voice.active()) return false;
+                int id = extras.getInt("call_id");
+                if ("spoken_turn".equals(command.optString("kind"))) {
+                    host.submitSpoken(extras.getString("text"), answer -> voice.answer(id, answer));
+                } else if ("save_mini".equals(command.optString("kind")) && "pomodoro".equals(command.optString("id"))) {
+                    host.miniApps.saveStock("pomodoro", command.getJSONObject("state"), false);
+                    voice.answer(id, "Focus timer started.");
+                } else voice.end();
+                return true;
+            }
             // A cold start can mount the transcript before its first layout,
             // when the renderer cannot tell that the user was at the end.
             // Follow only a full history load, never a later account check.
@@ -126,7 +140,9 @@ final class CollieUi {
                 }
                 if (prepared!=null) return false;
             }
-            if (command.optString("kind").startsWith("release_")) {
+            if (command.optString("kind").startsWith("voice_")) {
+                voice.handle(command, event, stock && mainChat());
+            } else if (command.optString("kind").startsWith("release_")) {
                 if (!wasCustom && !nowCustom && event != null)
                     ReleaseUpdates.get(host).event(host,event,command);
             } else if (command.optString("kind").startsWith("media_")) {
@@ -136,6 +152,7 @@ final class CollieUi {
             } else host.uiEffect(command, stock && composerSubmit(event));
             return true;
         } catch (Exception error) {
+            voice.end();
             android.util.Log.e("Collie", "UI bridge failed", error);
             if (host.selfUi!=null && host.selfUi.usingCustomUi()) {
                 host.selfUi.enterSafeBoot("Custom UI renderer failed: "+MainActivity.safe(error));
@@ -156,9 +173,14 @@ final class CollieUi {
             || ("submit".equals(event.optString("type")) && "draft".equals(event.optString("action"))
                 && key.equals(thread ? "thread-draft" : "composer-draft"));
     }
+    private boolean mainChat() {
+        return state.optInt("thread_id") == 0 && state.optBoolean("voice_ready") &&
+            (state.optString("mini_open").isEmpty() || "inline".equals(state.optString("window_mode")) ||
+             "float".equals(state.optString("window_mode")));
+    }
     boolean acceptsVoice(int lane) {
         flush();
-        return "chat".equals(page()) && state.optInt("thread_id") == lane &&
+        return !voice.active() && "chat".equals(page()) && state.optInt("thread_id") == lane &&
             state.optString("draft").isEmpty() && (state.optString("mini_open").isEmpty()
                 || "inline".equals(state.optString("window_mode")) || "float".equals(state.optString("window_mode")));
     }
@@ -172,6 +194,12 @@ final class CollieUi {
     }
     void dictation(String text, boolean send) {
         try { call("dictation", object("text", text).put("normalized", ClockText.normalize(text)).put("voice_launch", send)); }
+        catch (JSONException error) { throw new IllegalArgumentException(error); }
+    }
+    void callInput(int id, String text, String normalized) {
+        flush();
+        if (!voice.active()) return;
+        try { call("call_input", object("text", text).put("normalized", normalized).put("call_id", id)); }
         catch (JSONException error) { throw new IllegalArgumentException(error); }
     }
     void reloadRuntime() {
@@ -251,6 +279,13 @@ final class CollieUi {
         else { workerStreams.remove(Long.toString(id));update(object("worker_streams",workerStreams)); }
     }
     void toBottom(boolean force) {
+        if (force && voice.active()) {
+            flush();
+            // The call panel and the new transcript can both change height
+            // in this frame. Let Android measure them before following chat.
+            page.postOnAnimation(() -> { if (voice.active()) page.bottom("chat-scroll", true); });
+            return;
+        }
         int thread = state.optInt("thread_id");
         page.bottom(thread > 0 ? "thread-scroll" : "chat-scroll", force);
     }

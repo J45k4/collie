@@ -33,6 +33,18 @@ import org.json.*;
 /** Generic native adapter for Flexscript UI wire ABI1. No Collie screen policy. */
 final class UiRenderer extends FrameLayout {
     interface Events { void dispatch(JSONObject event); }
+    // TextView normally turns the action key into a newline when the
+    // editor wraps. Allow an explicit Send key while still wrapping pasted
+    // and longer messages. Leave ordinary multiline editors unchanged.
+    private static final class Editor extends EditText {
+        boolean sendKey;
+        Editor(Activity activity) { super(activity); }
+        @Override public android.view.inputmethod.InputConnection onCreateInputConnection(EditorInfo info) {
+            android.view.inputmethod.InputConnection input=super.onCreateInputConnection(info);
+            if (input!=null && sendKey) info.imeOptions &= ~EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+            return input;
+        }
+    }
     private static final class Node {
         String key, kind, text = "", action = "";
         long actionId;
@@ -192,7 +204,7 @@ final class UiRenderer extends FrameLayout {
             ScrollView scroll = new ScrollView(activity); scroll.setFillViewport(true); view = scroll; break;
         case "text": view = new TextView(activity); break;
         case "button": view = new Button(activity); break;
-        case "input": view = new EditText(activity); break;
+        case "input": view = new Editor(activity); break;
         case "check": Switch toggle = new Switch(activity); toggle.setShowText(false); view = toggle; break;
         case "image":
             if (key.equals("media-surface") && props.optString("source").startsWith("resource:collie/stream/")) {
@@ -260,17 +272,18 @@ final class UiRenderer extends FrameLayout {
                     }
                 }
                 if (view instanceof EditText) {
-                    EditText input=(EditText)view;
+                    Editor input=(Editor)view;
                     input.setHint(node.text);
                     input.setHintTextColor(color(props,"hint_color",Color.GRAY));
                     String caps=props.optString("autocapitalize","none");
                     String options=props.optString("single_line")+":"+props.optString("ime")+":"+caps;
                     if (!options.equals(node.inputOptions)) {
+                        input.sendKey=props.optString("ime").equals("send_key");
                         input.setSingleLine(number(props,"single_line",0)>0);
                         int capital=caps.equals("sentences")?android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES:caps.equals("words")?android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS:caps.equals("characters")?android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS:0;
                         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | capital |
                                            (number(props,"single_line",0)>0?0:android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE));
-                        input.setImeOptions((props.optString("ime").equals("send")?EditorInfo.IME_ACTION_SEND:EditorInfo.IME_ACTION_DONE)|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+                        input.setImeOptions((input.sendKey || props.optString("ime").equals("send")?EditorInfo.IME_ACTION_SEND:EditorInfo.IME_ACTION_DONE)|EditorInfo.IME_FLAG_NO_EXTRACT_UI);
                         node.inputOptions=options;
                     }
                     input.setMaxLines(number(props,"max_lines",5));

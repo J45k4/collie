@@ -121,6 +121,46 @@ final class ModelClient {
         Rejected(int status) { this.status = status; }
     }
 
+    // Only the offer uses the model connection. DTLS audio and the ordered
+    // event channel terminate on this phone, including with a desktop login.
+    String live(JSONObject offer, PlatformTask job) throws Exception {
+        if (desktop != null && desktop.enabled()) {
+            JSONObject reply = desktop.live(offer, job);
+            if (reply != null) return reply.getString("sdp");
+            job.check(); // Only an unreachable, read-only preflight falls back.
+        }
+        JSONObject answer = accounts.run(job, false, true, route -> {
+            if (route.go()) throw new IOException();
+            if (route.switched) { login.clearResult(); host.providerChanged(null); }
+            JSONObject auth = login.refreshIfNeeded(route.entry);
+            for (int attempt = 0; ; ++attempt) {
+                job.check();
+                JSONObject transport = host.engineAt(job.root, 8, new JSONObject().put("action", "live_transport")
+                    .put("config", new JSONObject()).put("offer", offer).put("auth", auth));
+                URL url = new URL(transport.getString("url"));
+                if (!"https".equals(url.getProtocol()) || !"chatgpt.com".equals(url.getHost())) throw new IOException();
+                HardwareNetwork.ModelRoute path = host.modelRoute();
+                HttpsURLConnection c = wire.connect(url, path == null ? HardwareVpn.modelNetwork() : path.network());
+                job.connection = c;
+                try {
+                    int status = upload(c, transport, transport.getJSONObject("body").toString()
+                        .getBytes(StandardCharsets.UTF_8), 8000, 15000, job);
+                    job.check();
+                    if (status == 200 || status == 201)
+                        return new JSONObject().put("sdp", MainActivity.read(c.getInputStream(), 24576));
+                    // A usage limit on voice doesn't exhaust the chat quota.
+                    if (status != 401 || attempt != 0) throw new Rejected(status);
+                } finally {
+                    job.connection = null;
+                    c.disconnect();
+                }
+                auth = login.forceRefresh(route.entry);
+                if (auth == null) throw new Rejected(401);
+            }
+        });
+        return answer.getString("sdp");
+    }
+
     private IOException error(File root, JSONObject base, String provider, int status, String body) throws Exception {
         JSONObject problem = host.engineAt(root, 8, new JSONObject().put("config", base.getJSONObject("config"))
             .put("action", "transport_error").put("provider", provider).put("status", status).put("body", body));
@@ -198,23 +238,7 @@ final class ModelClient {
         HttpsURLConnection c = wire.connect(url, network);
         job.connection = c;
         try {
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(connectMs);
-            c.setReadTimeout(readMs);
-            c.setRequestMethod(transport.getString("method"));
-            c.setDoOutput(true);
-            JSONObject headers = transport.getJSONObject("headers");
-            for (java.util.Iterator<String> keys = headers.keys(); keys.hasNext();) {
-                String name = keys.next();
-                c.setRequestProperty(name, headers.getString(name));
-            }
-            c.setFixedLengthStreamingMode(data.length);
-            job.checkUpload();
-            try (OutputStream out = c.getOutputStream()) {
-                if (job.guardedUpload()) job.checkUpload();
-                out.write(data);
-            }
-            int status = c.getResponseCode();
+            int status = upload(c, transport, data, connectMs, readMs, job);
             if (status == 401 || (go && status == 403)) throw new Rejected(status);
             if (status != 200) throw error(job.root, base, provider, status, errorBody(c));
             String type = c.getContentType();
@@ -225,6 +249,27 @@ final class ModelClient {
             job.connection = null;
             c.disconnect();
         }
+    }
+
+    private static int upload(HttpsURLConnection c, JSONObject transport, byte[] data, int connectMs,
+                              int readMs, PlatformTask job) throws Exception {
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(connectMs);
+        c.setReadTimeout(readMs);
+        c.setRequestMethod(transport.getString("method"));
+        c.setDoOutput(true);
+        JSONObject headers = transport.getJSONObject("headers");
+        for (java.util.Iterator<String> keys = headers.keys(); keys.hasNext();) {
+            String name = keys.next();
+            c.setRequestProperty(name, headers.getString(name));
+        }
+        c.setFixedLengthStreamingMode(data.length);
+        job.checkUpload();
+        try (OutputStream out = c.getOutputStream()) {
+            job.checkUpload();
+            out.write(data);
+        }
+        return c.getResponseCode();
     }
 
     private JSONObject readEvents(HttpsURLConnection c, String provider, PlatformTask job,

@@ -49,14 +49,14 @@ fn box_profile_facts(data){
     return data;
 }
 fn box_profile_remove(id){
-    if box_proc || sv_task(0){return box_status(box_owned(),"Stop the desktop and finish the current reply first.");}
+    if bx_proc(bx_current()) || sv_task(0){return box_status("Stop the desktop and finish the current reply first.");}
     let path=box_profile_path(id,0);
-    if !path{return box_status(0,"This Firefox profile is unavailable.");}
+    if !path{return box_status("This Firefox profile is unavailable.");}
     let fd=box_profile_lock(path);
-    if fd<0{return box_status(0,"Firefox is still using this profile. Try again after it closes.");}
+    if fd<0{return box_status("Firefox is still using this profile. Try again after it closes.");}
     // Never follow browser-created links or cross into another filesystem.
     let ok=sv_run_process(h_args("/usr/bin/rm","-rf","--one-file-system","--",path,0),"/",15000);
     h_close(fd);
-    if !ok{return box_status(0,"Couldn't clear all Firefox data. Try again.");}
-    return box_status(0,"");
+    if !ok{return box_status("Couldn't clear all Firefox data. Try again.");}
+    return box_status("");
 }

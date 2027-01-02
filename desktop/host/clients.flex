@@ -76,7 +76,7 @@ fn hub_publish(packet){
             let run="";if cj_int(sv_task(0),"web"){run=cj_text(data,"steer_id");}
             sh_s(safe,"steer_id",run);
         }
-        if box_phone || box_profile{
+        if bx_private(){
             if cj_get(safe,"box_running"){sh_b(safe,"box_running",0);}
             if cj_get(safe,"box_manual"){sh_b(safe,"box_manual",0);}
             if cj_get(safe,"box_starting"){sh_b(safe,"box_starting",0);}
@@ -150,7 +150,7 @@ fn hub_native(hello,rights){
 }
 fn hub_native_close(){
     sb_disconnect();
-    if box_proc && (box_phone || box_profile || !hub_ready(hub_web)){box_stop();}
+    if bx_proc(bx_current()) && (bx_private() || !hub_ready(hub_web)){box_stop();}
     ct_shutdown();
     if box_viewer{syscall(11,box_viewer,BOX_VIDEO_BYTES,0,0,0,0);}
     box_viewer=0;box_linux=box_host_linux(box_host_automated);box_serial=0;box_adb_port=0;box_offline=box_host_automated;
@@ -216,7 +216,7 @@ fn hub_command(c,command){
         sh_b(command,"from_web",1);
         if mr_kind(command){return scm_enqueue(command);}
         if h_equal(kind,"box_input"){
-            if box_owned() && !box_revoked && !box_phone && !box_profile && box_manual &&
+            if box_owned() && !bx_revoked(bx_current()) && !bx_private() && bx_manual(bx_current()) &&
                h_equal(cj_text(command,"chat_session"),scm_active()){
                 return sv_enqueue_input(command);
             }
@@ -227,7 +227,7 @@ fn hub_command(c,command){
             !h_has("|submit|steer|cancel|idle_summary_setting|permission_decision|permission|new_session|open_session|refresh_account|resume_main|discard_script|box_start|box_stop|box_take|box_release|",h_cat3("|",kind,"|")){
             return hub_conflict();
         }
-        if (h_equal(kind,"box_stop") || h_equal(kind,"box_take") || h_equal(kind,"box_release")) && (box_phone || box_profile){
+        if (h_equal(kind,"box_stop") || h_equal(kind,"box_take") || h_equal(kind,"box_release")) && (bx_private()){
             return hub_conflict();
         }
     }else if cj_get(command,"web_version") || cj_get(command,"from_web"){return 0;}

@@ -55,6 +55,11 @@ final class ClockActions {
         return true;
     }
 
+    String spokenReceipt() {
+        if (!sent) return "Check the Clock request in chat.";
+        return seconds > 0 ? "Timer sent to Clock." : "Alarm sent to Clock.";
+    }
+
     private void replace(AlarmDraft next, int duration, int lane, String text) {
         alarm = next;
         seconds = duration;

@@ -6,6 +6,7 @@ import "permissions.flex";
 import "../lib/threads.flex";
 import "../lib/login.flex";
 import "../providers/codex.flex";
+import "../providers/live.flex";
 import "../providers/images.flex";
 import "../providers/stream.flex";
 import "../providers/imagegen.flex";
@@ -103,6 +104,31 @@ fn ch_observe(s,o){
     ch_deliver_steering(s,cj_get(p,"steering"));
     ch_set_pending(s,0);j_set(s,"step",j_need(loop,"round"));j_set(s,"phase",j_string("next"));return 0;
 }
+fn ch_browser_view(file){
+    if !file || j_kind(file)!=4 || !h_equal(cj_text(file,"type"),"image") ||
+       h_len(cj_text(file,"image_id"))!=64 || h_len(cj_text(file,"browser_id"))!=36{return 0;}
+    let title=h_trim(cj_text(file,"title"));let end=h_find(title,"\n");
+    if end>=0{title=h_trim(h_slice(title,end));}
+    j_set(file,"title",j_string(ag_clip(title,256)));
+    return 1;
+}
+fn ch_browser_cards(card,browser){
+    if !browser || cj_int(ch_config,"agent_id") || !cj_int(ch_config,"browser_control"){return 0;}
+    if j_kind(browser)!=3{
+        if ch_browser_view(browser){j_set(card,"browser_result",browser);}
+        return 0;
+    }
+    if j_count(browser)>3{return 0;}
+    let results=j_array();let used=0;let i=0;
+    while i<j_count(browser){
+        let file=j_at(browser,i);i=i+1;let slot=cj_int(file,"browser_slot");
+        if slot>=1 && slot<=3 && !(used&(1<<slot)) && ch_browser_view(file){
+            used=used|(1<<slot);j_push(results,file);
+        }
+    }
+    if j_count(results){j_set(card,"browser_results",results);}
+    return 0;
+}
 fn ch_reply(s,reply,browser){
     let loop=cha_loop(s);let call=cj_get(reply,"tool_call");
     if !h_equal(cj_text(s,"phase"),"model") || !h_equal(cj_text(loop,"phase"),"model"){
@@ -127,14 +153,7 @@ fn ch_reply(s,reply,browser){
         j_set(s,"last_result",j_string(answer));let card=ch_card(s,"assistant",answer,0);
         // A host-confirmed browser result is part of the visible reply only.
         // Do not change message numbering or feed a UI action back to the model.
-        if browser && !cj_int(ch_config,"agent_id") && cj_int(ch_config,"browser_control") &&
-            h_equal(cj_text(browser,"type"),"image") && h_len(cj_text(browser,"image_id"))==64 &&
-            h_len(cj_text(browser,"browser_id"))==36{
-            let title=h_trim(cj_text(browser,"title"));let end=h_find(title,"\n");
-            if end>=0{title=h_trim(h_slice(title,end));}
-            j_set(browser,"title",j_string(ag_clip(title,256)));
-            j_set(card,"browser_result",browser);
-        }
+        ch_browser_cards(card,browser);
         j_set(s,"phase",j_string("done"));
     }else{j_set(s,"phase",j_string("next"));}
     return 0;
@@ -426,6 +445,7 @@ fn ch_host(request){
         }
         return out;
     }
+    if h_equal(action,"live_transport"){return lv_transport(cj_get(request,"auth"),cj_get(request,"offer"));}
     if h_equal(action,"authenticate"){
         let raw=j_need(request,"auth");
         if h_equal(cj_text(raw,"auth_mode"),"opencode_go"){

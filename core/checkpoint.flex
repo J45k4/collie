@@ -2,6 +2,7 @@
 // offsets are serialized. The same source/SDK must produce identical bytecode.
 // Storage, capability-budget and execution hooks are supplied by the platform.
 import "signals.flex";
+import "delegation.flex";
 global cv_resume=0;
 global cv_path=0;
 global cv_call_id=0;
@@ -66,7 +67,7 @@ fn cv_execute(index){
     if cv_resume {if cv_checkpoint_read(){cv_start_slice();vm_continue();}}else{cv_start_slice();vm_execute(index);}
     if cv_slice_ms{cv_slice_elapsed=vm_now()-cv_slice_start;}
     if vm_yielded<0 && !sg_valid_yield(vm_yielded){cv_checkpoint_error("VM signal has no matching request.");}
-    if vm_yielded>0 && ag_owner {cv_checkpoint_error("Only the main coordinator may await running workers.");}
+    if vm_yielded>0 && ag_owner && !dg_voice_wait(vm_yielded){cv_checkpoint_error("Only the main coordinator may await running workers.");}
     if vm_yielded && !vm_error {cv_checkpoint_write();}
     if !vm_yielded || vm_error {cv_remove(cv_path);}return vm_acc;
 }

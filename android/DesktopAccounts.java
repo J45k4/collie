@@ -17,7 +17,7 @@ final class DesktopAccounts {
     private static final MediaType PART = MediaType.parse("application/octet-stream");
     private static final byte[] EMPTY = "{}".getBytes(StandardCharsets.UTF_8);
     private final PairingFile storage;
-    private final OkHttpClient client;
+    private final OkHttpClient client, probes;
     private final Runnable changed;
     private volatile Link link;
     private volatile String state = "saved", provider = "", label = "";
@@ -43,6 +43,10 @@ final class DesktopAccounts {
             .retryOnConnectionFailure(false).connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(17, TimeUnit.SECONDS).writeTimeout(8, TimeUnit.SECONDS)
             .callTimeout(22, TimeUnit.SECONDS).build();
+        // A proxy can retire the connection while the caller is speaking.
+        // Status carries only a size and cannot start a model request. Never
+        // replay the offer, a prompt, or any of the single-use upload parts.
+        probes = client.newBuilder().retryOnConnectionFailure(true).build();
         byte[] raw = null;
         try {
             raw = storage.load(2048);
@@ -96,7 +100,7 @@ final class DesktopAccounts {
         if (token != null) request.header("Authorization", "Bearer " + token);
         if (ticket != null) request.header("X-Collie-Ticket", ticket);
         if (part) request.header("X-Collie-Offset", Integer.toString(at));
-        Call call = client.newCall(request.build());
+        Call call = ("status".equals(action) ? probes : client).newCall(request.build());
         if (!part && !"next".equals(action)) call.timeout().timeout(7, TimeUnit.SECONDS);
         return call;
     }
@@ -108,12 +112,14 @@ final class DesktopAccounts {
         finally { Arrays.fill(raw, (byte)0); }
     }
     static final class Problem extends IOException {
-        Problem(String text) { super(text); }
+        final String voiceHint;
+        Problem(String text) { this(text, "Check desktop link"); }
+        Problem(String text, String voiceHint) { super(text); this.voiceHint = voiceHint; }
     }
     private Problem rejection(int code) {
         if (code == 401) {
             state("revoked");
-            return new Problem("Desktop access was revoked. Open Accounts to link again or use phone accounts.");
+            return new Problem("Desktop access was revoked. Open Accounts to link again or use phone accounts.", "Link desktop again");
         }
         if (code == 429) return new Problem("The desktop is busy. Try again shortly.");
         state("error");
@@ -122,7 +128,17 @@ final class DesktopAccounts {
 
     // Only display local messages. A provider diagnostic can include request
     // details and must never be treated as an Android login rejection.
-    private Problem modelError(String reason) {
+    private Problem modelError(String reason, boolean live) {
+        if (live) {
+            // A voice limit does not exhaust the desktop's text quota.
+            switch (reason) {
+                case "quota": return new Problem("Desktop voice quota exhausted.", "Voice limit reached");
+                case "login":
+                case "unavailable": return new Problem("Check desktop ChatGPT login.", "Sign in on desktop");
+                case "unsupported": return new Problem("Unsupported desktop request.", "Update desktop");
+                default: return new Problem("Desktop voice setup failed.", "Couldn’t connect");
+            }
+        }
         switch (reason) {
             case "login":
                 state("login");
@@ -238,6 +254,15 @@ final class DesktopAccounts {
 
     JSONObject response(JSONObject body, boolean compact, JSONObject base, PlatformTask job,
                         Object preview) throws Exception {
+        return exchange(body, compact, base, job, preview, false);
+    }
+
+    JSONObject live(JSONObject offer, PlatformTask job) throws Exception {
+        return exchange(offer, false, null, job, null, true);
+    }
+
+    private JSONObject exchange(JSONObject body, boolean compact, JSONObject base, PlatformTask job,
+                                Object preview, boolean live) throws Exception {
         Link current = link;
         if (current == null || !current.enabled) return null;
         job.check();
@@ -252,7 +277,7 @@ final class DesktopAccounts {
         try {
             JSONObject stream = null;
             int at = 0, received = 0;
-            long deadline = android.os.SystemClock.elapsedRealtime() + 300000;
+            long deadline = android.os.SystemClock.elapsedRealtime() + (live ? 25000 : 300000);
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 boolean uploading = at < data.length;
                 if (uploading && job.guardedUpload()) job.checkUpload();
@@ -274,8 +299,15 @@ final class DesktopAccounts {
                         if (end < 1) throw new IOException();
                         received += (int)end + 1;
                         JSONObject item = new JSONObject(source.readUtf8(end + 1));
-                        if (item.has("error")) throw modelError(item.optString("reason"));
+                        if (item.has("error")) throw modelError(item.optString("reason"), live);
                         String route = item.getString("provider");
+                        if (live) {
+                            if (!"codex".equals(route) || !source.exhausted() || link != current ||
+                                    !(item.opt("sdp") instanceof String) || item.getString("sdp").length() > 24576)
+                                throw new IOException();
+                            complete = true;
+                            return item;
+                        }
                         boolean websocket = item.getBoolean("websocket");
                         if (stream == null) {
                             if (!"codex".equals(route) && !ModelAccounts.GO.equals(route)) throw new IOException();

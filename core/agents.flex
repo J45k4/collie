@@ -14,6 +14,11 @@ fn ag_terminal(status){return h_equal(status,"done") || h_equal(status,"failed")
 // A scoped job is never reopened as a general worker, even if its grant is
 // missing or the app restarted between the claim and the first observation.
 fn ag_scoped(row){return row && h_starts(ag_text(row,6),"@delegate/");}
+// A spoken background request runs a normal worker. Its first and only
+// instruction belongs to the caller, so it cannot be repurposed by the VM.
+fn ag_voice(row){return row && h_starts(ag_text(row,6),"@voice/");}
+fn ag_once(row){return ag_scoped(row) || ag_voice(row);}
+fn ag_once_key(key){return h_starts(key,"@delegate/") || h_starts(key,"@voice/");}
 fn ag_reserved(name){return h_starts(name,"collie_");}
 fn ag_schema_valid(table,names,kinds){
     let columns=load64(table+16);if fd_size(columns)!=h_count(names){return cw_fail("Reserved worker table has an incompatible schema.");}let i=0;
@@ -49,7 +54,7 @@ fn ag_message(id,role,text,kind,key,revision){
 fn ag_clip(text,limit){let n=h_len(text);if n<=limit{return text;}n=limit;while n>0 && (load8(text+n)&192)==128{n=n-1;}return h_slice(text,n);}
 fn ag_summary(row){
     let out=db_list();db_add(out,db_int(flexdb_rowid(row)));let values=db_list();
-    let size=128;if ag_scoped(row){size=96;}
+    let size=128;if ag_once(row){size=96;}
     let i=0;while i<8{
         let value=flexdb_cell(row,i);
         if flexdb_kind(value)==2{
@@ -67,12 +72,12 @@ fn ag_summaries(){
     let t=ag_table("collie_workers");let rows=load64(t+24);let i=fd_size(rows);let recent=0;
     while i>0 && recent<8{
         i=i-1;let row=fd_table_row(t,i);
-        if ag_scoped(row) && ag_terminal(ag_text(row,2)){recent=recent+1;}
+        if ag_once(row) && ag_terminal(ag_text(row,2)){recent=recent+1;}
     }
     let first=i;let out=db_list();i=0;
     while i<fd_size(rows){
         let row=fd_table_row(t,i);
-        if i>=first || !ag_scoped(row) || !ag_terminal(ag_text(row,2)){db_add(out,ag_summary(row));}
+        if i>=first || !ag_once(row) || !ag_terminal(ag_text(row,2)){db_add(out,ag_summary(row));}
         i=i+1;
     }
     return out;
@@ -85,9 +90,9 @@ fn ag_active(){let t=ag_table("collie_workers");let rows=load64(t+24);let n=0;le
 fn ag_create(title,task,key){
     let t=ag_table("collie_workers");let old=ag_find(t,6,key,-1);
     if old {if !h_equal(ag_text(old,0),title) || !h_equal(ag_text(old,1),task){return cw_fail("Worker request key was reused with different input.");}return db_int(flexdb_rowid(old));}
-    if !h_starts(key,"@delegate/") && fd_size(load64(t+24))>=64{
+    if !ag_once_key(key) && fd_size(load64(t+24))>=64{
         let i=0;let durable=0;
-        while i<fd_size(load64(t+24)){if !ag_scoped(fd_table_row(t,i)){durable=durable+1;}i=i+1;}
+        while i<fd_size(load64(t+24)){if !ag_once(fd_table_row(t,i)){durable=durable+1;}i=i+1;}
         if durable>=64{return cw_fail("This workspace already has 64 workers.");}
     }
     if ag_active()>=8{return cw_fail("At most eight active workers are allowed.");}
@@ -99,7 +104,7 @@ fn ag_dispatch(r){
     if h_equal(op,"worker_list"){if db_count(r)!=1{return cw_fail("worker_list takes no arguments.");}return ag_summaries();}
     if h_equal(op,"worker_start"){
         if ag_owner {return cw_fail("Only the main conversation can start workers.");}
-        if h_starts(ag_key,"@delegate/"){return cw_fail("Reserved request key.");}
+        if ag_once_key(ag_key){return cw_fail("Reserved request key.");}
         if db_count(r)!=3 || db_kind(db_at(r,1))!=2 || db_kind(db_at(r,2))!=2 || db_bytes(db_at(r,1))<1 || db_bytes(db_at(r,1))>160 || db_bytes(db_at(r,2))<1 || db_bytes(db_at(r,2))>16384{return cw_fail("worker_start requires a title (1..160 bytes) and task (1..16384 bytes).");}
         ag_sequence=ag_sequence+1;let key=h_cat3(ag_key,":start:",h_int(ag_sequence));return ag_create(db_word(db_at(r,1)),db_word(db_at(r,2)),key);
     }
@@ -119,11 +124,11 @@ fn ag_dispatch(r){
     }
     if ag_owner{return cw_fail("Only the main conversation can manage workers.");}
     if h_equal(op,"worker_cancel") && db_count(r)==2{
-        if ag_scoped(row) && ag_terminal(ag_text(row,2)){return cw_fail("Delegated task already finished.");}
+        if ag_once(row) && ag_terminal(ag_text(row,2)){return cw_fail("Delegated task already finished.");}
         if ag_update(db_word(id),"cancelled",0,""){return db_int(1);}return 0;
     }
     if h_equal(op,"worker_send") && db_count(r)==3{
-        if ag_scoped(row){return cw_fail("A delegated goal is fixed. Start a new delegation for follow-up work.");}
+        if ag_once(row){return cw_fail("A delegated goal is fixed. Start a new delegation for follow-up work.");}
         let text=db_at(r,2);if db_kind(text)!=2 || db_bytes(text)<1 || db_bytes(text)>16384{return cw_fail("Worker messages must contain 1..16384 bytes.");}
         ag_sequence=ag_sequence+1;let key=h_cat3(ag_key,":send:",h_int(ag_sequence));let old=ag_find(ag_table("collie_messages"),4,key,-1);if old{if ag_number(old,0)!=db_word(id) || !h_equal(ag_text(old,2),db_word(text)){return cw_fail("Message request key was reused with different input.");}return db_int(1);}
         let revision=ag_number(row,5)+1;let v=ag_values(row);ag_replace(v,5,flexdb_int(cw_db,revision));let status=ag_text(row,2);if ag_terminal(status){if ag_active()>=8{return cw_fail("At most eight active workers are allowed.");}ag_replace(v,2,flexdb_text(cw_db,"queued"));}ag_replace(v,4,flexdb_text(cw_db,""));
@@ -151,17 +156,20 @@ fn ag_host(request){
         let status=ag_text(row,2);
         if h_equal(action,"claim") && h_equal(status,"queued"){ok=ag_update(id,"running",0,"");}
         else if h_equal(action,"pause") && (h_equal(status,"running") || h_equal(status,"waiting")){
-            if ag_scoped(row){ok=ag_update(id,"cancelled",0,"Delegation ended with its original turn.");}
+            if ag_once(row){ok=ag_update(id,"cancelled",0,"Delegation ended with its original turn.");}
             else{ok=ag_update(id,"paused",0,"App stopped. Resume this worker to continue.");}
         }
-        else if h_equal(action,"resume") && !ag_scoped(row) && h_equal(status,"paused") && ag_active()<8{ok=ag_update(id,"queued",0,"");}
-        else if h_equal(action,"cancel") && (!ag_scoped(row) || !ag_terminal(status)){ok=ag_update(id,"cancelled",0,"");}
+        else if h_equal(action,"resume") && !ag_once(row) && h_equal(status,"paused") && ag_active()<8{ok=ag_update(id,"queued",0,"");}
+        else if h_equal(action,"cancel") && (!ag_once(row) || !ag_terminal(status)){ok=ag_update(id,"cancelled",0,"");}
         else if h_equal(action,"append") && !h_equal(status,"cancelled"){
             let text=j_s(request,"text");if h_len(text)<=32768{ok=ag_message(id,j_s(request,"role"),text,j_s(request,"kind"),h_cat3(h_int(id),":",j_s(request,"key")),ag_number(row,5));}
         }
-        else if h_equal(action,"finish") && !ag_scoped(row) && !h_equal(status,"cancelled"){
+        else if h_equal(action,"finish") && !ag_scoped(row) && !h_equal(status,"cancelled") && !(ag_voice(row) && ag_terminal(status)){
             let next=j_s(request,"status");if ag_number(row,5)>ag_n(request,"revision"){next="queued";}
-            if h_equal(next,"done") || h_equal(next,"failed") || h_equal(next,"paused") || h_equal(next,"queued"){ok=ag_update(id,next,j_s(request,"result"),j_s(request,"error"));}
+            // A cancelled task's failure transition can beat the scheduler's
+            // cancel command. Never expose a stopped voice request as resumable.
+            if ag_voice(row) && h_equal(next,"paused"){ok=ag_update(id,"cancelled",0,"");}
+            else if h_equal(next,"done") || h_equal(next,"failed") || h_equal(next,"paused") || h_equal(next,"queued"){ok=ag_update(id,next,j_s(request,"result"),j_s(request,"error"));}
         }
     }
     if !ok{flexdb_rollback(cw_db);j_set(out,"changed",j_bool(0));return out;}

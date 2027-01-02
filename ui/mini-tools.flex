@@ -303,7 +303,7 @@ view mini_screen(){
                 button("terminal-new",action:"terminal_new",text:"＋ New",description:"Start a new shell in the current project",align:"center",min_height:38,padding_x:7,color:"#c5e3ae",background:"#23372c",radius:10,size:14);
             }
             if (h_equal(id,"container") || h_equal(id,"android")) && (cu_n("box_running") || cu_n("box_starting")){
-                button("box-stop",action:"box_stop",text:"Stop",description:cu_box_stop_hint(),align:"center",min_height:46,padding_x:7,color:"#ffbab4",background:"#32272b",radius:12,size:14);
+                button("box-stop",action:"box_stop",text:cu_box_stop_label(),description:cu_box_stop_hint(),align:"center",min_height:46,padding_x:7,color:"#ffbab4",background:"#32272b",radius:12,size:14);
             }
             if h_equal(id,"streams") && (cu_n("media_video") || cu_n("media_audio")){
                 button("media-stop",action:"media_stop",text:"Stop",description:"Stop playback",align:"center",min_height:48,padding_x:aw_padding(15,9),color:"#ffbab4",background:"#32272b",radius:12,size:14);

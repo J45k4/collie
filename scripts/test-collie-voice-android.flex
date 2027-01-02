@@ -9,8 +9,11 @@ fn voice_build(){
     let jar=h_join(ab_sdk,"platforms/android-36/android.jar");let manifest=qa_path("AndroidManifest.xml");
     h_save(manifest,"<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"org.flexscript.collie.test\">\n<uses-sdk android:minSdkVersion=\"26\" android:targetSdkVersion=\"36\"/>\n<instrumentation android:name=\"org.flexscript.collie.ClockVoiceTest\" android:targetPackage=\"org.flexscript.collie\"/>\n<application android:hasCode=\"true\"/>\n</manifest>\n");
     let classes=qa_dir("classes");let dex=qa_dir("dex");
-    let args=h_args("javac","-classpath",h_cat3(jar,":",qa_bin("classes")),"--release","11","-d");
-    h_add(args,classes);h_add(args,"tests/collie/ClockVoiceTest.java");h_ok(args);
+    let dependencies=ab_join(ab_files(qa_bin("dependencies"),".jar",1),":");
+    let path=h_cat3(h_cat3(jar,":",qa_bin("classes")),":",dependencies);
+    let args=h_args("javac","-classpath",path,"--release","11","-d");
+    h_add(args,classes);h_add(args,"tests/collie/ClockVoiceTest.java");h_add(args,"tests/collie/VoiceCallChecks.java");
+    h_add(args,"tests/collie/LiveVoiceChecks.java");h_ok(args);
     args=h_args(h_join(voice_tools,"d8"),"--lib",jar,"--min-api","26","--output");h_add(args,dex);
     qa_append(args,ab_files(classes,".class",1));h_ok(args);
     let apk=qa_path("voice.apk");let signer=h_join(voice_tools,"apksigner");
@@ -44,10 +47,34 @@ fn main(argc,argv){
         h_assert(!h_status(check) && h_has(h_out(check),"uid="),"Install the matching debug build of Collie for --captures");
     }
     let cmd=voice_cmd("install --no-incremental -r");h_add(cmd,apk);h_ok(cmd);
+    let calls=qa_arg("--calls");let rtc=qa_arg("--webrtc");
+    h_assert(!calls || !rtc,"Run --webrtc and --calls separately");
     cmd=voice_cmd("shell am instrument -w");
+    if rtc{h_timeout=150000;qa_append(cmd,qa_words("-e webrtc yes"));}
+    if calls{qa_append(cmd,qa_words("-e calls yes"));}
     if captures{qa_append(cmd,qa_words("-e capture yes"));}
     h_add(cmd,"org.flexscript.collie.test/org.flexscript.collie.ClockVoiceTest");
-    let result=h_out(h_ok(cmd));qa_line(result);h_assert(h_has(result,"PASS voice alarm"),"Voice instrumentation failed");
+    let result=h_out(h_ok(cmd));qa_line(result);
+    if rtc{
+        h_assert(h_has(result,"PASS live WebRTC"),"Live voice instrumentation failed");
+        if captures{
+            h_mkdir(captures);voice_capture(captures,"live-call.png");voice_capture(captures,"live-approval.png");
+            voice_capture(captures,"live-fallback.png");voice_capture(captures,"live-tasks.png");voice_capture(captures,"live-results.png");
+            voice_capture(captures,"live-browsers.png");voice_capture(captures,"live-typing.png");voice_capture(captures,"live-typing-muted.png");
+            voice_capture(captures,"live-typing-listening.png");
+        }
+        return 0;
+    }
+    if calls{
+        h_assert(h_has(result,"PASS hands-free calls"),"Voice call instrumentation failed");
+        if captures{
+            h_mkdir(captures);voice_capture(captures,"call-header.png");voice_capture(captures,"call-listening.png");
+            voice_capture(captures,"call-speaking.png");voice_capture(captures,"call-typing-muted.png");
+            voice_capture(captures,"call-typing-listening.png");
+        }
+        return 0;
+    }
+    h_assert(h_has(result,"PASS voice alarm"),"Voice instrumentation failed");
     if captures{h_mkdir(captures);voice_capture(captures,"phone-control.png");voice_capture(captures,"phone-manual.png");}
     return 0;
 }

@@ -7,6 +7,9 @@ global cd_phone_serial=0;
 global cd_box_phone=0;
 global cd_box_device=0;
 global cd_box_drag=0;
+global cd_box_slot=0;
+global cd_box_generation=0;
+global cd_box_painted=0;
 global cd_linux_available=0;
 global cd_box_armed=0;
 global cd_box_manual=0;
@@ -45,16 +48,20 @@ fn cd_box_connect(args,argc,argv,here){
     if !cd_box_shared{if fd>=0{h_close(fd);}return 0;}
     cd_box_session=alloc(96);h_inherit_fd2=fd;h_add(args,"--box-fd");h_add(args,h_int(fd));return 0;
 }
+fn cd_box_tag(command){
+    if cd_box_generation{sh_n(command,"box_slot",cd_box_slot);sh_n(command,"box_generation",cd_box_generation);}
+    return command;
+}
 fn cd_box_effect(command){
     if !cd_box_shared{return 0;}
-    let kind=cj_text(command,"kind");
+    let kind=cj_text(command,"kind");cd_box_tag(command);
     if h_equal(kind,"box_input"){
-        if cd_box_device && cd_box_manual{
+        if cd_box_device && cd_box_manual && cd_box_painted{
             j_set(command,"chat_session",j_string(cd_box_session));return cd_send(command);
         }
         return 0;
     }
-    if h_equal(kind,"box_sound") || h_equal(kind,"box_take") || h_equal(kind,"box_release"){return cd_send(command);}
+    if h_equal(kind,"box_select") || h_equal(kind,"box_close") || h_equal(kind,"box_sound") || h_equal(kind,"box_take") || h_equal(kind,"box_release"){return cd_send(command);}
     let arm=h_equal(kind,"box_arm");let start=arm || h_equal(kind,"box_start");
     if start{
         let id=cu_s("session_id");if h_len(id)>95 || !cu_box_visible(cu_state){return 0;}
@@ -66,6 +73,16 @@ fn cd_box_effect(command){
     cd_box_armed=start;if arm{return 0;}return cd_send(command);
 }
 fn cd_box_visible(state){
+    let generation=cj_int(state,"box_generation");
+    if generation!=cd_box_generation{
+        cd_box_slot=cj_int(state,"box_slot");cd_box_generation=generation;
+        cd_box_painted=0;cd_box_drag=0;cd_box_motion=0;
+        if ud_focus && cd_box_surface(ud_s(ud_focus,"source")){ud_set_focus(0);}
+        let node=ud_find("media-surface");
+        if node && cd_box_surface(ud_s(node,"source")) && load64(node+160){
+            gui_texture_close(load64(node+160));store64(node+160,0);ud_dirty=1;
+        }
+    }
     cd_box_device=cd_box_armed && cd_box_phone && cj_int(state,"box_running") && cj_int(state,"phone_device");
     cd_box_manual=cd_box_armed && cj_int(state,"box_running") && cj_int(state,"box_manual");
     if !cd_box_device || !cd_box_manual{cd_box_drag=0;}
@@ -83,6 +100,11 @@ fn cd_box_visible(state){
 fn cd_box_tick(){
     if !cd_box_armed{return 0;}
     cd_box_flush_move();let frame=load64(cd_box_shared);
-    if frame>0 && frame!=load64(cd_box_shared+8){cd_media_frame(cd_box_shared,frame);}
+    if frame>0 && frame!=load64(cd_box_shared+8){
+        // Discard a pending previous frame even when its state update
+        // arrived late. Input stays off until this selection is painted.
+        if !cd_box_generation || load64(cd_box_shared+16)!=cd_box_generation{store64(cd_box_shared+8,frame);}
+        else if cd_media_frame(cd_box_shared,frame){cd_box_painted=1;}
+    }
     return 0;
 }

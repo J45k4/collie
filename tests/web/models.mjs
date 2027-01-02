@@ -111,7 +111,7 @@ export async function test() {
       const lines = (await check(res)).trim().split("\n").map(line => JSON.parse(line));
       out.push(...lines);
       const end = out.at(-1);
-      if (end.error || end.event === "[DONE]" || JSON.parse(end.event).type === "response.completed") {
+      if (end.error || end.sdp || end.event === "[DONE]" || JSON.parse(end.event).type === "response.completed") {
         await check(api("part", encode(session), grant, ticket, 0), 404);
         return out;
       }
@@ -131,7 +131,13 @@ export async function test() {
         { account: "opencode_go", events: glm("wrong") }],
       go: [{ account: "opencode_go", events: glm("glm reply") }]
     };
-    await host.start(fixture(sessions));
+    const sdp = ["v=0", "m=audio 9 UDP/TLS/RTP/SAVPF 111", "a=sendrecv", "a=ice-ufrag:test",
+      "a=ice-pwd:synthetic", "a=fingerprint:sha-256 12:34",
+      "m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "a=sctp-port:5000", ""].join("\r\n");
+    const voice = {model: "gpt-live-1.1-codex", sdp, history: [{role: "user", text: "synthetic context"}]};
+    const config = fixture(sessions);
+    config.phone.voice = {status: 201, sdp: sdp.replace("synthetic", "answer")};
+    await host.start(config);
     const wc = host.code(), pc = modelCode();
     await host.post("pair", { code: pc }, null, 401);
     await check(api("pair", { code: wc }), 401);
@@ -164,6 +170,15 @@ export async function test() {
     await check(api("status", {}, second), 401);
     const broken = await status(3);
     await check(api("part", Buffer.from([0xf0, 0x80, 0xfe]), grant, broken.ticket, 0), 400);
+    assert.deepEqual(await run("call", voice), [{provider: "codex", sdp: config.phone.voice.sdp}]);
+    for (const bad of [{model: "gpt-live-1"}, {session: {}}, {url: "https://example.test/"},
+        {sdp: sdp + "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n"}, {sdp: sdp.repeat(2)}, {sdp: "invalid"},
+        {history: [{role: "system", text: "no"}]}, {history: [{role: "user", text: "x", url: "file:"}]},
+        {history: Array(9).fill(voice.history[0])}, {history: [{role: "assistant", text: "x".repeat(8193)}]}]) {
+      assert.equal((await run("call", {...voice, ...bad}))[0].reason, "unsupported");
+    }
+    assert.equal((await run("call", voice, 0, "desktop:first"))[0].reason, "unsupported");
+    assert(!host.logs().includes("a=ice-pwd") && !host.logs().includes("synthetic context"));
     const large = requestBody("hello 🐶" + "x".repeat(165000));
     const split = encode("chat", large).indexOf("🐶") + 1;
     const parts = await run("chat", large, split);
@@ -205,6 +220,7 @@ export async function test() {
     assert(stop[1].error && stop.length === 2);
     assert.equal((await status()).provider, "opencode_go");
     const go = await run("go");
+    assert.equal((await run("call", voice))[0].reason, "unavailable");
     assert.equal(go[0].provider, "opencode_go");
     assert.match(go[0].event, /glm reply/);
     assert.equal(go.at(-1).event, "[DONE]");

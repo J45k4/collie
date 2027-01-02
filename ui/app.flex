@@ -2,6 +2,7 @@
 import "workspace-events.flex";
 import "apps.flex";
 import "admin.flex";
+import "live-voice.flex";
 fn cu_notice(text){cu_set("notice_return",cu_s("page"));cu_set("notice",text);cu_set("page","notice");return 0;}
 view notice_screen(){
     column("notice-overlay",height:-1,background:cu_overlay_bg()){
@@ -40,7 +41,7 @@ view permission_request_screen(){
 view mobile_app_view(){
     stack("mobile-shell",height:-1,background:"#10151a"){
         use chat_screen();
-        if aw_float() || aw_full(){use mini_screen();}
+        if (aw_float() || aw_full()) && !cu_call_review(){use mini_screen();}
         if h_equal(cu_s("page"),"conversations"){use conversations_screen();}
         if h_equal(cu_s("page"),"threads"){use thread_list_screen();}
         if h_equal(cu_s("page"),"apps"){use apps_screen();}
@@ -52,7 +53,7 @@ view mobile_app_view(){
         if h_equal(cu_s("page"),"attachments"){use attachment_menu();}
         if h_equal(cu_s("page"),"connection"){use connection_screen();}
         if h_equal(cu_s("page"),"notice"){use notice_screen();}
-        if cj_int(cj_get(cu_state,"permission_request"),"request_id"){use permission_request_screen();}
+        if cj_int(cj_get(cu_state,"permission_request"),"request_id") && !cu_call_review(){use permission_request_screen();}
     }
 }
 view app_view(){
@@ -135,7 +136,15 @@ fn cu_event(event){
         if !pending_id || id!=pending_id{return c_error("Stale permission request.");}
         return cu_permission_decision(h_equal(key,"permission-request-allow"),h_equal(action,"permission_stop"));
     }
-    if pending_id{if h_equal(action,"back"){return cu_permission_decision(0,0);}return command;}
+    if pending_id{
+        if h_equal(action,"back"){return cu_permission_decision(0,0);}
+        if cu_call_review() && (h_equal(action,"voice_end") || h_equal(action,"voice_mute") || h_equal(action,"voice_unmute")){
+            return cu_call_event(action,key,type,id);
+        }
+        return command;
+    }
+    if h_equal(action,"voice_draft") || h_equal(action,"voice_send"){return cu_call_text(event);}
+    if h_starts(action,"voice_"){return cu_call_event(action,key,type,id);}
     if h_starts(action,"release_"){return cu_release_event(action,type,key);}
     if cu_desktop() && h_starts(action,"terminal_"){return term_event(action,id);}
     if cu_desktop() && h_starts(action,"workspace_"){return cws_event(event);}
@@ -231,7 +240,7 @@ fn cu_event(event){
         if id<1 || id>load64(cu_previews){return c_error("Invalid preview binding.");}
         let file=load64(cu_previews+id*8);let image=h_len(cj_text(file,"image_id"));
         if !cu_desktop() && cu_live_browser(file){
-            command=cu_command("open_browser_result");j_set(command,"browser_id",j_string(cu_s("browser_tab")));return command;
+            command=cu_command("open_browser_result");j_set(command,"browser_id",j_string(cj_text(file,"browser_id")));return command;
         }
         if !image && !cj_get(file,"text"){command=cu_command("read_preview");j_set(command,"file",file);return command;}
         if h_equal(cu_s("page"),"preview"){j_set(cu_state,"preview_parent",cj_get(cu_state,"preview"));}
@@ -399,16 +408,24 @@ fn cu_event(event){
     }
     return c_error("Unknown UI action.");
 }
-// The composer mic dictates. A fresh Voice launch may also submit a single
-// request through the regular composer, after local shortcuts.
+// The composer mic dictates. The Voice launcher submits a single request.
+// Live calls share the local shortcuts but never use the composer's contents.
 fn cu_dictation(request){
     let launch=cj_int(request,"voice_launch");
+    let call=h_equal(cj_text(request,"action"),"call_input");
+    if call && (!cu_call_active() || cj_int(request,"call_id")!=cu_call_id() || !cu_call_phase("thinking") ||
+            !h_equal(cu_s("page"),"chat") || cu_thread() || cu_n("busy") || cu_n("continuation") ||
+            cj_int(cj_get(cu_state,"permission_request"),"request_id")){return cu_command("none");}
     if launch && (!h_equal(cu_s("page"),"chat") || cu_thread_open() || h_len(cu_s("draft")) ||
             j_count(cu_a("attachments")) || cu_n("busy") || cu_n("continuation") ||
             cj_int(cj_get(cu_state,"permission_request"),"request_id")){return cu_command("none");}
     let text=cj_text(request,"text");let minutes=mini_focus_request(cj_text(request,"normalized"));
     if minutes && mini_stock("pomodoro") && !cu_thread_open(){
         cu_set("focus_request",text);cu_int("card_offset",0);return mini_timer_action("mini_toggle",minutes);
+    }
+    if call{
+        cu_set("focus_request","");cu_int("card_offset",0);cu_int("reply_thread",0);
+        return cu_command("spoken_turn");
     }
     cu_set("draft",text);
     if !launch{return cu_command("none");}
@@ -439,7 +456,18 @@ fn cu_open_link(node,event){
 // The native Linux window receives release facts from a separate process.
 // Keep network metadata parsing out of its render path.
 fn cu_ui_host(request){
+    let action=cj_text(request,"action");
+    if h_equal(action,"live_offer"){return lv_offer(request);}
+    if h_equal(action,"live_answer"){
+        let out=j_object();j_set(out,"allowed",j_bool(lv_sdp(cj_text(request,"sdp"),0)));return out;
+    }
+    if h_equal(action,"live_event"){return lv_event(request);}
+    if h_equal(action,"live_report"){return lv_report(request);}
+    if h_equal(action,"live_reply"){return lv_reply(cj_text(request,"id"),cj_text(request,"text"));}
     if h_equal(cj_text(request,"action"),"release_policy"){return ur_mobile(request);}
+    if h_equal(cj_text(request,"action"),"spoken_reply"){
+        let out=j_object();j_set(out,"text",j_string(rt_plain(cj_text(request,"text"))));return out;
+    }
     return cu_window_host(request);
 }
 fn cu_window_host(request){
@@ -468,8 +496,16 @@ fn cu_window_host(request){
     if data && cj_get(data,"worker_owner") && cj_int(data,"worker_owner")!=cu_n("worker"){data=0;}
     if cu_desktop() && !cu_sidebar() && data && cj_get(data,"project_id") && !h_equal(cj_text(data,"project_id"),cu_s("project_id")){cu_set("query","");cu_int("session_offset",0);}
     cu_merge(cu_state,data);
+    if h_equal(action,"clear") || h_equal(action,"restore"){
+        j_set(cu_state,"voice_call",j_object());j_set(cu_state,"voice_preview",j_array());cu_set("voice_draft","");
+    }else if cj_int(cj_get(before,"voice_call"),"id") && !cu_call_active() && h_len(cu_s("voice_draft")) &&
+            !h_len(cu_s("draft")) && !j_count(cu_a("attachments")) && !cu_thread(){
+        cu_set("draft",cu_s("voice_draft"));cu_set("voice_draft","");
+    }
+    if !cu_call_count(){cu_int("voice_collapsed",0);}
+    if cj_int(cj_get(data,"voice_call"),"id") && !cj_int(cj_get(before,"voice_call"),"id"){cu_int("card_offset",0);}
     if !cu_n("busy") || h_equal(action,"clear"){cu_set("steer_id","");}
-    if h_equal(action,"clear"){cu_set("browser_tab","");aw_forget_shortcut();}
+    if h_equal(action,"clear"){cu_set("browser_tab","");j_set(cu_state,"browser_tabs",j_object());aw_forget_shortcut();}
     // A login or link check can fail after Submit cleared the composer.
     // Restore only the original thread and never overwrite a newer draft.
     if h_equal(action,"update") && h_len(cj_text(request,"unsent")){
@@ -526,7 +562,7 @@ fn cu_window_host(request){
         let event=cj_get(request,"event");let key=cj_text(event,"key");let node=ui_find(index,key);let type=cj_text(event,"type");
         if !node{return c_error("Stale or invalid UI event binding.");}let bound_action=load64(node+32);if !bound_action{bound_action="";}if !h_equal(bound_action,cj_text(event,"action")) || load64(node+88)!=cj_int(event,"action_id"){return c_error("Stale or invalid UI event binding.");}
         if h_equal(type,"link"){let p=cm_for_key(key);if !p && cm_enabled(){let ancestor=node;while ancestor && !p{if h_equal(load64(ancestor+8),"workspace-chat-body"){p=cws_panel(1);}ancestor=load64(ancestor+64);}}if p{cm_activate(cj_int(p,"id"));}command=cu_open_link(node,event);if cm_enabled(){command=cm_command(command,p);}}else{if !h_equal(type,"click") && !h_equal(type,"change") && !h_equal(type,"submit"){return c_error("Invalid UI event type.");}command=cm_event(event);}if j_get(command,"error"){return command;}
-    }else if h_equal(action,"dictation") && !cu_desktop(){
+    }else if (h_equal(action,"dictation") || h_equal(action,"call_input")) && !cu_desktop(){
         command=cu_dictation(request);
     }else if h_equal(action,"chat_focus") && cm_enabled(){
         let p=cws_panel(cj_int(request,"panel"));if p && h_equal(cj_text(p,"kind"),"chat"){cm_activate(cj_int(p,"id"));command=cm_command(cu_command("chat_activate"),p);}

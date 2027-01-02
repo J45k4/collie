@@ -128,12 +128,12 @@ final class AppWindowHost {
 
     boolean owns(View view) { return view==content; }
     boolean inline(View view) { return owns(view) && "inline".equals(mode); }
-    // Keep the original anchor, geometry and scroll position. Closing this
-    // slot now ends the human tab, never the previous agent turn.
-    void handoff(View view,String label,Runnable onLost) {
+    // Keep the anchor, geometry and scroll position on a browser switch
+    // or takeover. Closing the window affects only the displayed tab.
+    void handoff(View view,String kind,String label,Runnable onLost) {
         if (!owns(view)) return;
         lost=onLost;
-        JSONObject data=CollieUi.object("window_host","browser");
+        JSONObject data=CollieUi.object("window_host",kind);
         try { data.put("window_title",label); }
         catch (JSONException error) { throw new IllegalArgumentException(error); }
         ui.windowRequest("update",CollieUi.object("data",data));

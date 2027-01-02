@@ -52,7 +52,7 @@ fn main(argc,argv){h_environment(argc,argv);
         if frame%32==0 && sv_arena_bytes()>sv_arena_floor+8388608{sv_compact();}
         let idle=scm_idle(sv);if scm_hub{idle=!scm_busy();}
         if idle && !mr_busy() && !sv_eof && !j_count(scm_queue()){
-            store64(sv_idle_poll,1<<32);let delay=50;if box_proc{delay=15;}if hub_shared{hub_wait(delay);}else{syscall(7,sv_idle_poll,1,delay,0,0,0);}
+            store64(sv_idle_poll,1<<32);let delay=50;if bx_proc(bx_current()){delay=15;}if hub_shared{hub_wait(delay);}else{syscall(7,sv_idle_poll,1,delay,0,0,0);}
         }else if !sv_eof{h_sleep(2);}
     }
     if hub_shared{hub_close();}

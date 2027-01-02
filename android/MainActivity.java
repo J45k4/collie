@@ -5,6 +5,9 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.Bundle;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.util.AtomicFile;
 import android.view.View;
 import android.view.WindowInsets;
@@ -88,6 +91,143 @@ public class MainActivity extends Activity {
         try { return !hasChat(messages, archive, cards, pendingAttachments, ui.drafts()); }
         catch (JSONException error) { return false; }
     }
+    boolean voiceIdle() {
+        return !busy && !savingGoKey && !changingDesktop && pendingExecution == null &&
+            !selfUi.usingCustomUi() && !miniApps.isRunning() && !openAiLogin.isRunning();
+    }
+    boolean liveTaskAvailable(boolean ownsTurn) {
+        // A foreground tool may have a pending execution while it runs.
+        // Speech never resolves a prompt or takes over an unrelated turn.
+        return workers != null && !permissionPrompts.pending() && (voiceIdle() ||
+            (ownsTurn && busy && !savingGoKey && !changingDesktop && !selfUi.usingCustomUi() &&
+                !miniApps.isRunning() && !openAiLogin.isRunning()));
+    }
+    WorkerManager voiceWorkers() { return workers; }
+    boolean onLiveCall() { return ui!=null && ui.voice.live(); }
+
+    LivePeer livePeer(LivePeer.Listener listener) throws Exception {
+        if (!desktopAccounts.enabled() && !accounts.hasAuthentication()) return null;
+        cancelIdleSummary();
+        JSONArray recent = new JSONArray();
+        for (int i = cards.length() - 1; i >= 0 && recent.length() < 8; --i) {
+            JSONObject row = cards.optJSONObject(i);
+            if (row == null || row.optInt("thread_id") != 0 || row.has("attachments") &&
+                    row.optJSONArray("attachments") != null && row.optJSONArray("attachments").length() != 0) continue;
+            String role = row.optString("kind"), text = row.optString("text");
+            if (("assistant".equals(role) || "user".equals(role)) && !text.isEmpty() && text.length() <= 4096)
+                recent.put(new JSONObject().put("kind", role).put("text", text));
+        }
+        JSONArray history = new JSONArray();
+        for (int i = recent.length() - 1; i >= 0; --i) history.put(recent.get(i));
+        PlatformTask job = new PlatformTask(this, session, -1, null);
+        return new LivePeer(this, new LivePeer.Signal() {
+            public String exchange(JSONObject offer) throws Exception {
+                try { return modelClient.live(offer, job); }
+                finally { job.close(); }
+            }
+            public void cancel() { job.cancel(); }
+        }, history, listener, null);
+    }
+
+    // Conversation-only voice turns need no extra model request. Append only
+    // finalized text, never in the middle of a tool call and its observation.
+    private final java.util.concurrent.LinkedBlockingQueue<JSONObject> voiceLines = new java.util.concurrent.LinkedBlockingQueue<>();
+    void voiceLine(String role, String text) throws JSONException {
+        voiceLine(role,text,null);
+    }
+    void voiceLine(String role,String text,JSONObject browserResult) throws JSONException {
+        if (text.isEmpty() || destroyed) return;
+        voiceLines.add(new JSONObject().put("kind", role).put("text", text).put("browser_result",browserResult)
+            .put("local_stamp", java.time.LocalDateTime.now().format(MESSAGE_TIME)));
+        flushVoiceLines();
+    }
+    private void previewVoiceLines() {
+        // These are temporary until the coordinator reaches a safe boundary.
+        JSONArray preview = new JSONArray();
+        int skip = voiceLines.size() - 6;
+        for (JSONObject card : voiceLines) if (skip-- <= 0) preview.put(card);
+        ui.update(CollieUi.object("voice_preview", preview));
+    }
+    private boolean appendVoiceLines(JSONArray added) throws JSONException {
+        java.util.ArrayList<JSONObject> batch = new java.util.ArrayList<>();
+        if (voiceLines.drainTo(batch) == 0) return false;
+        JSONArray history = messages, saved = archive;
+        if (harness.optInt("active_thread") != 0) {
+            JSONObject main = harness.getJSONObject("thread_contexts").getJSONObject("0");
+            history = main.getJSONArray("messages");
+            saved = main.getJSONArray("archive");
+        }
+        harness.remove("idle_summary");
+        // Keep the model's completed turn intact. Only the unpublished final
+        // card can move, so existing thread links retain their card numbers.
+        Object answer = added == null ? null : cards.remove(cards.length() - 1);
+        if (added != null) added.remove(added.length() - 1);
+        for (JSONObject card : batch) {
+            JSONObject message = new JSONObject().put("role", card.getString("kind")).put("content", card.getString("text"));
+            history.put(message);
+            saved.put(message);
+            cards.put(card);
+            if (added != null) added.put(card);
+            else renderCard(card);
+        }
+        if (added != null) {
+            cards.put(answer);
+            added.put(answer);
+        }
+        return true;
+    }
+    private void flushVoiceLines() {
+        if (voiceLines.isEmpty() || destroyed) return;
+        if (busy || pendingExecution != null) {
+            previewVoiceLines();
+            return;
+        }
+        cancelIdleSummary();
+        try {
+            appendVoiceLines(null);
+            previewVoiceLines();
+            save();
+        } catch (Exception failed) {
+            voiceLines.clear();
+            showError("Couldn’t save the call transcript.");
+        }
+    }
+
+    /** A single Android recognition session. The caller owns its cancellation. */
+    Runnable listenForCall(RecognitionListener listener) {
+        SpeechRecognizer mic = SpeechRecognizer.createSpeechRecognizer(this);
+        Runnable release = () -> {
+            try { mic.cancel(); } catch (RuntimeException ignored) {}
+            try { mic.destroy(); } catch (RuntimeException ignored) {}
+        };
+        try {
+            mic.setRecognitionListener(listener);
+            mic.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1));
+            return release;
+        } catch (RuntimeException unavailable) {
+            release.run();
+            throw unavailable;
+        }
+    }
+
+    void submitSpoken(String text, java.util.function.Consumer<String> reply) {
+        if (!voiceIdle()) { reply.accept(null); return; }
+        if (clockActions.offer(text, 0)) { reply.accept(clockActions.spokenReceipt()); return; }
+        if (needsChatLogin()) {
+            reply.accept(null);
+            if (pendingAttachments.length() == 0) ui.restoreDraft(session, text, 0);
+            showNotice("Sign in with ChatGPT before sending a message");
+            return;
+        }
+        // A spoken turn never submits or clears the composer's draft or attachments.
+        begin(0, () -> {
+            try { turn(text, null); }
+            catch (Exception e) { throw new RuntimeException(e); }
+        }, reply);
+    }
     void voiceResult(String text, int lane, boolean send) {
         if (send) {
             if (lane != 0 || !canStartVoiceChat()) {
@@ -100,6 +240,9 @@ public class MainActivity extends Activity {
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        if (ui != null) {
+            if (focused) ui.voice.resume(); else ui.voice.pause();
+        }
         if (focused) clockActions.resumeVoice();
     }
     SelfUiManager selfUi;
@@ -122,7 +265,7 @@ public class MainActivity extends Activity {
     private OpenAiLogin openAiLogin;
     private ApprovalWatcher approvalWatcher;
     private PhoneControlBar phoneControls;
-    LocalBrowser browser;
+    BrowserSessions browser;
     private android.window.OnBackInvokedCallback uiBack;
     private JSONObject pendingExecution;
     private JSONObject harness = new JSONObject();
@@ -247,39 +390,49 @@ public class MainActivity extends Activity {
             .put("agent_id", id)
             .put("local_phone", id==0 && android.os.Build.VERSION.SDK_INT>=34)
             .put("workspace_file", new File(workspace, "agent.flexdb").getAbsolutePath());
+        if (id == 0) config.put("local_stamp", java.time.LocalDateTime.now().format(MESSAGE_TIME));
+        PlatformTask voice=workers!=null && id>0 ? workers.runningTask(id) : null;
+        if (voice!=null && voice.voiceBrowser() && workspace.equals(voice.root) && ownsPermissionRequest(workspace)
+                && browser!=null && !selfUi.usingCustomUi()) {
+            config.put("voice_browser",voice.voiceSlot).put("delegation_turn",voice.turn)
+                .put("local_browser",true).put("launch_apps",new JSONObject());
+            browser.configure(config,voice,workspace);
+            return config;
+        }
         PlatformTask owner=activeTask;
         if (owner!=null && !owner.cancelled && !owner.closed &&
                 workspace.equals(owner.root) && ownsPermissionRequest(workspace)) {
             config.put("delegation_turn",owner.turn);
-            BrowserGrant grant=owner.browserGrant;
-            boolean shared=grant!=null && grant.active();
             if (id == 0 && miniApps != null && !selfUi.usingCustomUi()) {
-                boolean available=browser!=null && !browser.manual() && !owner.phone.requested() &&
-                    (!owner.browserAttempted || shared);
-                config.put("local_browser",available);
+                config.put("local_browser",browser!=null && !owner.phone.requested());
                 miniApps.addLaunchApps(config, streams != null);
             }
-            if (owner.browserAttempted || (browser!=null && browser.manual())) {
+            if (browser!=null) browser.configure(config,owner,workspace);
+            if (owner.browserAttempts!=0 || (browser!=null && browser.busy())) {
                 config.put("local_phone",false);
-                if (shared) config.put("delegation_target","browser").put("browser_control",true);
             } else if (owner.phone.available()) config.put("delegation_target","this_phone");
             else if (id==0 && owner.phone.requested()) config.put("phone_control_error",owner.phone.endReason());
-        }
+        } else if (browser!=null && ownsPermissionRequest(workspace)) browser.configure(config,null,workspace);
         return config;
     }
     void openAppFromChat(PlatformTask task, JSONObject signal) throws Exception {
         String id = signal.getString("app_id");
-        if (task.id != 0 || task != delegationOwner(task.root, signal.getString("turn")))
-            throw new IOException("Only the active chat can open apps.");
-        boolean local = "browser".equals(id);
+        int slot=BrowserSessions.slot(id);
+        boolean local=slot!=0;
+        if (task!=delegationOwner(task.root,signal.getString("turn"),task.id) ||
+                (task.id!=0 && (!local || !task.voiceBrowser() || slot!=task.voiceSlot)))
+            throw new IOException("Only the active chat or an assigned call browser can open apps.");
         if (local && signal.optBoolean("custom")) throw new IOException("Invalid browser launch.");
-        if (local && task.browserGrant!=null && task.browserGrant.active()) return;
+        if (local && browser.shared(task,slot)) return;
         Runnable prepared = local ? null : miniApps.prepareFromChat(id, signal.optBoolean("custom"));
         FutureTask<Boolean> launch = new FutureTask<>(() -> {
-            if (activeTask != task || task.cancelled || task.closed || !ownsPermissionRequest(task.root)
-                || !hardwareResumed || !hasWindowFocus() || selfUi.usingCustomUi() || miniApps.isRunning() || browser.visible())
+            boolean owner=task.id==0 ? activeTask==task : task.voiceBrowser() && onLiveCall();
+            if (!owner || task.cancelled || task.closed || !ownsPermissionRequest(task.root)
+                || !hardwareResumed || !hasWindowFocus() || selfUi.usingCustomUi() || miniApps.isRunning()
+                || (!local && browser.visible()))
                 return false;
-            return ui.openFromChat(id, prepared);
+            if (local && browser.visible()) return true;
+            return ui.openFromChat(local ? "browser" : id, prepared);
         });
         runOnUiThread(launch);
         try {
@@ -288,18 +441,18 @@ public class MainActivity extends Activity {
         } finally {
             launch.cancel(false);
         }
-        if (local) browser.request(task);
+        if (local) browser.request(task,slot);
     }
     void cancelBrowserTurn(PlatformTask task) {
         if (activeTask==task && !task.cancelled) cancel();
+        else if (task.id>0 && workers!=null && workers.runningTask(task.id)==task) workers.action("cancel",task.id);
     }
     void cancelBrowserWorker(File root,String turn,long id) {
-        PlatformTask task=activeTask;
-        if (task!=null && task.root.equals(root) && task.browserGrant!=null)
-            task.browserGrant.cancelDelegate(turn,id);
+        if (browser!=null) browser.cancelDelegate(root,turn,id);
     }
-    PlatformTask delegationOwner(File workspace,String turn) throws Exception {
-        PlatformTask owner=activeTask;
+    PlatformTask delegationOwner(File workspace,String turn,long id) throws Exception {
+        PlatformTask owner=id==0 ? activeTask : workers!=null ? workers.runningTask(id) : null;
+        if (id!=0 && (owner==null || !owner.voiceBrowser())) throw new IOException("Call browser has ended.");
         if (owner==null || !workspace.equals(owner.root) || !owner.turn.equals(turn) || !ownsPermissionRequest(workspace))
             throw new IOException("The original conversation turn has ended.");
         owner.checkTurn();
@@ -316,9 +469,12 @@ public class MainActivity extends Activity {
     boolean permissionNeedsPrompt(String key) { return "ask".equals(permissions.opt(key)) && !"auto_review".equals(permissions.opt("approval_reviewer")); }
     boolean ownsPermissionRequest(File workspace) { return workspace.equals(session) && !destroyed; }
 
-    void browserTab(String id) {
+    void browserTabs(String id,JSONObject ids) {
         if (destroyed || ui==null) return;
-        ui.update(CollieUi.object("browser_tab",id));
+        JSONObject data=CollieUi.object("browser_tab",id);
+        try { data.put("browser_tabs",ids); }
+        catch (JSONException impossible) { throw new IllegalStateException(impossible); }
+        ui.update(data);
         if (!id.isEmpty()) ui.toBottom(false);
     }
     void showPermissionRequest(JSONObject request) {
@@ -492,7 +648,7 @@ public class MainActivity extends Activity {
         FrameLayout stage = new FrameLayout(this);
         stage.addView(ui.page, new FrameLayout.LayoutParams(-1, -1));
         stage.addView(miniApps.buildHostView(), new FrameLayout.LayoutParams(-1, -1));
-        browser = new LocalBrowser(this, shell, stage);
+        browser = new BrowserSessions(this, shell, stage);
         shell.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1f));
         navigation.addView(shell, new FrameLayout.LayoutParams(-1,-1));
         setContentView(navigation);
@@ -523,7 +679,7 @@ public class MainActivity extends Activity {
             catch(JSONException ignored) {}
         }
         if (android.os.Build.VERSION.SDK_INT >= 33) {
-            uiBack = () -> { if (ui.windows.back() || browser.back()) return; if (miniApps != null && miniApps.isRunning()) miniApps.back(); else ui.back(); };
+            uiBack = this::onBackPressed;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,uiBack);
         }
         HardwareWifi.recoverAsync(this);
@@ -553,6 +709,7 @@ public class MainActivity extends Activity {
         clockActions.publish();
         clockActions.resumeVoice();
         if (ui != null) {
+            ui.voice.resume();
             ui.update(CollieUi.object("local_day", java.time.LocalDate.now().toString()));
             ui.resumeTimer();
             ReleaseUpdates.get(this).resume(this);
@@ -561,6 +718,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         hardwareResumed = false;
+        if (ui != null) ui.voice.pause();
         clockActions.cancelVoiceLaunch();
         ReleaseUpdates.get(this).pause(this);
         if (browser != null) browser.hidden();
@@ -576,6 +734,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop(){
         hardwareVisible=false;
+        if (ui != null) ui.voice.end();
         try { saveDrafts(); }
         catch (Exception error) { ui.notice("Could not save your draft."); }
         VmHardware.appHidden();super.onStop();
@@ -616,6 +775,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (ui != null) ui.voice.end();
         clockActions.cancelVoice();
         if (CollieBrowserService.view(intent)) return;
         setIntent(intent);
@@ -764,6 +924,8 @@ public class MainActivity extends Activity {
         } catch (Exception error) { ui.notice("Could not start a new chat. " + safe(error)); }
     }
     private void prepareSession(String id) throws Exception {
+        ui.voice.end();
+        voiceLines.clear();
         if (!id.matches("[A-Za-z0-9-]{1,80}"))
             throw new IOException("Invalid session ID.");
         saveDrafts();
@@ -945,7 +1107,7 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             ui.working(value);
             ui.update(CollieUi.object("account_busy", accountBusy()));
-            if (!value) scheduleIdleSummary();
+            if (!value) { flushVoiceLines(); scheduleIdleSummary(); }
         });
     }
     private void cancel() {
@@ -967,6 +1129,9 @@ public class MainActivity extends Activity {
         begin(0, action);
     }
     private void begin(int threadId, Runnable action) {
+        begin(threadId, action, null);
+    }
+    private void begin(int threadId, Runnable action, java.util.function.Consumer<String> spoken) {
         if (busy)
             return;
         cancelIdleSummary();
@@ -978,8 +1143,16 @@ public class MainActivity extends Activity {
         nativeBegin();
         worker.execute(() -> {
             turnThread = Thread.currentThread();
+            String answer = null;
             try {
                 action.run();
+                // Only this completed turn's final answer may be spoken. Progress
+                // messages, tool output and other workers also add chat cards.
+                if (spoken != null && !stopped && pendingExecution == null && "done".equals(harness.optString("phase"))
+                        && harness.optInt("active_thread") == 0) {
+                    answer = stockUiCall(new JSONObject().put("action", "spoken_reply")
+                        .put("text", harness.optString("last_result", ""))).getString("text").trim();
+                }
             } catch (Exception e) {
                 // A failed model transition may already have emitted this card.
                 String message = safe(e);
@@ -998,9 +1171,18 @@ public class MainActivity extends Activity {
                 turnThread = null;
                 ui.continuation(pendingExecution != null);
                 working(false);
+                if (spoken != null && !destroyed) {
+                    // Stop cancels just this reply. Hang-up invalidates the call
+                    // independently and never interrupts a task already in chat.
+                    String result = stopped && pendingExecution == null ? "" : answer;
+                    runOnUiThread(() -> spoken.accept(result));
+                }
                 updateContext();
             }
         });
+    }
+    boolean needsChatLogin() {
+        return !desktopAccounts.enabled() && !modelAccounts.usingGo() && openAiLogin.needsSignIn();
     }
     private void submit(String text, int threadId, boolean composer) {
         if (busy || (text.isEmpty() && pendingAttachments.length()==0)) return;
@@ -1011,7 +1193,7 @@ public class MainActivity extends Activity {
         }
         // Local actions above work offline. Keep the draft and attachments
         // when the login can't be renewed or renewal was already rejected.
-        if (!desktopAccounts.enabled() && !modelAccounts.usingGo() && openAiLogin.needsSignIn()) {
+        if (needsChatLogin()) {
             ui.update(CollieUi.object("draft", text));
             ui.notice("Sign in with ChatGPT before sending a message");
             return;
@@ -1201,8 +1383,14 @@ public class MainActivity extends Activity {
         usage = state.optJSONObject("usage");
         anchor = state.optInt("anchor");
         pendingExecution = state.optJSONObject("pending_execution");
+        JSONObject last = added.optJSONObject(added.length() - 1);
+        boolean merged = !voiceLines.isEmpty() && pendingExecution == null && "done".equals(state.optString("phase"))
+            && state.optInt("active_thread") == 0 && last != null && last.optInt("thread_id") == 0
+            && "assistant".equals(last.optString("kind")) && last.optString("text").equals(state.optString("last_result"))
+            && appendVoiceLines(added);
         save();
         runOnUiThread(() -> {
+            if (merged) previewVoiceLines();
             for (int i = 0; i < added.length(); i++)
                 try {
                     renderCard(added.getJSONObject(i));
@@ -1227,7 +1415,7 @@ public class MainActivity extends Activity {
             task.run(action, snapshotConversation(), input, fixture, this::applyConversation);
             completed = true;
         } finally {
-            if (browser!=null && task.browserAttempted) browser.finish(task, completed);
+            if (browser!=null && task.browserAttempts!=0) browser.finish(task, completed);
             activeTask = null;
             task.phone.end();
         }
@@ -1322,7 +1510,7 @@ public class MainActivity extends Activity {
             }
         });
     }
-    private void turn(String text, JSONArray fixture) throws Exception {
+    void turn(String text, JSONArray fixture) throws Exception {
         turn(text, fixture, new JSONArray(), 0);
     }
     private void turn(String text, JSONArray fixture, JSONArray attached, int threadId) throws Exception {
@@ -1510,6 +1698,7 @@ public class MainActivity extends Activity {
             .hideSoftInputFromWindow(navigation.getWindowToken(),0);
     }
     @Override public void onBackPressed() {
+        if (ui != null && ui.voice.active()) { ui.voice.end(); return; }
         if (ui!=null && ui.windows.back()) return;
         if (browser!=null && browser.back()) return;
         if (miniApps != null && miniApps.isRunning()) { miniApps.back(); return; }
@@ -1573,7 +1762,8 @@ public class MainActivity extends Activity {
                 facts.put("streams_ready",true).put("media_sources",streams.sources());
             } else facts.put("streams_ready",false).put("media_sources",new JSONArray());
             if (miniApps != null) {
-                facts.put("apps", miniApps.listApps()).put("clock_ready", !selfUi.usingCustomUi());
+                facts.put("apps", miniApps.listApps()).put("clock_ready", !selfUi.usingCustomUi())
+                    .put("voice_ready", !selfUi.usingCustomUi());
             }
             ui.update(facts);
         } catch(JSONException error) { throw new IllegalArgumentException(error); }
@@ -2077,6 +2267,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode,String[] requested,int[] results) {
         super.onRequestPermissionsResult(requestCode,requested,results);
+        if (requestCode == VoiceCall.PERMISSION) { if (ui != null) ui.voice.permissionResult(); return; }
         if(requestCode==LocalBrowser.NOTIFICATIONS){ if(browser!=null) browser.notificationResult(); return; }
         if(requestCode==57){
             String owner=getPreferences(0).getString("manual_camera_session","");getPreferences(0).edit().remove("manual_camera_session").commit();
@@ -2089,6 +2280,7 @@ public class MainActivity extends Activity {
     }
     @Override
     protected void onDestroy() {
+        if (ui != null) ui.voice.end();
         if (browser != null) browser.close();
         if (streams != null) streams.close();
         destroyed = true;

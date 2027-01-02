@@ -50,8 +50,10 @@ fn bf_guest_sdk(guest){
     let start=h_cat3("fn ca_guest_extra(source){let sdk=",bf_quote(h_data(guest)),";\n");
     let controls=bf_quote(h_read("guest/container.flex"));
     let phone=bf_quote(h_read("guest/phone.flex"));
-    start=h_cat(start,h_cat3("    if h_has(source,\"app_open\"){sdk=h_cat(sdk,",bf_quote(h_read("guest/launcher.flex")),");}\n"));
-    start=h_cat(start,h_cat3("    if h_has(source,\"delegate\"){sdk=h_cat(sdk,",bf_quote(h_read("guest/delegate.flex")),");}\n"));
+    start=h_cat(start,"    let browsers=h_has(source,\"browser_open\") || h_has(source,\"browser_start\");\n");
+    start=h_cat(start,h_cat3("    if browsers || h_has(source,\"app_open\"){sdk=h_cat(sdk,",bf_quote(h_read("guest/launcher.flex")),");}\n"));
+    start=h_cat(start,h_cat3("    if browsers || h_has(source,\"delegate\"){sdk=h_cat(sdk,",bf_quote(h_read("guest/delegate.flex")),");}\n"));
+    start=h_cat(start,h_cat3("    if browsers{sdk=h_cat(sdk,",bf_quote(h_read("guest/browser.flex")),");}\n"));
     start=h_cat(start,h_cat3("    if h_has(source,\"desktop_\"){sdk=h_cat(sdk,",controls,");}\n"));
     return h_cat(start,h_cat3("    if h_has(source,\"phone_\"){sdk=h_cat(sdk,",phone,");}return sdk;}\n"));
 }
@@ -60,7 +62,7 @@ fn bf_engine(out){let entries=h_vec();let names=j_parse("[\"flexscript/compiler/
     let additions="    text=h_cat(text,h_cat3(\"\\nDesktop project: \",cj_text(cw_config,\"project_name\"),\". Host folder: \"));text=h_cat(text,j_dump(j_string(cj_text(cw_config,\"files_directory\"))));text=h_cat(text,\". Guest / maps to this folder; pass guest-relative paths to fs_* and view_* APIs. When giving the user a full host file path, append the relative path to this folder.\\n\");\n";
     additions=h_cat(additions,h_cat3("    if cj_int(cw_config,\"phone_live\") && cj_int(cw_config,\"phone_device\"){text=h_cat(text,",bf_quote(h_read("desktop/phone/device-instructions.txt")),");}\n"));
     additions=h_cat(additions,h_cat3("    else if cj_int(cw_config,\"phone_live\"){text=h_cat(text,",bf_quote(h_read("desktop/phone/instructions.txt")),");}else if cj_int(cw_config,\"phone_manual\"){text=h_cat(text,\"\\nThe user has taken control of Android. You cannot see or control it until they choose Give to Collie and send a new request. Do not try another way.\\n\");}else if cj_int(cw_config,\"phone_available\"){text=h_cat(text,\"\\nFor Android device control, ask the user to choose Share an app for one app or Share device to switch apps in Collie on Android. Open the connection panel with app_open(\\\"android\\\"). The user chooses Connect app or Connect device there.\\n\");}\n"));
-    additions=h_cat(additions,h_cat3("    if cj_int(cw_config,\"box_live\"){text=h_cat(text,",bf_quote(h_read("desktop/container/instructions.txt")),");\n"));
+    additions=h_cat(additions,h_cat3("    if cj_int(cw_config,\"parallel_browsers\"){text=h_cat(text,\"\\nUse browser_start with an explicit browser number for each shared Firefox session, even after closing another tab. Direct desktop commands and unnamed visual tasks are unavailable for this turn. Respect private tabs. Use each saved profile only for its intended task.\\n\");}else if cj_int(cw_config,\"box_live\"){text=h_cat(text,",bf_quote(h_read("desktop/container/instructions.txt")),");\n"));
     additions=h_cat(additions,"        if cj_int(cw_config,\"box_saved\"){text=h_cat(text,\"The user handed you a saved Firefox profile. Use existing signed-in sites only as requested. Never open browser storage, cookies, passwords or developer tools. Ask the user to Take control for login or verification, then Give to Collie. Never ask for secrets in chat.\\n\");}else{text=h_cat(text,\"Guest session. Stay signed out and do not enter sensitive information.\\n\");}\n");
     additions=h_cat(additions,"    }else if cj_int(cw_config,\"box_manual\"){text=h_cat(text,\"\\nThe user has taken control of the container desktop. You cannot see or control it until they choose Give to Collie and send a new request. Do not try another way.\\n\");}\n");
     additions=h_cat(additions,h_cat3("    else if cj_int(cw_config,\"box_available\") && cj_get(cj_get(cw_config,\"launch_apps\"),\"browser\") && !cj_int(cw_config,\"phone_live\") && !cj_int(cw_config,\"phone_manual\"){text=h_cat(text,",bf_quote(h_read("desktop/container/launch.txt")),");}\n"));

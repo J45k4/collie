@@ -5,8 +5,67 @@ fn wk_good(source,key,owner,policy){return ct_continued(wk_run(source,key,0,owne
 fn wk_data(action,id,extra){let r=ct_request(action,0);j_set(r,"id",j_int(id));if extra{let pairs=j_value(extra);let i=0;while i<h_count(pairs){let pair=h_at(pairs,i);j_set(r,load64(pair),load64(pair+8));i=i+1;}}let result=ct_call(7,r);h_assert(!cj_get(result,"error"),j_dump(result));return result;}
 fn wk_rows(){return cj_get(wk_data("list",0,0),"workers");}
 fn wk_status(id,status){let rows=wk_rows();let row=j_at(j_at(rows,id-1),1);h_assert(h_equal(j_value(j_at(row,2)),status),j_dump(rows));return row;}
+fn wk_voice_request(n){
+    let r=ct_request("voice_start",0);j_set(r,"authenticated",j_bool(1));
+    j_set(r,"key",j_string(h_cat3("@voice/",h_repeat("a",35),h_int(n))));
+    j_set(r,"text",j_string(h_cat("Read a file for task ",h_int(n))));return r;
+}
+fn wk_voice_plan(watch,active,allowed){
+    let r=ct_request("plan",0);j_set(r,"active",active);j_set(r,"voice",watch);
+    j_set(r,"authenticated",j_bool(1));j_set(r,"allowed",j_bool(allowed));return ct_call(9,r);
+}
+fn wk_voice(){
+    let saved=ct_config;ct_config=c_json(j_dump(saved));
+    j_set(ct_config,"workspace_file",j_string(h_join(ct_root,"voice.flexdb")));
+    let policy=c_json("{\"workers\":\"ask\"}");j_set(ct_config,"permissions",policy);
+    let r=wk_voice_request(1);let prompt=ct_call(9,r);
+    h_assert(h_equal(cj_text(cj_get(prompt,"permission"),"key"),"workers") && !j_count(wk_rows()),"Missing in-call approval");
+    j_set(policy,"workers",j_bool(0));
+    h_assert(cj_get(ct_call(9,r),"declined") && !j_count(wk_rows()),"Denied worker started");
+    j_set(policy,"workers",j_string("ask"));j_set(policy,"approval_reviewer",j_string("auto_review"));
+    let review=ct_call(9,r);let body=j_need(review,"body");
+    h_assert(h_equal(cj_text(body,"tool_choice"),"none") && h_has(j_dump(body),"Read a file for task 1"),"Reviewer missed the exact transcript");
+    let reply=j_object();j_set(reply,"message",j_string("{\"risk_level\":\"low\",\"user_authorization\":\"high\",\"outcome\":\"allow\",\"rationale\":\"Read only\"}"));
+    j_set(review,"reply",reply);let other=wk_voice_request(2);j_set(other,"review",review);
+    h_assert(cj_get(ct_call(9,other),"declined") && !j_count(wk_rows()),"Approval transferred to another task");
+    j_set(r,"review",review);
+    h_assert(cj_int(ct_call(9,r),"id")==1 && cj_int(ct_call(9,r),"id")==1 && j_count(wk_rows())==1,"Approval replayed a task");
+    j_set(policy,"workers",j_bool(1));j_set(policy,"approval_reviewer",j_string("user"));
+    wk_good("fn main(){return worker_send(1,\"change the task\");}","steal-voice",0,0);
+    h_assert(j_value(j_at(wk_status(1,"queued"),5))==1,"Guest changed a caller's task");
+    ct_pass("voice workers honor manual and automatic permission, stay immutable and deduplicate admissions");
+    let watch=j_array();let i=1;
+    while i<=8{
+        let job=wk_voice_request(i);let row=ct_call(9,job);h_assert(cj_int(row,"id")==i,j_dump(row));
+        j_set(row,"key",j_need(job,"key"));j_push(watch,row);i=i+1;
+    }
+    h_assert(cj_get(ct_call(9,wk_voice_request(9)),"declined"),"Worker cap exceeded");
+    let plan=wk_voice_plan(watch,j_array(),1);
+    h_assert(j_count(j_need(plan,"start"))==3 && j_count(j_need(plan,"voice"))==8,"Voice jobs bypassed the scheduler");
+    let done=c_json("{\"status\":\"done\",\"revision\":1,\"error\":\"\"}");let text=h_repeat("Final answer. ",32);j_set(done,"result",j_string(text));
+    wk_data("finish",2,done);wk_data("cancel",2,0);wk_data("cancel",3,0);wk_data("finish",3,done);
+    j_set(j_at(watch,0),"key",j_string("foreign"));plan=wk_voice_plan(watch,c_json("[1,3]"),1);
+    let reports=j_need(plan,"voice");
+    h_assert(h_equal(cj_text(j_at(reports,0),"status"),"failed") && !cj_get(j_at(reports,0),"result"),"Reported an unowned job");
+    h_assert(h_equal(cj_text(j_at(reports,1),"result"),text),"Late cancel or worker preview truncated the final");
+    h_assert(h_equal(cj_text(j_at(reports,2),"status"),"cancelled") && !cj_get(j_at(reports,2),"result"),"Late finish escaped cancellation");
+    h_assert(j_count(j_need(plan,"start"))==1 && j_count(j_need(plan,"cancel"))==1,"Cancelled worker reclaimed before draining");
+    j_set(policy,"workers",j_bool(0));plan=wk_voice_plan(watch,c_json("[1,4]"),0);
+    h_assert(!j_count(j_need(plan,"start")) && j_count(j_need(plan,"cancel"))==2,"Revoked jobs still running");
+    wk_status(8,"cancelled");
+    ct_pass("live work shares capacity, keeps full terminal answers, and respects cancellation and revocation");
+    j_set(policy,"workers",j_bool(1));
+    let id=cj_int(ct_call(9,wk_voice_request(9)),"id");
+    h_assert(id==9 && cj_int(wk_data("claim",id,0),"changed") && cj_int(wk_data("pause",id,0),"changed"),"Cannot interrupt a voice worker");
+    let rows=wk_rows();let last=j_at(rows,j_count(rows)-1);
+    h_assert(j_count(rows)==8 && j_value(j_at(last,0))==id && h_equal(j_value(j_at(j_at(last,1),2)),"cancelled"),"Stopped task missing from recent history");
+    h_assert(!cj_int(wk_data("resume",id,0),"changed") && !cj_int(wk_data("finish",id,done),"changed"),"Interrupted voice request reopened or published a late answer");
+    ct_pass("interrupted voice workers stay stopped after scheduler recovery");
+    ct_config=saved;return 0;
+}
 fn main(argc,argv){
     ct_init(argc,argv);j_set(ct_config,"agent_id",j_int(0));
+    wk_voice();
     wk_good("fn main(){let ids=db_list();let a=worker_start(\"Reader\",\"Read the project\");let b=worker_start(\"Tester\",\"Run the tests\");if a!=1 || b!=2{return 1;}db_add(ids,db_int(a));db_add(ids,db_int(b));if !state_set(\"workers\",ids){return 2;}return 0;}","create",0,0);
     h_assert(j_count(wk_rows())==2,"Expected two durable workers");wk_status(1,"queued");wk_good("fn main(){let ids=state_get(\"workers\");if db_count(ids)!=2 || db_word(db_at(ids,1))!=2{return 1;}if db_count(worker_list())!=2{return 2;}return 0;}","read",0,0);ct_pass("workers are durable IDs in persistent typed lists across processes");
     wk_good("fn main(){if worker_start(\"Reader\",\"Read the project\")!=1{return 1;}if worker_start(\"Tester\",\"Run the tests\")!=2{return 2;}return 0;}","create",0,0);h_assert(j_count(wk_rows())==2,"Replayed tool created duplicate workers");ct_pass("stable tool call keys deduplicate worker creation");

@@ -20,6 +20,12 @@ final class PlatformTask implements AutoCloseable {
     final ModelClient client;
     final long id;
     final String turn;
+    WorkerManager.VoiceJob voiceJob;
+    int voiceSlot;
+    volatile long waitingFor;
+    boolean voiceBrowser() {
+        return id>0 && voiceJob!=null && voiceSlot>1 && !voiceJob.detached && !cancelled && !closed;
+    }
     volatile String progress;
     // Opaque local or paired account identity. Never a token.
     String summaryRoute = "";
@@ -27,9 +33,15 @@ final class PlatformTask implements AutoCloseable {
     private long summaryExpiresAt;
     final PhonePixels phone;
     private PhonePixels delegatedPhone;
-    volatile boolean browserAttempted;
-    volatile BrowserGrant browserGrant;
-    String browserCardId;
+    volatile int browserAttempts;
+    volatile boolean browserDeclined;
+    final String[] browserCardIds=new String[BrowserSessions.COUNT];
+    boolean triedBrowser(int slot) { return (browserAttempts & (1<<(slot-1)))!=0; }
+    private void browserCard(JSONObject card) {
+        if (card==null) return;
+        int slot=card.optInt("browser_slot",1);
+        if (slot>=1 && slot<=browserCardIds.length) browserCardIds[slot-1]=card.optString("browser_id",null);
+    }
     private BrowserGrant delegatedBrowser;
     final CodexSocket socket = new CodexSocket();
     private final Check owner;
@@ -51,7 +63,7 @@ final class PlatformTask implements AutoCloseable {
         this.host = host;
         this.root = root;
         this.id = id;
-        turn = id == 0 ? java.util.UUID.randomUUID().toString() : "";
+        turn = java.util.UUID.randomUUID().toString();
         phone = id == 0 ? new PhonePixels(this) : null;
         this.owner = owner;
     }
@@ -128,7 +140,7 @@ final class PlatformTask implements AutoCloseable {
     }
     void cancel() {
         cancelled = true;
-        if (browserAttempted && host.browser!=null) host.browser.finish(this,false);
+        if (browserAttempts!=0 && host.browser!=null) host.browser.finish(this,false);
         socket.cancel();
         okhttp3.Call linked = desktopCall;
         if (linked != null) linked.cancel();
@@ -192,6 +204,7 @@ final class PlatformTask implements AutoCloseable {
             JSONObject transition = host.engineAt(root, 8, request);
             state = transition.getJSONObject("state");
             JSONObject command = transition.getJSONObject("command");
+            waitingFor=command.optLong("waiting_for",0);
             if (id==0) nextEffect(command, state, request.has("steering"));
             JSONArray added = transition.getJSONArray("cards");
             if (update != null)
@@ -203,9 +216,11 @@ final class PlatformTask implements AutoCloseable {
                     throw new IOException(command.getString("error"));
                 // A checkpoint can end this loop without a final answer.
                 // Only collapse the tab if chat actually received its card.
-                if (browserGrant!=null && added.length()>0) {
-                    JSONObject result=added.getJSONObject(added.length()-1).optJSONObject("browser_result");
-                    if (result!=null) browserCardId=result.getString("browser_id");
+                if (browserAttempts!=0 && added.length()>0) {
+                    JSONObject card=added.getJSONObject(added.length()-1);
+                    browserCard(card.optJSONObject("browser_result"));
+                    JSONArray results=card.optJSONArray("browser_results");
+                    if (results!=null) for (int i=0;i<results.length();i++) browserCard(results.optJSONObject(i));
                 }
                 return;
             }
@@ -219,20 +234,21 @@ final class PlatformTask implements AutoCloseable {
                 case "delegate_model":
                 case "delegate_save": {
                     if (id<=0) throw new IOException("Missing delegated worker.");
-                    PlatformTask parent=host.delegationOwner(root,command.getString("turn"));
                     String target=command.getString("target");
                     boolean browser=target.equals("browser");
+                    PlatformTask parent=host.delegationOwner(root,command.getString("turn"),browser ? command.optLong("owner",0) : 0);
                     boolean visual=target.equals("this_phone") || browser;
                     if (browser) {
-                        delegatedBrowser=parent.browserGrant;
-                        if (delegatedBrowser==null || !delegatedBrowser.active()) throw new IOException("Browser grant ended.");
+                        BrowserGrant grant=host.browser.route(parent,command);
+                        if (delegatedBrowser!=null && delegatedBrowser!=grant) throw new IOException("Browser session changed.");
+                        delegatedBrowser=grant;
                     } else if (visual) delegatedPhone=parent.phone;
                     else if (!target.equals("text")) throw new IOException("Unavailable delegation target.");
                     String kind=command.getString("kind");
                     if (kind.equals("delegate_model")) {
                         JSONObject body=command.getJSONObject("body");
                         if (visual) {
-                            progress=(browser?"Terra · Collie Browser · Step ":"Terra · Using this phone · Step ")+(command.getInt("decision")+1);
+                            progress=(browser?"Terra · Browser "+delegatedBrowser.host.slot+" · Step ":"Terra · Using this phone · Step ")+(command.getInt("decision")+1);
                             if (browser) delegatedBrowser.attach(this,body);
                             else delegatedPhone.attach(this,body);
                         } else progress="Terra · Analyzing text…";
@@ -263,8 +279,8 @@ final class PlatformTask implements AutoCloseable {
                         body, compact, fixture,
                         command.getInt("response_index"), root, base, this);
                     event.put("reply", reply);
-                    if (!compact && id==0 && browserGrant!=null && browserGrant.active())
-                        event.put("browser_result",browserGrant.result);
+                    if (!compact && id==0 && browserAttempts!=0)
+                        host.browser.attachResults(this,event);
                     if (!compact && id == 0 && !summaryRoute.isEmpty()) event.put("summary_route", summaryRoute);
                     action = compact ? "compacted" : "reply";
                     break;

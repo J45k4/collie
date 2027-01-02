@@ -54,7 +54,7 @@ final class DesktopAccountDialog {
             ScrollView scroll = new ScrollView(host);
             scroll.addView(fields);
             builder.setTitle("Link desktop")
-                .setMessage("On your computer, open Settings → Account → Link Android. Use only a computer you trust. It receives prompts, tool results and attachments and can use its ChatGPT or OpenCode Go subscription.")
+                .setMessage("On your computer, open Settings → Account → Link Android. Only link a trusted computer. It receives prompts, tool results and attachments and sends them to ChatGPT or OpenCode Go. GPT-Live calls use ChatGPT and send audio directly to OpenAI.")
                 .setView(scroll).setPositiveButton("Link", null);
         }
         AlertDialog dialog = builder.create();

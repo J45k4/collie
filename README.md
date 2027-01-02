@@ -1,15 +1,28 @@
 # Collie
 
-See the [0.0.6 installation guide and release notes](CHANGELOG.md#006)
+See the [0.0.7 installation guide and release notes](CHANGELOG.md#007)
 for Android ARM64 and Linux x86-64.
 
-On Android, tap [**Collie Voice**](android/README.md#voice-input-and-clocks)
-and say a request to send it in a fresh chat. The regular **Collie** icon
-opens chat quietly.
+On Android, tap **Call Collie** in the chat header for a
+[hands-free conversation](android/README.md#call-collie). With an eligible
+ChatGPT login on the phone or a linked desktop, GPT-Live lets you interrupt
+spoken replies and keep talking while Collie works. You can also type
+with the microphone on or muted. Ask for a second, independent task and
+Collie can run it in the background. Each result
+appears in chat and can be announced during the call. Android speech is
+also available.
+The **Collie Voice** launcher sends one spoken request in a fresh chat.
+The regular **Collie** icon opens chat quietly.
 
 In [Collie Browser on Android](android/README.md#browse-on-this-phone),
 tap **×** to hide the browser and keep a shortcut in chat. Tap the shortcut
 to return to the same page. Collie can keep browsing while the preview is hidden.
+
+Try “Check the train times in one browser and the weather in another.”
+On Android with a compatible WebView and in Collie Desktop on Linux,
+[up to three browsers](docs/delegation.md#parallel-browsers) can work at
+once. Switch between their previews in chat or take over one while
+the others continue.
 
 To redirect a reply on Android, Linux or the web, type in the active chat
 or thread and press the up arrow. **Steer reply** replaces an unfinished

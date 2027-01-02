@@ -241,6 +241,12 @@ fn st_step(task){let id=cj_int(task,"id");let action=cj_text(task,"action");if c
     else if h_equal(stage,"admin"){sb_result(task);}
     else if h_equal(stage,"opening"){sl_app_wait(task);}
     else if h_equal(stage,"image"){sim_poll(task);}
+    else if h_equal(stage,"browser_wait"){
+        if net_now()>=cj_int(task,"next_at"){
+            let event=sd_capture(task,j_need(task,"command"),0,0);
+            if event{st_next(task,"delegate_seen",event);}
+        }
+    }
     else if h_equal(stage,"wait"){if net_now()>=cj_int(task,"next_at"){st_next(task,"next",0);}}
     else if h_equal(stage,"permission"){let signal=cj_get(task,"permission");let mode=cj_get(sv_get("permissions"),cj_text(signal,"key"));if h_equal(cj_text(sv_get("permissions"),"approval_reviewer"),"auto_review") || !mode || j_kind(mode)!=2 || !h_equal(j_value(mode),"ask"){st_next(task,"next",0);st_show_prompt();}}
     else if h_equal(stage,"transition"){

@@ -1,6 +1,6 @@
-// One display at a time, owned by a single conversation. Both the Linux
-// window and Android connection share a viewer. Only a disposable Linux
-// browser can be started by the foreground chat.
+// One viewer per conversation. Three Firefox guests can run independently.
+// An Android share still has exclusive ownership of the display channel.
+import "browser-sessions.flex";
 import "../container/image.flex";
 import "../container/frame.flex";
 import "../phone/target.flex";
@@ -9,23 +9,12 @@ import "images.flex";
 import "container-sound.flex";
 import "browser-profiles.flex";
 global box_viewer=0;
-global box_proc=0;
-global box_source=0;
 global box_owner=0;
-global box_seq=0;
-global box_seen=0;
-global box_at=0;
 global box_copy=0;
 global box_offline=0;
-global box_revoked=0;
-global box_manual=0;
-global box_phone=0;
-global box_device=0;
 global box_serial=0;
 global box_adb_port=0;
 global box_linux=0;
-global box_profile=0;
-global box_from_chat=0;
 global box_web_viewer=0;
 global box_cmp=0;
 global box_host_automated=0;
@@ -59,145 +48,200 @@ fn box_attach(fd,serial,port,automated){
         box_serial=serial;box_adb_port=port;
     }
     if !box_linux && !box_serial{syscall(11,box_viewer,BOX_VIDEO_BYTES,0,0,0,0);box_viewer=0;return 0;}
-    if !box_owner{box_owner=alloc(96);store8(box_owner,0);}else if !box_proc{store8(box_owner,0);}
+    if !box_owner{box_owner=alloc(96);store8(box_owner,0);}else if !bx_count(){store8(box_owner,0);}
     box_copy=ffi_symbol(sh_libc,"memcpy");box_cmp=ffi_symbol(sh_libc,"memcmp");return 0;
 }
-fn box_owned(){return box_proc && h_equal(sh_leaf(sv_s("root")),box_owner);}
-fn box_connected(){return box_owned() && !box_revoked && box_seen>0 && (!scm_hub || h_equal(scm_active(),box_owner));}
-fn box_live(){return !box_manual && box_connected();}
-// Revoke automation as soon as the button event arrives, including during
-// a screen wait. A later handoff requires a new chat request.
+// Input can arrive while a different worker waits for a new frame. Route
+// revocation by the displayed generation, never by the waiting worker.
 fn box_interrupt(command,kind){
-    if !h_equal(kind,"box_stop") && !h_equal(kind,"box_take"){return 0;}
-    if !box_proc{
-        // The panel can be closed while its acknowledgement is in the pipe.
-        let task=cj_get(cj_get(scm_target(command),"tasks"),"0");
-        if h_equal(cj_text(task,"stage"),"opening") && h_equal(cj_text(task,"opening_app"),"browser"){
-            scm_cancel_target(command);
-        }
+    let all=h_equal(kind,"box_stop");let one=h_equal(kind,"box_close");
+    if !all && !one && !h_equal(kind,"box_take"){return 0;}
+    let task=cj_get(cj_get(scm_target(command),"tasks"),"0");
+    let opening=h_equal(cj_text(task,"stage"),"opening") && h_equal(cj_text(task,"opening_app"),"browser");
+    if !bx_count(){
+        if all && opening{scm_cancel_target(command);}
         return 0;
     }
     let id=cj_text(command,"chat_session");if !h_len(id) && scm_hub{id=scm_active();}
-    if h_len(id) && !h_equal(id,box_owner){return 0;}
-    if box_source{box_discard_through(box_source,box_seq);}
-    if !box_manual{scm_cancel_target(command);}
-    if h_equal(kind,"box_stop"){box_revoked=1;}else{box_manual=1;}
-    return 0;
-}
-fn box_status(running,error){
-    let data=j_object();sh_b(data,"box_running",running);sh_b(data,"box_manual",running && box_manual);sh_b(data,"box_starting",0);sh_s(data,"box_error",error);
-    sh_b(data,"phone_device",running && box_phone && box_device);
-    let profile=0;if running{profile=box_profile;}
-    sh_n(data,"box_profile",profile);box_profile_facts(data);
-    sh_b(data,"box_sound_ready",running && box_can_play());sh_b(data,"box_sound",running && box_player);
-    return sv_update(data);
-}
-fn box_stop(){
-    box_silence();
-    if box_proc{
-        box_revoked=1;
-        if box_phone && box_source{box_discard_through(box_source,box_seq);}
-        let proc=load64(box_proc);let input=load64(proc+32);
-        if input>=0{h_close(input);store64(proc+32,-1);}
-        let end=net_now()+2000;if box_profile{end=end+1200;}
-        while !sh_process_pump(box_proc) && net_now()<end{h_sleep(10);}
-        sh_process_close(box_proc);box_proc=0;
-    }
-    if box_source{syscall(11,box_source,BOX_GUEST_BYTES,0,0,0,0);box_source=0;}
-    if box_viewer{store64(box_viewer,0);store64(box_viewer+8,0);}
-    if box_web_viewer{store64(box_web_viewer,0);store64(box_web_viewer+8,0);}
-    box_seen=0;box_seq=0;box_manual=0;box_phone=0;box_device=0;box_profile=0;box_from_chat=0;return 0;
-}
-// Keep guest-owned pages out of the window process. Only copy a completed
-// fixed-size frame, and drop superseded frames if the renderer is behind.
-fn box_transfer(){
-    if box_player{box_play();}
-    let frame=load64(box_source);
-    if frame>0 && frame!=box_seen{
-        let src=box_pixels(box_source,frame);
-        if box_viewer{
-            let sent=load64(box_viewer);
-            if sent==load64(box_viewer+8){
-                ffi_call(box_copy,box_pixels(box_viewer,sent+1),src,2073600,0,0,0);
-                store64(box_viewer,sent+1);
+    if (h_len(id) && !h_equal(id,box_owner)) || (cj_int(command,"from_web") && bx_private()){return 0;}
+    if !all && !bx_matches(command){return 0;}
+    let d=bx_current();
+    if all{
+        if opening || !bx_manual(d) || bx_count()>1{scm_cancel_target(command);}
+        let i=1;
+        while i<=3{
+            let tab=bx_slot(i);i=i+1;
+            if bx_proc(tab){
+                if bx_src(tab){box_discard_through(bx_src(tab),bx_seq(tab));}
+                store64(tab+40,1);
             }
-        }
-        if box_web_viewer && !box_phone && !box_profile{
-            let sent=load64(box_web_viewer);
-            if sent==load64(box_web_viewer+8){
-                let changed=!sent || !box_cmp || ffi_call_i32(box_cmp,box_pixels(box_web_viewer,sent),src,2073600,0,0,0)!=0;
-                if changed{
-                    ffi_call(box_copy,box_pixels(box_web_viewer,sent+1),src,2073600,0,0,0);
-                    store64(box_web_viewer,sent+1);
-                }
-            }
-        }
-        box_seen=frame;box_at=net_now();
-    }
-    return 0;
-}
-fn box_tick(){
-    if !box_proc{return 0;}
-    if !box_owned() || box_revoked || sh_process_pump(box_proc) || net_now()-box_at>10000{
-        let owned=box_owned();let revoked=box_revoked;let phone=box_phone;
-        box_stop();
-        if owned && !revoked{
-            if phone{box_status(0,"Android sharing ended. Confirm a new share on your phone to reconnect.");}
-            else{box_status(0,"The desktop ended. Start a fresh session to reconnect.");}
         }
         return 0;
     }
-    box_transfer();return 0;
+    if bx_src(d){box_discard_through(bx_src(d),bx_seq(d));}
+    if task{sh_n(task,"started_browsers",cj_int(task,"started_browsers")|(1<<(box_focus-1)));}
+    if !bx_manual(d) && !bx_sibling(d){scm_cancel_target(command);}
+    if one{store64(d+40,1);}else{store64(d+48,1);}
+    return 0;
+}
+fn box_status(error){
+    let data=bx_facts(j_object());sh_b(data,"box_starting",0);sh_s(data,"box_error",error);
+    box_profile_facts(data);
+    sh_b(data,"box_sound_ready",box_owned() && box_can_play());sh_b(data,"box_sound",box_owned() && box_player);
+    return sv_update(data);
+}
+// A new selection cannot inherit buffered input or sound. The UI also
+// validates the generation in the shared frame header before painting.
+fn bx_select(n){
+    box_silence();box_focus=n;box_view_revision=0;
+    if box_viewer{store64(box_viewer+16,0);}
+    if box_web_viewer{store64(box_web_viewer,0);store64(box_web_viewer+8,0);}
+    return 0;
+}
+fn bx_stop_one(d){
+    let current=d==bx_current();
+    if current{box_silence();}
+    let p=bx_proc(d);let src=bx_src(d);
+    if p{
+        store64(d+40,1);
+        if src{box_discard_through(src,bx_seq(d));}
+        let proc=load64(p);let input=load64(proc+32);
+        if input>=0{h_close(input);store64(proc+32,-1);}
+        let end=net_now()+2000;if bx_profile(d){end=end+1200;}
+        while !sh_process_pump(p) && net_now()<end{h_sleep(10);}
+        sh_process_close(p);
+    }
+    if src{syscall(11,src,BOX_GUEST_BYTES,0,0,0,0);}
+    h_zero(d,96);
+    if current{
+        let next=bx_sibling(d);if !next{next=1;}
+        bx_select(next);
+    }
+    return 0;
+}
+fn box_stop(){
+    let i=1;
+    while i<=3{let d=bx_slot(i);if bx_proc(d) || bx_src(d){bx_stop_one(d);}i=i+1;}
+    bx_select(1);
+    if box_viewer{store64(box_viewer,0);store64(box_viewer+8,0);}
+    return 0;
+}
+// Only the selected tab can publish pixels or sound. Other tabs keep
+// advancing their own capture counters for their respective workers.
+fn bx_transfer(d){
+    let shared=bx_src(d);if !shared{return 0;}
+    let frame=load64(shared);if frame<=0{return 0;}
+    let fresh=frame!=bx_seen(d);
+    if fresh{store64(d+24,frame);store64(d+32,net_now());}
+    if d!=bx_current() || bx_revoked(d){return 0;}
+    if box_player{box_play();}
+    let src=box_pixels(shared,frame);
+    if box_viewer && (fresh || box_view_revision!=bx_generation(d)){
+        let sent=load64(box_viewer);
+        if sent==load64(box_viewer+8){
+            ffi_call(box_copy,box_pixels(box_viewer,sent+1),src,2073600,0,0,0);
+            box_view_revision=bx_generation(d);store64(box_viewer+16,box_view_revision);
+            store64(box_viewer,sent+1);
+        }
+    }
+    if fresh && box_web_viewer && !bx_private(){
+        let sent=load64(box_web_viewer);
+        if sent==load64(box_web_viewer+8){
+            let changed=!sent || !box_cmp || ffi_call_i32(box_cmp,box_pixels(box_web_viewer,sent),src,2073600,0,0,0)!=0;
+            if changed{
+                ffi_call(box_copy,box_pixels(box_web_viewer,sent+1),src,2073600,0,0,0);
+                store64(box_web_viewer,sent+1);
+            }
+        }
+    }
+    return 0;
+}
+fn box_transfer(){return bx_transfer(bx_current());}
+fn box_tick(){
+    let i=1;
+    while i<=3{
+        let d=bx_slot(i);i=i+1;let p=bx_proc(d);
+        if p{
+            if !bx_owned(d) || bx_revoked(d) || sh_process_pump(p) || net_now()-bx_at(d)>10000{
+                let owned=bx_owned(d);let revoked=bx_revoked(d);let phone=bx_phone(d);
+                bx_stop_one(d);
+                if owned{
+                    let error="";
+                    if !revoked{
+                        error="The desktop ended. Start a fresh session to reconnect.";
+                        if phone{error="Android sharing ended. Confirm a new share on your phone to reconnect.";}
+                    }
+                    box_status(error);
+                }
+            }else{bx_transfer(d);}
+        }
+    }
+    return 0;
 }
 fn box_start(phone,whole,profile,from_chat){
-    if (phone && (!box_viewer || !box_serial)) || (!phone && (!box_linux || (!hub_shared && !box_viewer))){return box_status(0,"This display is unavailable in this session.");}
-    if box_proc{return box_status(box_owned(),"A display is already open.");}
-    if profile && (phone || !box_viewer || !box_profile_name(profile)){return box_status(0,"Choose a valid Firefox profile.");}
+    if bx_count(){return box_status("A display is already open.");}
+    return bx_start(1,phone,whole,profile,from_chat);
+}
+fn bx_start(n,phone,whole,profile,from_chat){
+    let d=bx_slot(n);let existing=bx_count();
+    if !d || bx_proc(d) || (existing && (phone || bx_phone(bx_current()) || !box_owned() || hub_from_web)){
+        return box_status("Choose an unused browser in this conversation.");
+    }
+    if profile{
+        let i=1;while i<=3{
+            if bx_profile(bx_slot(i))==profile{return box_status("This profile is already open.");}
+            i=i+1;
+        }
+    }
+    if (phone && (!box_viewer || !box_serial)) || (!phone && (!box_linux || (!hub_shared && !box_viewer))){return box_status("This display is unavailable in this session.");}
+    if profile && (phone || !box_viewer || !box_profile_name(profile)){return box_status("Choose a valid Firefox profile.");}
     let pending=cj_get(sv_get("state"),"pending_execution");
     if from_chat{
         let task=sv_task(0);
         if phone || profile || whole || !sl_app_active(task) || !h_equal(cj_text(task,"stage"),"opening") ||
-            !h_equal(cj_text(task,"opening_app"),"browser"){return box_status(0,"The browser request ended.");}
+            !h_equal(cj_text(task,"opening_app"),"browser"){return box_status("The browser request ended.");}
     }else if sv_task(0) || (pending && j_kind(pending)==4){
-        return box_status(0,"Finish or stop the current reply before connecting.");
+        return box_status("Finish or stop the current reply before connecting.");
     }
     let here=h_dir(sv_s("engine"));let device=h_join(here,"container-device");let setup=h_join(here,"container-start");
     if !phone && (!h_exists("/usr/bin/podman") || !h_exists(device) || !h_exists(setup) || !syscall(102,0,0,0,0,0,0)){
-        return box_status(0,"This feature needs rootless Podman and the Collie desktop package.");
+        return box_status("This feature needs rootless Podman and the Collie desktop package.");
     }
     let path=0;
     if profile{
         path=box_profile_path(profile,1);
-        if !path{return box_status(0,"Cannot open private Firefox storage. Check the Collie data folder and its permissions.");}
+        if !path{return box_status("Cannot open private Firefox storage. Check the Collie data folder and its permissions.");}
         let lock=box_profile_lock(path);
-        if lock<0{return box_status(0,"Firefox is still using this profile. Try again after it closes.");}
+        if lock<0{return box_status("Firefox is still using this profile. Try again after it closes.");}
         h_close(lock);
     }
-    if !phone && !profile{let starting=j_object();sh_b(starting,"box_starting",1);sh_s(starting,"box_error","");sv_update(starting);}
-    let fd=box_buffer(BOX_GUEST_BYTES);box_source=box_map(fd,BOX_GUEST_BYTES);
-    if !box_source{h_close(fd);return box_status(0,"Cannot allocate the desktop display.");}
-    let args=0;box_phone=phone;box_device=phone && whole;
-    box_profile=profile;box_manual=profile!=0;box_from_chat=from_chat;
-    let open_firefox=from_chat || (hub_shared && hub_from_web);
+    if !existing && !phone && !profile{let starting=j_object();sh_b(starting,"box_starting",1);sh_s(starting,"box_error","");sv_update(starting);}
+    let fd=box_buffer(BOX_GUEST_BYTES);store64(d+8,box_map(fd,BOX_GUEST_BYTES));
+    if !bx_src(d){h_close(fd);return box_status("Cannot allocate the desktop display.");}
+    let args=0;store64(d+56,phone);store64(d+64,phone && whole);
+    store64(d+72,profile);store64(d+48,profile!=0);store64(d+80,from_chat);bx_bind(d);
+    let open_firefox=from_chat || existing || (hub_shared && hub_from_web);
     if phone{
         args=h_args(h_join(here,"phone-device"),h_int(fd),box_serial,box_adb_port,0,0);
-        if box_device{h_add(args,"device");}
+        if bx_device(d){h_add(args,"device");}
     }
     else{args=box_linux_args(fd,device,setup,path,open_firefox);}
-    let id=sh_leaf(sv_s("root"));h_copy(box_owner,id,h_len(id)+1);box_revoked=0;
-    box_proc=sh_process(args,0,"/",fd,-1);h_close(fd);
+    let id=sh_leaf(sv_s("root"));h_copy(box_owner,id,h_len(id)+1);
+    store64(d,sh_process(args,0,"/",fd,-1));h_close(fd);
+    if !existing || !from_chat{bx_select(n);}
+    if bx_private() && box_web_viewer{store64(box_web_viewer,0);store64(box_web_viewer+8,0); }
     let deadline=net_now()+15000;
-    while net_now()<deadline && !box_revoked && !sv_eof && (!from_chat || !sv_task_cancelled(0)) && !sh_process_pump(box_proc){
-        box_transfer();let ready=load64(box_source+48);
-        if box_seen && (!from_chat || (ready>0 && box_seen>=ready)){return box_status(1,"");}
+    while net_now()<deadline && !bx_revoked(d) && !sv_eof && (!from_chat || !sv_task_cancelled(0)) && !sh_process_pump(bx_proc(d)){
+        bx_transfer(d);if d!=bx_current(){box_transfer();}let ready=load64(bx_src(d)+48);
+        if bx_seen(d) && (!from_chat || (ready>0 && bx_seen(d)>=ready)){return box_status("");}
         sv_poll_input();cn_pump();h_sleep(10);
     }
     let error="Could not start the desktop. Check rootless Podman and the local desktop image.";
-    if from_chat && box_seen{error="Firefox did not open in the guest desktop. Try starting a new session.";}
+    if from_chat && bx_seen(d){error="Firefox did not open in the guest desktop. Try starting a new session.";}
     if phone{error="No shared window. Check the selected device and choose Share an app in Collie on Android.";}
-    if box_device{error="Device sharing is off. Choose Share device in Collie on Android, confirm, then connect again.";}
-    if box_revoked || (from_chat && sv_task_cancelled(0)){error="";}
-    box_stop();return box_status(0,error);
+    if bx_device(d){error="Device sharing is off. Choose Share device in Collie on Android, confirm, then connect again.";}
+    if bx_revoked(d) || (from_chat && sv_task_cancelled(0)){error="";}
+    bx_stop_one(d);return box_status(error);
 }
 fn box_linux_args(fd,device,setup,path,from_chat){
     let args=h_args("/usr/bin/podman","run","--rm","--pull=never","--interactive","--userns=keep-id");
@@ -225,63 +269,78 @@ fn box_jpeg(pixels,phone){
     if !jpeg{return sh_fail("Cannot encode the desktop frame.");}
     return jpeg;
 }
-fn box_snapshot(root){
-    let jpeg=box_jpeg(box_pixels(box_source,box_seen),box_phone);if !jpeg{return 0;}
+fn box_snapshot(d,root){
+    let jpeg=box_jpeg(box_pixels(bx_src(d),bx_seen(d)),bx_phone(d));if !jpeg{return 0;}
     return si_store(root,jpeg);
 }
-fn box_write(packet){
+fn box_write(d,packet){
     let op=cj_int(packet,"op");let a=cj_int(packet,"a");let b=cj_int(packet,"b");let text=cj_text(packet,"text");
-    if op<1 || (!box_phone && op>6) || h_len(text)>512{return sh_fail("Invalid desktop input.");}
-    if box_phone && !phone_valid(box_device,op,a,b,h_len(text)>0){return sh_fail("Invalid input for the current Android share.");}
-    let buf=h_zero(h_take(544),544);box_seq=box_seq+1;
-    let seq=box_seq;if box_phone && box_manual{seq=-seq;}
+    if op<1 || (!bx_phone(d) && op>6) || h_len(text)>512{return sh_fail("Invalid desktop input.");}
+    if bx_phone(d) && !phone_valid(bx_device(d),op,a,b,h_len(text)>0){return sh_fail("Invalid input for the current Android share.");}
+    let buf=h_zero(h_take(544),544);store64(d+16,bx_seq(d)+1);
+    let seq=bx_seq(d);if bx_phone(d) && bx_manual(d){seq=-seq;}
     store64(buf,seq);store64(buf+8,op);store64(buf+16,a);store64(buf+24,b);h_copy(buf+32,text,h_len(text));
-    if syscall(1,load64(load64(box_proc)+32),buf,544,0,0,0)!=544{return sh_fail("Desktop input disconnected.");}
+    if syscall(1,load64(load64(bx_proc(d))+32),buf,544,0,0,0)!=544{return sh_fail("Desktop input disconnected.");}
     return 1;
 }
 fn box_control(command,kind){
-    if hub_from_web && (box_phone || box_profile){return 0;}
-    if !box_connected(){return 0;}
+    if (hub_from_web && bx_private()) || !bx_matches(command){return 0;}
+    let d=bx_current();
+    if h_equal(kind,"box_close"){
+        if box_owned(){bx_stop_one(d);}
+        return box_status("");
+    }
+    if !bx_connected(d){return 0;}
+    if h_equal(kind,"box_select"){
+        let n=cj_int(command,"slot");let next=bx_slot(n);
+        if hub_from_web || !next || !bx_connected(next) || bx_generation(next)!=cj_int(command,"generation"){return 0;}
+        if n!=box_focus{bx_select(n);box_transfer();}
+        return box_status("");
+    }
     if h_equal(kind,"box_take") || h_equal(kind,"box_release"){
-        if box_profile && h_equal(kind,"box_release"){
+        if bx_profile(d) && h_equal(kind,"box_release"){
             let pending=cj_get(sv_get("state"),"pending_execution");
             if sv_task(0) || (pending && j_kind(pending)==4){
-                return box_status(1,"Finish or stop the current reply before sharing Firefox.");
+                return box_status("Finish or stop the current reply before sharing Firefox.");
             }
         }
-        if box_phone{box_discard_through(box_source,box_seq);}
-        box_manual=h_equal(kind,"box_take");return box_status(1,"");
+        box_discard_through(bx_src(d),bx_seq(d));
+        let take=h_equal(kind,"box_take");
+        if !take && bx_manual(d){bx_bind(d);}
+        store64(d+48,take);return box_status("");
     }
     let op=cj_int(command,"op");
-    if box_manual && ((op<=5 && (!box_phone || op!=4)) ||
-        (box_device && (op==8 || (op==7 && cj_int(command,"a")<=6)))){return box_write(command);}
+    if bx_manual(d) && ((op<=5 && (!bx_phone(d) || op!=4)) ||
+        (bx_device(d) && (op==8 || (op==7 && cj_int(command,"a")<=6)))){return box_write(d,command);}
     return 0;
 }
 fn box_input(root,packet){
-    if sg_agent!=0 || !box_live() || !h_equal(root,sv_s("root")) || box_phone!=cj_int(packet,"phone"){return sh_fail("The requested display is not active in this chat.");}
-    return box_exchange(root,packet,0);
+    let d=bx_current();
+    if sg_agent!=0 || bx_count()!=1 || cj_int(sv_task(0),"multi_browser") || !bx_live(d) ||
+       !h_equal(root,sv_s("root")) || bx_phone(d)!=cj_int(packet,"phone"){return sh_fail("The requested display is not active in this chat.");}
+    return box_exchange(d,root,packet,0);
 }
-fn box_exchange(root,packet,worker){
-    if !box_live() || sv_task_cancelled(0) || sv_task_cancelled(worker){return sh_fail("Desktop control stopped.");}
-    if !box_write(packet){return 0;}
+fn box_exchange(d,root,packet,worker){
+    if !bx_live(d) || sv_task_cancelled(0) || sv_task_cancelled(worker){return sh_fail("Desktop control stopped.");}
+    if !box_write(d,packet){return 0;}
     let op=cj_int(packet,"op");let until=net_now()+5000;
     while net_now()<until{
-        sv_poll_input();if !box_live() || sv_eof || sv_task_cancelled(0) || sv_task_cancelled(worker){return sh_fail("Desktop control stopped.");}
-        if sh_process_pump(box_proc){box_stop();box_status(0,"The shared screen disconnected.");return sh_fail("The shared screen disconnected.");}
-        if load64(box_source+8)==box_seq{
-            box_transfer();
-            if box_phone && load64(box_source+16)==2{
+        sv_poll_input();if !bx_live(d) || sv_eof || sv_task_cancelled(0) || sv_task_cancelled(worker){return sh_fail("Desktop control stopped.");}
+        if sh_process_pump(bx_proc(d)){bx_stop_one(d);box_status("The shared screen disconnected.");return sh_fail("The shared screen disconnected.");}
+        if load64(bx_src(d)+8)==bx_seq(d){
+            bx_transfer(d);if d!=bx_current(){box_transfer();}
+            if bx_phone(d) && load64(bx_src(d)+16)==2{
                 if worker{return sh_b(j_object(),"stale",1);}
                 return sh_fail("The Android target changed or needs a fresh view. Inspect the screen before choosing another action.");
             }
-            if !load64(box_source+16){
-                if box_phone{return sh_fail("Android could not perform that action. Check the current app window.");}
+            if !load64(bx_src(d)+16){
+                if bx_phone(d){return sh_fail("Android could not perform that action. Check the current app window.");}
                 return sh_fail("Unsupported desktop input.");
             }
-            if op==6 && !worker{return box_snapshot(root);}
+            if op==6 && !worker{return box_snapshot(d,root);}
             return sh_b(j_object(),"ok",1);
         }
-        box_transfer();cn_pump();h_sleep(3);
+        bx_transfer(d);if d!=bx_current(){box_transfer();}cn_pump();h_sleep(3);
     }
-    box_stop();box_status(0,"Desktop input timed out.");return sh_fail("Desktop input timed out. Check the last action before retrying.");
+    bx_stop_one(d);box_status("Desktop input timed out.");return sh_fail("Desktop input timed out. Check the last action before retrying.");
 }

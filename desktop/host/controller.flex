@@ -49,36 +49,36 @@ fn sv_config(agent){let config=j_object();
     sh_b(config,"desktop",1);
     let owner=sv_task(0);
     let native=!hub_shared || (hub_ready(hub_desktop) && !hub_from_web && !cj_int(owner,"web"));
-    let web_box=hub_shared && !native && box_linux && (!box_proc || (!box_phone && !box_profile));
+    let web_box=hub_shared && !native && box_linux && !bx_private();
     if (native || web_box) && owner && !cj_int(owner,"cancelled"){
         sh_s(config,"delegation_turn",cj_text(owner,"turn"));
         if !agent && sl_app_active(owner){
             if native{
-                let apps=sv_get("launch_apps");
-                if box_proc && (box_phone || !box_live()){apps=sh_without(apps,"browser");}
+                let apps=bx_launch_apps(sv_get("launch_apps"),owner);
                 j_set(config,"launch_apps",apps);sh_b(config,"linux_apps",sv_n("linux_apps"));
             }else{
                 let apps=j_object();
-                if !box_proc || (!box_phone && !box_profile && box_live()){sh_s(apps,"browser","Firefox in the container");}
+                if !bx_proc(bx_current()) || (!bx_private() && box_live()){sh_s(apps,"browser","Firefox in the container");}
                 j_set(config,"launch_apps",apps);
             }
         }
-        if box_live(){
-            if native && box_phone && box_device{sh_s(config,"delegation_target","android");}
-            else if !box_phone && (native || !box_profile){sh_s(config,"delegation_target","desktop");if native{sh_b(config,"box_saved",box_profile!=0);}}
-        }
+        if native{
+            if bx_phone(bx_current()) && bx_device(bx_current()) && box_live(){sh_s(config,"delegation_target","android");}
+            else{bx_config(config,owner);}
+        }else if box_live(){sh_s(config,"delegation_target","desktop");}
     }
     if agent==0{
         if native && box_viewer{
-            sh_b(config,"box_available",box_linux);sh_b(config,"box_live",!box_phone && box_live());
-            sh_b(config,"box_manual",!box_phone && box_manual && box_connected());
-            sh_b(config,"phone_available",box_serial!=0);sh_b(config,"phone_live",box_phone && box_live());
-            sh_b(config,"phone_device",box_phone && box_device && box_live());
-            sh_b(config,"phone_manual",box_phone && box_manual && box_connected());
+            sh_b(config,"box_available",box_linux);
+            sh_b(config,"box_live",!cj_int(owner,"multi_browser") && bx_count()==1 && !bx_phone(bx_current()) && box_live());
+            sh_b(config,"box_manual",!bx_phone(bx_current()) && bx_manual(bx_current()) && box_connected());
+            sh_b(config,"phone_available",box_serial!=0);sh_b(config,"phone_live",bx_phone(bx_current()) && box_live());
+            sh_b(config,"phone_device",bx_phone(bx_current()) && bx_device(bx_current()) && box_live());
+            sh_b(config,"phone_manual",bx_phone(bx_current()) && bx_manual(bx_current()) && box_connected());
         }else if web_box{
             sh_b(config,"box_available",box_linux);
-            sh_b(config,"box_live",!box_phone && !box_profile && box_live());
-            sh_b(config,"box_manual",!box_phone && !box_profile && box_manual && box_connected());
+            sh_b(config,"box_live",!bx_private() && box_live());
+            sh_b(config,"box_manual",!bx_private() && bx_manual(bx_current()) && box_connected());
         }
         sh_b(config,"script_timing",1);let override=sv_get("script_override");
         if override{j_set(config,"script_override",override);}
@@ -103,9 +103,7 @@ fn sv_account_facts(){let data=j_object();
 fn sv_facts(){let limits=sv_call(6,-1,sh_copy(sv_get("state")));if !limits{return 0;}let usage=cj_get(limits,"usage");let data=sv_account_facts();sv_timing(data);sh_s(data,"platform","linux");
     sh_b(data,"idle_summary_disabled",cj_int(sv_get("state"),"idle_summary_disabled"));
     box_profile_facts(data);sh_s(data,"local_day",sc_local_label("%Y-%m-%d"));
-    let active_box=box_owned() && !box_revoked;
-    sh_b(data,"box_running",active_box);
-    sh_b(data,"box_manual",active_box && box_manual);
+    bx_facts(data);let active_box=cj_int(data,"box_running");
     let task0=sv_task(0);
     let starting_box=!active_box && task0 && h_equal(cj_text(task0,"stage"),"opening") && h_equal(cj_text(task0,"opening_app"),"browser");
     sh_b(data,"box_starting",starting_box);
@@ -128,7 +126,11 @@ fn sv_permission(key,value){
     j_set(sv,"permissions",j_get(change,"policy"));if !sv_save(){j_set(sv,"permissions",previous);let data=j_object();j_set(data,"policy",previous);sv_update(data);return 0;}
     let revoked=sh_array(change,"revoked");let i=0;while i<j_count(revoked){
         let grant=j_value(j_at(revoked,i));sp_close(sv_s("root"),grant);
-        if h_equal(grant,"internet") && box_from_chat && box_owned(){box_stop();box_status(0,"");}
+        if h_equal(grant,"internet") && box_owned(){
+            let n=1;let stopped=0;
+            while n<=3{let d=bx_slot(n);if bx_proc(d) && bx_from_chat(d){bx_stop_one(d);stopped=1;}n=n+1;}
+            if stopped{box_status("");}
+        }
         i=i+1;
     }
     if j_count(revoked){let fields=j_value(sv_tasks());i=0;while i<h_count(fields){sh_b(load64(h_at(fields,i)+8),"cancelled",1);i=i+1;}}return 1;

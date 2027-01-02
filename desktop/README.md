@@ -225,6 +225,14 @@ Use **Take control** to interrupt Collie or **Stop** to end the session,
 including while Firefox is opening. A second request can use the active
 desktop. Collie cannot replace a phone share or a desktop under your control.
 
+For parallel work, ask “Compare the train and bus timetables in separate
+browsers.” Collie can run up to three Firefox sessions in this chat.
+Each gets its own container, screen and visual worker. The numbered
+tabs switch the preview. Only the visible tab can play sound, and
+switching tabs mutes it. **Take control** and **Stop tab** apply to the
+selected session. Other sessions keep working. Closing the whole panel
+ends all the sessions. The paired web interface supports a single guest.
+
 For a saved login, ask **Show Firefox profiles** or open **Apps → Container desktop**.
 
 - **Personal** and **Work** each have a separate Firefox profile. Choose one
@@ -233,6 +241,9 @@ For a saved login, ask **Show Firefox profiles** or open **Apps → Container de
   model cannot request screenshots or send input during manual control.
   Firefox saves persistent cookies and site data automatically. If a site
   offers **Stay signed in**, use it to request a longer session.
+- To use both profiles, open one, then use **Open another browser** while
+  chat is idle. Choose **Give to Collie** separately for each profile you
+  want to share. A profile can be open in just one session at a time.
 - **Start guest desktop** opens a fresh desktop with Collie in control.
   Closing it discards all browser data. **Draft a YouTube request** puts
   an editable example in an empty composer.
@@ -248,7 +259,8 @@ action per screenshot and Astra checks the returned view. The current task
 and step appear in the same chat.
 
 - **Sound** plays the container’s own audio. Playback starts muted.
-- **Take control** cancels the current turn and blocks model input and screenshots.
+- **Take control** blocks model input and screenshots for that browser.
+  With just one session, it also cancels the current turn.
   Click the preview to use your mouse and keyboard. Typing supports printable
   ASCII, common shortcuts and navigation keys. There is no host clipboard bridge.
 - **Give to Collie** returns control. Send a new message to continue.
@@ -296,6 +308,8 @@ and a second isolated audio sink. No account or physical audio device is needed.
 Use `--profiles-only` for the offline sign-in, restart, handoff, isolation
 and clear-data checks. These use a temporary data folder and a loopback
 site running inside the test container.
+Use `--parallel-only` for three live guest displays and `--takeover-only`
+to check that taking over and stopping one leaves the others running.
 
 ## Control an Android app
 

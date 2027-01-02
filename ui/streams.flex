@@ -88,6 +88,7 @@ fn cu_media_height(){
         // Leave the live status, stop and takeover controls in reach even
         // on a short, wide panel. Both renderers letterbox the video.
         limit=aw_height()-138;
+        if cu_n("box_running") && j_count(cu_a("box_slots"))>1{limit=limit-64;}
         if aw_float(){limit=limit-36;}
         if cu_n("media_audio"){limit=limit-32;}
     }

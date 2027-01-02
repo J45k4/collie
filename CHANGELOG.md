@@ -1,5 +1,57 @@
 # Collie releases
 
+## 0.0.7
+
+### Talk and type in the same Android call
+
+Tap the handset in the chat header to **Call Collie**. You can speak,
+interrupt a spoken reply or type with the microphone on or muted. Tap
+the send arrow or use the keyboard’s Send key. Your regular chat draft
+and attachments stay separate.
+
+With GPT-Live, you can give Collie another task while the first one
+runs. Follow each task in chat and stop it individually. Collie can
+read the results aloud as they arrive. Keep chat in the foreground
+and tap **End call** when you’re done.
+
+Use an eligible ChatGPT account on your phone or update both devices
+to use a linked desktop account. Live calls use your subscription.
+Android speech recognition and text-to-speech are also available.
+See [calling and microphone controls](https://github.com/J45k4/collie/blob/0.0.7/android/README.md#call-collie).
+
+### Browse in parallel on Android and Linux
+
+Try “Check train times in one browser and bus times in another.”
+Collie can work in up to three browsers at once. Switch previews in
+chat, take over one browser or stop it while the others keep working.
+
+- **Android** keeps the original Collie logins in Browser 1. Browsers
+  2 and 3 have separate saved logins on devices that support WebView
+  profiles. You approve each browser separately for the current turn.
+- **Linux** opens separate Firefox guests. You can also share Personal
+  and Work independently. The paired web interface keeps one guest.
+
+### Install or update
+
+On public builds from 0.0.2 onwards, open **App updates → Check now**.
+Installing closes the app, so finish any work you want to keep first.
+
+- **Android ARM64** · Open the [Android APK](https://github.com/J45k4/collie/releases/download/0.0.7/collie-0.0.7-android-arm64.apk)
+  on Android 8 or later. This is `org.flexscript.collie`, version code 8.
+  To keep data on a privately signed installation, use an update signed
+  with its original key.
+- **Linux x86-64** · Extract the [Linux archive](https://github.com/J45k4/collie/releases/download/0.0.7/collie-0.0.7-linux-x86_64.tar.gz)
+  into a directory you own, keep the files together and run `./collie`.
+  Restart the shared desktop service when idle if you use Collie Web.
+  See the [Linux runtime requirements](https://github.com/J45k4/collie/blob/0.0.7/CHANGELOG.md#linux).
+
+Save [SHA256SUMS](https://github.com/J45k4/collie/releases/download/0.0.7/SHA256SUMS)
+beside your download and run `sha256sum --check --ignore-missing SHA256SUMS`.
+
+**Public Android signing certificate SHA-256**
+
+`ef00768ce25ec4c05d1098c92ef0fa9dc213441fe8c8589ac6056e8966be640c`
+
 ## 0.0.6
 
 ### Choose when to update on Android
